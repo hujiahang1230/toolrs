@@ -24,7 +24,7 @@ fn rgb(r: u8, g: u8, b: u8) -> u32 {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
 }
 
-fn dib_info(w: i32, h: i32) -> ffi::BITMAPINFO {
+pub fn dib_info(w: i32, h: i32) -> ffi::BITMAPINFO {
     ffi::BITMAPINFO {
         bmiHeader: ffi::BITMAPINFOHEADER {
             biSize: 40,
@@ -187,10 +187,10 @@ impl Drop for Capture {
 // 显示器枚举
 // ---------------------------------------------------------------------------
 
-struct Monitor {
-    rect: ffi::RECT,
-    device: String,
-    primary: bool,
+pub struct Monitor {
+    pub rect: ffi::RECT,
+    pub device: String,
+    pub primary: bool,
 }
 
 extern "system" fn enum_monitor_proc(
@@ -212,7 +212,7 @@ extern "system" fn enum_monitor_proc(
     ffi::TRUE
 }
 
-fn monitors() -> Vec<Monitor> {
+pub fn monitors() -> Vec<Monitor> {
     let mut out: Vec<Monitor> = Vec::new();
     unsafe {
         ffi::EnumDisplayMonitors(
@@ -225,7 +225,7 @@ fn monitors() -> Vec<Monitor> {
     out
 }
 
-fn virtual_rect() -> ffi::RECT {
+pub fn virtual_rect() -> ffi::RECT {
     unsafe {
         ffi::RECT {
             left: ffi::GetSystemMetrics(ffi::SM_XVIRTUALSCREEN),
@@ -257,7 +257,28 @@ fn window_title(hwnd: isize) -> String {
     }
 }
 
-fn capture_active(with_cursor: bool) -> Result<Shot, String> {
+/// 截取整块虚拟屏幕 (所有显示器)
+pub fn capture_full(with_cursor: bool) -> Result<Shot, String> {
+    let v = virtual_rect();
+    capture_rect(
+        v.left,
+        v.top,
+        v.right - v.left,
+        v.bottom - v.top,
+        with_cursor,
+    )
+}
+
+/// 截取屏幕任意矩形区域 (虚拟桌面坐标, 可为负)
+pub fn capture_rect(x: i32, y: i32, w: i32, h: i32, with_cursor: bool) -> Result<Shot, String> {
+    let mut cap = Capture::new(x, y, w, h)?;
+    if with_cursor {
+        cap.draw_cursor(x, y);
+    }
+    Ok(cap.to_shot(None))
+}
+
+pub fn capture_active(with_cursor: bool) -> Result<Shot, String> {
     unsafe {
         let hwnd = ffi::GetForegroundWindow();
         if hwnd == 0 {
@@ -478,7 +499,7 @@ extern "system" fn overlay_proc(
     }
 }
 
-fn capture_region_interactive(with_cursor: bool) -> Result<Shot, String> {
+pub fn capture_region_interactive(with_cursor: bool) -> Result<Shot, String> {
     let v = virtual_rect();
     let mut state = Box::new(OverlayState {
         cap: Capture::new(v.left, v.top, v.right - v.left, v.bottom - v.top)?,
@@ -552,7 +573,7 @@ fn capture_region_interactive(with_cursor: bool) -> Result<Shot, String> {
 // 编码输出
 // ---------------------------------------------------------------------------
 
-fn shot_to_png(shot: &Shot) -> Vec<u8> {
+pub fn shot_to_png(shot: &Shot) -> Vec<u8> {
     let mut rgb_buf = Vec::with_capacity((shot.w * shot.h * 3) as usize);
     for p in shot.bgra.chunks_exact(4) {
         rgb_buf.push(p[2]); // R
@@ -562,7 +583,7 @@ fn shot_to_png(shot: &Shot) -> Vec<u8> {
     png::encode_png(shot.w as u32, shot.h as u32, &rgb_buf)
 }
 
-fn shot_to_bmp(shot: &Shot) -> Vec<u8> {
+pub fn shot_to_bmp(shot: &Shot) -> Vec<u8> {
     let w = shot.w as usize;
     let h = shot.h as usize;
     let row_out = (w * 3 + 3) & !3; //24bpp 行按4字节对齐
@@ -604,7 +625,7 @@ fn shot_to_bmp(shot: &Shot) -> Vec<u8> {
     out
 }
 
-fn copy_to_clipboard(shot: &Shot) -> Result<(), String> {
+pub fn copy_to_clipboard(shot: &Shot) -> Result<(), String> {
     let w = shot.w as usize;
     let h = shot.h as usize;
     let stride = w * 4;
@@ -672,144 +693,7 @@ fn copy_to_clipboard(shot: &Shot) -> Result<(), String> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// 参数解析与分发
-// ---------------------------------------------------------------------------
-
-enum Mode {
-    Full,
-    Active,
-    Region,
-    Screen(usize), //1-based
-    Rect(i32, i32, i32, i32),
-    List,
-}
-
-struct Opts {
-    out: Option<String>,
-    delay: u64,
-    bmp: bool,
-    clip: bool,
-    cursor: bool,
-}
-
-fn shot_help() -> ! {
-    print!(
-        r#"
-shot — 多功能截图工具
-================================================================
-用法: toolrs shot [模式] [选项]
-
-模式 (默认全屏 = 虚拟屏幕, 覆盖所有显示器):
-  (无)                     全屏截图
-  active                   活动 (前台) 窗口
-  region                   交互式拖拽框选
-  screen <n>               第 n 个显示器 (用 shot list 查看)
-  <x> <y> <w> <h>          指定区域 (虚拟屏幕坐标, 可为负)
-  list                     列出显示器
-
-选项:
-  -o <文件>                输出路径 (默认 shot_<时间戳>.png)
-  -d <秒>                  延迟 N 秒后拍摄
-  --bmp                    输出 BMP 格式 (默认 PNG)
-  --clip                   复制到剪贴板 (不带 -o 时仅复制, 不写文件)
-  --cursor                 画面中包含鼠标指针
-
-示例:
-  toolrs shot                          # 全屏 → PNG 文件
-  toolrs shot active -d2               # 2秒后截取活动窗口
-  toolrs shot region --clip            # 框选后直接进剪贴板
-  toolrs shot screen1 -o mon1.png      # 截取1号显示器
-  toolrs shot -500 0 1920 1080         # 负坐标区域 (左侧显示器)
-  toolrs shot active --bmp -o cap.bmp  # 活动窗口存为 BMP
-================================================================
-"#
-    );
-    std::process::exit(0);
-}
-
-fn parse_args(args: &[String]) -> (Mode, Opts) {
-    let mut opts = Opts {
-        out: None,
-        delay: 0,
-        bmp: false,
-        clip: false,
-        cursor: false,
-    };
-    let mut positional: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
-        match a {
-            "-o" | "--out" => {
-                i += 1;
-                let v = args.get(i).unwrap_or_else(|| fail("缺少 -o 的文件路径"));
-                opts.out = Some(v.clone());
-            }
-            "-d" | "--delay" => {
-                i += 1;
-                let v = args.get(i).unwrap_or_else(|| fail("缺少 -d 的秒数"));
-                opts.delay = v
-                    .parse()
-                    .unwrap_or_else(|_| fail(&format!("无效的延迟秒数: {v}")));
-            }
-            "--bmp" => opts.bmp = true,
-            "--clip" => opts.clip = true,
-            "--cursor" => opts.cursor = true,
-            "-h" | "--help" => shot_help(),
-            _ => {
-                if a.starts_with('-') && a.len() > 1 && !a[1..].starts_with(|c: char| c.is_ascii_digit())
-                {
-                    fail(&format!("未知选项: {a} (用 toolrs help shot 查看用法)"));
-                }
-                positional.push(a.to_string());
-            }
-        }
-        i += 1;
-    }
-
-    // 模式判定
-    let mode = match positional.first().map(String::as_str) {
-        None => Mode::Full,
-        Some("active") => Mode::Active,
-        Some("region") => Mode::Region,
-        Some("list") => Mode::List,
-        Some("screen") => {
-            let n: usize = positional
-                .get(1)
-                .unwrap_or_else(|| fail("用法: toolrs shot screen <序号>"))
-                .parse()
-                .unwrap_or_else(|v| fail(&format!("无效的显示器序号: {v}")));
-            if n == 0 {
-                fail("显示器序号从1开始");
-            }
-            Mode::Screen(n)
-        }
-        Some(first) => {
-            // 尝试解析为 x y w h
-            if positional.len() >= 4 {
-                let nums: Vec<i32> = positional[..4]
-                    .iter()
-                    .map(|s| {
-                        s.parse()
-                            .unwrap_or_else(|_| fail(&format!("无效的区域坐标: {s}")))
-                    })
-                    .collect();
-                if nums[2] <= 0 || nums[3] <= 0 {
-                    fail("区域宽高必须为正数");
-                }
-                Mode::Rect(nums[0], nums[1], nums[2], nums[3])
-            } else {
-                fail(&format!(
-                    "无法识别的模式: “{first}” (用 toolrs help shot 查看用法)"
-                ));
-            }
-        }
-    };
-    (mode, opts)
-}
-
-fn default_filename(bmp: bool) -> String {
+pub fn default_filename(bmp: bool) -> String {
     let stamp = local_time_string(unix_now());
     let digits: String = stamp.chars().filter(|c| c.is_ascii_digit()).collect();
     // "20261220" + "113000" (本地日期时间)
@@ -825,148 +709,3 @@ fn default_filename(bmp: bool) -> String {
     }
 }
 
-fn list_monitors() {
-    let mons = monitors();
-    println!();
-    println!("\x1b[1m== 显示器 (共 {} 个) ==\x1b[0m", mons.len());
-    let rows: Vec<Vec<String>> = mons
-        .iter()
-        .enumerate()
-        .map(|(i, m)| {
-            vec![
-                format!("{}", i + 1),
-                format!(
-                    "{}×{} @ ({}, {})",
-                    m.rect.right - m.rect.left,
-                    m.rect.bottom - m.rect.top,
-                    m.rect.left,
-                    m.rect.top
-                ),
-                if m.primary { "主显示器".into() } else { "-".into() },
-                m.device.clone(),
-            ]
-        })
-        .collect();
-    print_table(&["序号", "分辨率 @ 位置", "角色", "设备"], &rows, &[0]);
-    println!("  提示: toolrs shot screen <序号> 可截取指定显示器");
-    println!();
-}
-
-pub fn run(args: &[String]) {
-    let (mode, opts) = parse_args(args);
-
-    if matches!(mode, Mode::List) {
-        let mons = monitors();
-        if mons.is_empty() {
-            fail("无法枚举显示器");
-        }
-        list_monitors();
-        return;
-    }
-
-    if opts.delay > 0 {
-        println!("{} 秒后拍摄…", opts.delay);
-        std::thread::sleep(std::time::Duration::from_secs(opts.delay));
-    }
-
-    // 采集
-    let shot: Shot = match mode {
-        Mode::Full => {
-            let v = virtual_rect();
-            let mut cap = Capture::new(v.left, v.top, v.right - v.left, v.bottom - v.top)
-                .unwrap_or_else(|e| fail(&e));
-            if opts.cursor {
-                cap.draw_cursor(v.left, v.top);
-            }
-            cap.to_shot(None)
-        }
-        Mode::Active => capture_active(opts.cursor).unwrap_or_else(|e| fail(&e)),
-        Mode::Region => capture_region_interactive(opts.cursor).unwrap_or_else(|e| fail(&e)),
-        Mode::Screen(n) => {
-            let mons = monitors();
-            if mons.is_empty() {
-                fail("无法枚举显示器");
-            }
-            if n > mons.len() {
-                fail(&format!(
-                    "显示器序号 {n} 超出范围 (共 {} 个, 请先运行 toolrs shot list)",
-                    mons.len()
-                ));
-            }
-            let m = &mons[n - 1];
-            let mut cap = Capture::new(
-                m.rect.left,
-                m.rect.top,
-                m.rect.right - m.rect.left,
-                m.rect.bottom - m.rect.top,
-            )
-            .unwrap_or_else(|e| fail(&e));
-            if opts.cursor {
-                cap.draw_cursor(m.rect.left, m.rect.top);
-            }
-            cap.to_shot(None)
-        }
-        Mode::Rect(x, y, w, h) => {
-            let mut cap = Capture::new(x, y, w, h).unwrap_or_else(|e| fail(&e));
-            if opts.cursor {
-                cap.draw_cursor(x, y);
-            }
-            cap.to_shot(None)
-        }
-        Mode::List => unreachable!(),
-    };
-
-    // 输出目标: 默认写文件; --clip 且未指定 -o 时仅复制
-    let want_file = opts.out.is_some() || !opts.clip;
-    let bmp = opts.bmp
-        || opts
-            .out
-            .as_deref()
-            .map(|p| p.to_ascii_lowercase().ends_with(".bmp"))
-            .unwrap_or(false);
-
-    let mut saved_path: Option<String> = None;
-    if want_file {
-        let path = opts.out.clone().unwrap_or_else(|| default_filename(bmp));
-        let bytes = if bmp {
-            shot_to_bmp(&shot)
-        } else {
-            shot_to_png(&shot)
-        };
-        if let Err(e) = std::fs::write(&path, &bytes) {
-            fail(&format!("写入文件失败 ({path}): {e}"));
-        }
-        saved_path = Some(path);
-        let _ = bytes;
-    }
-
-    if opts.clip {
-        if let Err(e) = copy_to_clipboard(&shot) {
-            fail(&e);
-        }
-    }
-
-    // 结果摘要
-    println!();
-    if let Some(p) = &saved_path {
-        let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-        println!(
-            "  \x1b[32m✓\x1b[0m 已保存 {p}  ({}×{}, {})",
-            shot.w,
-            shot.h,
-            human_size(size)
-        );
-    }
-    if opts.clip {
-        println!(
-            "  \x1b[32m✓\x1b[0m 已复制到剪贴板  ({}×{})",
-            shot.w, shot.h
-        );
-    }
-    if let Some(t) = &shot.title {
-        if !t.is_empty() {
-            println!("  活动窗口: {t}");
-        }
-    }
-    println!();
-}

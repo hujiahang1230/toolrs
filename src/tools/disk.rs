@@ -3,11 +3,12 @@
 use crate::ffi;
 use crate::util::*;
 
-pub fn run() {
+/// 收集磁盘信息，每行: [盘符, 类型, 文件系统, 卷标, 总计/可用, 已用%]
+pub fn collect() -> Vec<Vec<String>> {
     let mut buf = vec![0u16; 512];
     let n = unsafe { ffi::GetLogicalDriveStringsW(buf.len() as u32, buf.as_mut_ptr()) };
     if n == 0 || n as usize >= buf.len() {
-        fail(&format!("枚举驱动器失败: {}", last_error()));
+        return vec![vec!["枚举驱动器失败".into()]];
     }
     let text = wbuf(&buf);
     let mut rows = Vec::new();
@@ -23,10 +24,16 @@ pub fn run() {
             _ => "未知",
         };
         if dtype == ffi::DRIVE_NO_ROOT_DIR || dtype == ffi::DRIVE_UNKNOWN {
-            rows.push(vec![root.to_string(), type_str.into(), "-".into(), "-".into(), "-".into(), "-".into()]);
+            rows.push(vec![
+                root.to_string(),
+                type_str.into(),
+                "-".into(),
+                "-".into(),
+                "-".into(),
+                "-".into(),
+            ]);
             continue;
         }
-        // 文件系统 / 卷标
         let mut fs_name = [0u16; 64];
         let mut vol_name = [0u16; 64];
         let mut serial: ffi::DWORD = 0;
@@ -49,7 +56,6 @@ pub fn run() {
         } else {
             ("-".into(), "-".into())
         };
-        // 空间
         let (mut total, mut free) = (0u64, 0u64);
         let space_ok = unsafe {
             ffi::GetDiskFreeSpaceExW(
@@ -78,12 +84,5 @@ pub fn run() {
             pct,
         ]);
     }
-    println!();
-    println!("\x1b[1m== 磁盘空间 ==\x1b[0m");
-    print_table(
-        &["盘符", "类型", "文件系统", "卷标", "总计 / 可用", "已用"],
-        &rows,
-        &[5],
-    );
-    println!();
+    rows
 }

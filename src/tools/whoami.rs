@@ -3,8 +3,8 @@
 use crate::ffi;
 use crate::util::*;
 
-pub fn run() {
-    // 用户名
+/// 收集当前账户信息，返回 (项目, 值) 列表
+pub fn collect() -> Vec<(String, String)> {
     let mut size: ffi::DWORD = 256;
     let mut buf = vec![0u16; size as usize];
     let user_ok = unsafe { ffi::GetUserNameW(buf.as_mut_ptr(), &mut size) } != 0;
@@ -14,16 +14,14 @@ pub fn run() {
         "-".into()
     };
 
-    // DOMAIN\user (SamCompatible)
     let mut size2: ffi::DWORD = 512;
     let mut buf2 = vec![0u16; size2 as usize];
     let full_ok =
         unsafe { ffi::GetUserNameExW(ffi::NameSamCompatible, buf2.as_mut_ptr(), &mut size2) } != 0;
     let full = if full_ok { wbuf(&buf2) } else { user.clone() };
 
-    // SID
     let account_w = wide(&full);
-    let mut sid_buf = [0u8; 68]; // SECURITY_MAX_SID_SIZE = 68
+    let mut sid_buf = [0u8; 68];
     let mut sid_len = sid_buf.len() as ffi::DWORD;
     let mut domain = [0u16; 256];
     let mut domain_len = domain.len() as ffi::DWORD;
@@ -71,11 +69,10 @@ pub fn run() {
         }
     };
 
-    println!();
-    println!("\x1b[1m== 当前账户 ==\x1b[0m");
-    println!("  用户名    : {user}");
-    println!("  完整账户  : {full}");
-    println!("  SID       : {sid_str}");
-    println!("  计算机    : {computer}");
-    println!();
+    vec![
+        ("用户名".to_string(), user),
+        ("完整账户".to_string(), full),
+        ("SID".to_string(), sid_str),
+        ("计算机".to_string(), computer),
+    ]
 }

@@ -3,7 +3,8 @@
 use crate::ffi;
 use crate::util::*;
 
-pub fn run() {
+/// 收集网卡信息，每行: [Idx, 名称, 类型, 状态, 地址, MAC, MTU, IP 地址]
+pub fn collect_adapters() -> Result<Vec<Vec<String>>, String> {
     // 第一次调用获取所需缓冲区大小
     let mut size: ffi::ULONG = 0;
     let ret = unsafe {
@@ -16,9 +17,8 @@ pub fn run() {
         )
     };
     if ret != ffi::ERROR_BUFFER_OVERFLOW || size == 0 {
-        fail(&format!("获取网卡信息失败 (代码 {ret})"));
+        return Err(format!("获取网卡信息失败 (代码 {ret})"));
     }
-    // 按 8 字节对齐分配
     let words = (size as usize + 7) / 8;
     let mut buf: Vec<u64> = vec![0; words];
     let mut size2: ffi::ULONG = size;
@@ -32,7 +32,7 @@ pub fn run() {
         )
     };
     if ret != 0 {
-        fail(&format!("获取网卡信息失败 (代码 {ret})"));
+        return Err(format!("获取网卡信息失败 (代码 {ret})"));
     }
 
     let mut rows: Vec<Vec<String>> = Vec::new();
@@ -40,7 +40,7 @@ pub fn run() {
     loop {
         let friendly = unsafe { wstr(cur.FriendlyName) };
         let desc = unsafe { wstr(cur.Description) };
-        let name = if friendly.is_empty() { desc.clone() } else { friendly };
+        let name = if friendly.is_empty() { desc } else { friendly };
         let mac = if cur.PhysicalAddressLength > 0 {
             let len = (cur.PhysicalAddressLength as usize).min(8);
             cur.PhysicalAddress[..len]
@@ -59,8 +59,8 @@ pub fn run() {
             _ => "其他",
         };
         let status = match cur.OperStatus {
-            ffi::IfOperStatusUp => "↑ 已连接",
-            ffi::IfOperStatusDown => "↓ 断开",
+            ffi::IfOperStatusUp => "已连接",
+            ffi::IfOperStatusDown => "断开",
             ffi::IfOperStatusTesting => "测试",
             ffi::IfOperStatusDormant => "休眠",
             ffi::IfOperStatusNotPresent => "不存在",
@@ -73,7 +73,6 @@ pub fn run() {
             "静态"
         };
 
-        // 单播地址列表
         let mut addrs: Vec<String> = Vec::new();
         if !cur.FirstUnicastAddress.is_null() {
             let mut ua = cur.FirstUnicastAddress;
@@ -145,13 +144,5 @@ pub fn run() {
         }
         cur = unsafe { &*cur.Next };
     }
-
-    println!();
-    println!("\x1b[1m== 网络适配器 ==\x1b[0m");
-    print_table(
-        &["Idx", "名称", "类型", "状态", "地址", "MAC", "MTU", "IP 地址"],
-        &rows,
-        &[0, 6],
-    );
-    println!();
+    Ok(rows)
 }

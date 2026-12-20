@@ -1,6 +1,5 @@
 //! hash — 文件 SHA-256 校验（纯 Rust 实现，无第三方依赖）
 
-use crate::util::*;
 use std::io::Read;
 
 // ---------------------------------------------------------------------------
@@ -120,10 +119,8 @@ impl Sha256 {
 
     pub fn finalize(mut self) -> [u8; 32] {
         let bit_len = self.total_len.wrapping_mul(8);
-        // padding: 0x80 + zeros + 8 字节大端长度
         self.update(&[0x80]);
         while self.buf_len != 56 {
-            // update 会改变 total_len，这里直接操作缓冲
             self.buf[self.buf_len] = 0;
             self.buf_len += 1;
             if self.buf_len == 64 {
@@ -143,30 +140,8 @@ impl Sha256 {
     }
 }
 
-// ---------------------------------------------------------------------------
-
-pub fn run(args: &[String]) {
-    if args.is_empty() {
-        fail("用法: toolrs hash <文件> [文件2] …");
-    }
-    println!();
-    let mut failed = false;
-    for path in args {
-        match hash_file(path) {
-            Ok(digest) => println!("  SHA-256  {digest}  {path}"),
-            Err(e) => {
-                println!("  \x1b[31m失败\x1b[0m     {path}: {e}");
-                failed = true;
-            }
-        }
-    }
-    println!();
-    if failed {
-        std::process::exit(1);
-    }
-}
-
-fn hash_file(path: &str) -> Result<String, String> {
+/// 计算文件 SHA-256，返回小写十六进制
+pub fn hash_file(path: &str) -> Result<String, String> {
     let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
@@ -230,7 +205,6 @@ mod tests {
 
     #[test]
     fn cross_block() {
-        // 55/56/63/64/65 字节的边界情况
         for n in [55usize, 56, 63, 64, 65, 119, 128] {
             let data = vec![0x5au8; n];
             let mut h = Sha256::new();

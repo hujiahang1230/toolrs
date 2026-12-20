@@ -1,53 +1,38 @@
-# toolrs — Windows 平台工具集
+# toolrs — Windows 图形界面工具集
 
-使用 **Rust** 编写的 Windows 命令行工具集，零第三方依赖，单文件绿色免安装。
-所有 Win32 API 均在 [`src/ffi.rs`](src/ffi.rs) 中手工声明，结构体布局带编译期断言校验。
+使用 **Rust + Win32 API** 编写的单文件 GUI 工具软件，零第三方依赖，绿色免安装。
+所有 Win32 API 均在 [`src/ffi.rs`](src/ffi.rs) 中手工声明，结构体布局带编译期断言校验；
+界面由原生控件（ListView / Edit / ComboBox / Button）直接构建，不依赖任何 GUI 框架。
 
 ```
 工具链: Rust 1.100.1 + Zig 0.17.1 (交叉编译自 Linux)
-目标:   x86_64 Windows (UCRT 运行时)
-产物:   target/x86_64-pc-windows-gnu/release/toolrs.exe  (~1.1 MB)
+目标:   x86_64 Windows (UCRT 运行时, PE 子系统 = Windows GUI)
+产物:   target/x86_64-pc-windows-gnu/release/toolrs.exe  (~1.2 MB)
 ```
 
-## 功能一览
+## 界面与功能
 
-| 命令 | 说明 |
+双击 `toolrs.exe` 打开主窗口（约 1040×700，不可缩放）。左侧为 8 个导航按钮，右侧对应 8 个页面：
+
+| 页面 | 功能 |
 |---|---|
-| `toolrs sysinfo` | 系统概况：OS 版本、主机名、CPU、内存、运行时间、开机时间 |
-| `toolrs disk` | 逻辑驱动器：类型、文件系统、卷标、容量与使用率 |
-| `toolrs ps` | 进程列表（PID/父PID/线程/内存，按内存占用排序） |
-| `toolrs ps kill <PID>` | 结束进程 |
-| `toolrs net` | 网卡与 IP：状态、MAC、MTU、单播地址、DHCP |
-| `toolrs netstat` | TCP 连接表（IPv4/IPv6，含所属进程名） |
-| `toolrs port <主机> <端口>` | TCP 端口连通性测试（支持多地址，3s 超时） |
-| `toolrs shot` | **截图**: 全屏（虚拟屏幕）/ `active` 活动窗口 / `region` 交互框选 / `screen <n>` 单显示器 / `<x y w h>` 指定区域 / `list` 显示器列表 |
-| `toolrs shot …` 选项 | `-o <文件>` 输出路径、`-d <秒>` 延迟、`--bmp` 格式、`--clip` 剪贴板、`--cursor` 含指针（`toolrs help shot` 详情） |
-| `toolrs svc list [过滤词]` | Windows 服务列表（状态/类型） |
-| `toolrs svc query/start/stop <服务名>` | 查询 / 启动 / 停止服务（start、stop 需管理员） |
-| `toolrs reg get <键> [值]` | 读取注册表值；不带值名则列出该键全部值 |
-| `toolrs reg ls <键>` | 列出子键与值 |
-| `toolrs reg set <键> <值> <数据> [类型]` | 写入注册表值（sz/expand_sz/dword/qword/multi/binary） |
-| `toolrs reg del <键> [值]` | 删除值；不带值名删除整个键 |
-| `toolrs hash <文件>...` | 计算文件 SHA-256（纯 Rust 实现） |
-| `toolrs env [过滤词]` | 环境变量列表 |
-| `toolrs whoami` | 当前用户名、完整账户、SID、计算机名 |
-| `toolrs hosts` | 查看 `hosts` 文件条目 |
-| `toolrs help` | 中文帮助 |
+| **系统** | 系统信息（OS 版本/注册表安装记录）、磁盘空间（容量/可用/使用率）、当前账户（用户/SID/权限组）；可一键刷新 |
+| **进程** | 全部进程列表（按内存排序），支持按名称/PID 过滤；选中后可结束进程（TerminateProcess，带确认） |
+| **服务** | 系统服务列表（名称/显示名/状态/类型），支持过滤；查询详情、启动、停止（SCM，与 services.msc 一致） |
+| **网络** | 网卡表（类型/状态/MAC/MTU/IP）、TCP 连接表（含进程名）、任意主机端口连通性探测（3s 超时，显示耗时） |
+| **注册表** | 路径输入打开（HKLM/HKCU/HKCR/HKU/HKCC），双击子键进入，上级/刷新；值的类型与数据完整解析（SZ/DWORD/QWORD/MULTI/BINARY）；新建字符串值、新建 DWORD 值、删除值 |
+| **截图** | 全屏（多显示器拼接）/ 活动窗口 / 框选区域 / 指定显示器；延迟秒数、是否绘制鼠标指针；实时预览（等比缩放）；保存为 PNG（无损）/ BMP，或一键复制到剪贴板 |
+| **文件** | SHA-256 文件校验（选择文件即算，纯 Rust 实现）；查看 hosts 文件；查看环境变量 |
+| **帮助** | 中文功能说明与提示 |
 
-注册表路径示例：
-
-```console
-> toolrs reg get HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion ProductName
-> toolrs reg ls HKCU\Environment
-> toolrs reg set HKCU\Environment MY_VAR "hello" sz
-> toolrs reg set HKLM\SOFTWARE\Demo Port 8080 dword
-```
+所有错误均以 MessageBox 对话框提示；注册表新建值等输入使用模态对话框。
 
 ## 构建
 
 ### 一键构建（本仓库）
 
 ```bash
+source /home/user/toolchain/env.sh   # 提供 cargo/rustc/zig 与离线依赖环境
 ./build.sh
 # → target/x86_64-pc-windows-gnu/release/toolrs.exe
 ```
@@ -57,7 +42,7 @@
 `build.sh` 实际执行的命令（所有要素缺一不可）：
 
 ```bash
-source /home/user/toolchain/env.sh   # 提供 cargo/rustc/zig 与离线依赖环境
+source /home/user/toolchain/env.sh
 cargo build --release \
     --target .cargo/x86_64-pc-windows-gnu.json \
     -Zbuild-std=std,panic_abort \
@@ -73,19 +58,23 @@ cargo build --release \
 |---|---|---|
 | rustc / cargo 1.100.1 | PyPI `rustc-bin` 系列 wheel | 编译器 |
 | Zig 0.17.1 | PyPI `ziglang` wheel | **链接器**（`zig cc`）与 `dlltool`，自带 mingw/UCRT 导入库 |
-| `-Zbuild-std` | Rust 源码 (rust-lang/rust @1.100.1) + GitHub 离线 vendor 的 31 个依赖 | 为目标平台编译 std |
+| `-Zbuild-std` | Rust 源码 (rust-lang/rust @1.100.1，含 `library/backtrace` 子模块) + GitHub 离线 vendor 的 31 个依赖 | 为目标平台编译 std |
 | `.cargo/x86_64-pc-windows-gnu.json` | `rustc --print target-spec-json` 定制 | 将默认的 `-lmsvcrt` 改为 **`-lucrtbase`**（UCRT 运行时） |
-| `zig-cc-windows-gnu.sh` | 包装脚本 | 指定 Zig 为链接器，并补充 `libpthread.a` / `libsynchronization.a` 搜索路径 |
+| `zig-cc-windows-gnu.sh` | 包装脚本 | 指定 Zig 为链接器，补充本地占位库搜索路径 |
+| `rustc-wrapper.sh` (RUSTC_WRAPPER) | 包装脚本 | 注入 `-C link-self-contained=no -C linker-features=-lld`（cargo 对自定义 JSON target 会丢弃 rustflags，且发行版无自包含链接组件/系统无 lld） |
+| `x86_64-w64-mingw32-dlltool` | `zig dlltool` 包装（PATH 内） | rustc 为 raw-dylib 生成导入库 |
 
 关键点：
 
 - **零外部 crate**：工具集本身不依赖任何 crates.io 包，因此可在完全离线环境构建；
-  `-Zbuild-std` 所需依赖已按 `library/Cargo.lock` 版本 vendor 到本机。
-- **`.cargo/config.toml`** 设置 `-C link-self-contained=no`（发行版不含自包含组件），
-  并把链接器指向 Zig 包装脚本。
+  `-Zbuild-std` 所需依赖已按 `library/Cargo.lock` 版本 vendor 到本地目录
+  （`CARGO_HOME/config.toml` 将 crates-io 替换为该目录，离线模式）。
+- **`.cargo/config.toml`** 设置 `-C link-self-contained=no`，并把链接器指向 Zig 包装脚本。
 - **自定义 target spec** 文件名保持 `x86_64-pc-windows-gnu`，使配置键
-  `[target.x86_64-pc-windows-gnu]` 继续生效；仅将 `late-link-args` 中的
+  `[target.x86_64-pc-windows-gnu]` 继续生效；`late-link-args` 中的
   `msvcrt` 全部替换为 `ucrtbase`（UCRT 是微软当前维护的 C 运行时，Win10+ 内置）。
+- **PE 子系统**：`main.rs` 声明 `#![windows_subsystem = "windows"]`，构建后经确认
+  PE 头 `Subsystem = 2 (WINDOWS)` —— 双击运行不会弹出控制台窗口。
 
 ### 在普通环境构建
 
@@ -109,10 +98,15 @@ toolrs/
 │   ├── config.toml         # 链接器与 rustflags 配置
 │   └── x86_64-pc-windows-gnu.json   # UCRT 定制 target spec
 └── src/
-    ├── main.rs             # 子命令分发 + 中文帮助
+    ├── main.rs             # GUI 入口：panic→MessageBox、公共控件初始化、消息循环
     ├── ffi.rs              # Win32 API 手工绑定 + 编译期布局断言
     ├── png.rs              # 纯 Rust PNG 编码器 (zlib + DEFLATE 定长 Huffman + LZ77)
-    ├── util.rs             # 宽字符串/错误/表格/时间/大小/IPv6 工具
+    ├── util.rs             # 宽字符串/错误/时间/大小/IPv6 工具
+    ├── gui/
+    │   ├── mod.rs          # 主窗口、侧边导航、页面切换、WM_COMMAND/WM_NOTIFY 分发
+    │   ├── ctl.rs          # 控件创建/字体/ListView/文件对话框/MessageBox 辅助
+    │   ├── dialog.rs       # 模态输入对话框 (禁用主窗 + 嵌套消息循环)
+    │   └── page_*.rs       # 系统/进程/服务/网络/注册表/截图/文件/帮助 8 个页面
     └── tools/
         ├── sysinfo.rs  disk.rs   env.rs    whoami.rs  hosts.rs
         ├── ps.rs       svc.rs    net.rs    netstat.rs port.rs
@@ -120,17 +114,20 @@ toolrs/
         └── mod.rs
 ```
 
-### 截图工具实现要点
+### 实现要点
 
-- **采集**: `CreateDIBSection`（top-down 32bpp）+ `BitBlt`，坐标支持负值（虚拟屏幕）；
-  活动窗口优先 `DwmGetWindowAttribute` 可见边界 + `PrintWindow(PW_RENDERFULLCONTENT)`
-  （失败或全黑时回退屏幕截取）。
-- **交互框选**: 采集冻结画面 → 顶层全屏 `WS_POPUP` 覆盖窗口绘制背景与拖拽框，
-  消息循环 + `SetCapture`，ESC/右键取消。
-- **PNG 编码**: 自研 RFC1950/1951 实现——LZ77（3字节哈希链，窗口32KB）+
-  定长 Huffman，CRC-32/Adler-32 手写；已用 Python `zlib` 独立验证
-  （解压、CRC、像素逐字节一致），典型桌面截图压缩至原始数据的 ~1%。
-- **剪贴板**: `CF_DIB`（bottom-up 32bpp，最大兼容）；**BMP** 手写文件头（pack2）。
+- **进程/服务/网络数据**：`CreateToolhelp32Snapshot`、服务控制管理器 (SCM)、
+  `GetIfTable2`/`GetAdaptersAddresses`、`GetExtendedTcpTable`，均以数据结构返回、由页面填充 ListView。
+- **截图**: `CreateDIBSection`（top-down 32bpp）+ `BitBlt`，坐标支持负值（虚拟屏幕）；
+  活动窗口优先 `DwmGetWindowAttribute` 可见边界 + `PrintWindow(PW_RENDERFULLCONTENT)`；
+  交互框选为顶层 `WS_POPUP` 覆盖窗口（冻结画面 + 拖拽 + ESC 取消）；
+  预览用 DIB Section + 最近邻等比缩放经 `STM_SETIMAGE` 显示。
+- **PNG 编码**: 自研 RFC1950/1951——LZ77（3字节哈希链）+ 定长 Huffman，CRC-32/Adler-32 手写；
+  已用 Python `zlib` 独立验证（解压、CRC、像素逐字节一致）。
+- **注册表**: `RegOpenKeyExW(KEY_WOW64_64KEY)` 统一 64 位视图；数据按类型渲染
+  （SZ/DWORD/QWORD/MULTI_SZ/BINARY hex）。
+- **模态输入**: 创建弹窗 → `EnableWindow(主窗, FALSE)` → 嵌套 `GetMessage` 循环，
+  `WM_DESTROY → PostQuitMessage` 由嵌套循环消费后返回。
 
 ## 测试
 
@@ -157,12 +154,10 @@ PNG 编码器另经 Python `zlib` 交叉验证（6幅测试图：纯色/渐变/U
 
 ## 兼容性与权限
 
-- 目标：**Windows 10/11 x64**（UCRT 内置；使用了 `GetTickCount64`、
-  `RtlGetVersion`、`GetAdaptersAddresses` 等 Vista+ API）。
-- 控制台输出 UTF-8（自动 `SetConsoleOutputCP(65001)`），中文表格对齐
-  按 CJK 双宽字符计算。
-- 需要管理员权限的命令：`svc start` / `svc stop`（以及 `reg` 写入
-  HKLM 等受保护位置）。
+- 目标：**Windows 10/11 x64**（UCRT 内置；使用了 `GetTickCount64`、`RtlGetVersion`、
+  `GetAdaptersAddresses`、`DwmGetWindowAttribute` 等 Vista+ API）。
+- **PE 子系统 = Windows**：双击直接运行，无控制台窗口；崩溃时弹出错误对话框而非闪退。
+- 需要管理员权限的操作：服务启动/停止、写入 HKLM 等受保护注册表位置、结束他人进程。
 
 ## 许可证
 
