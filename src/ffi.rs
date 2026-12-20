@@ -1,0 +1,582 @@
+//! 手工编写的 Win32 API 绑定（零第三方依赖）
+//!
+//! 所有结构体均带有 `#[repr(C)]`，并在文件末尾用编译期断言
+//! 校验其在 x86_64-pc-windows-gnu 目标下的内存布局。
+
+// Win32 常量/结构体按微软命名惯例 (camelCase)，此处不做风格转换
+#![allow(non_snake_case, non_camel_case_types, non_upper_case_globals, dead_code)]
+
+use std::os::raw::c_void;
+
+// ---------------------------------------------------------------------------
+// 基础类型
+// ---------------------------------------------------------------------------
+pub type BOOL = i32;
+pub type DWORD = u32;
+pub type ULONG = u32;
+pub type WORD = u16;
+pub type BYTE = u8;
+pub type WCHAR = u16;
+pub type HANDLE = isize;
+pub type HKEY = isize;
+pub type SC_HANDLE = isize;
+pub type LSTATUS = i32;
+pub type NTSTATUS = i32;
+pub type ULONG_PTR = usize;
+
+pub const NULL: *mut c_void = std::ptr::null_mut();
+pub const INVALID_HANDLE_VALUE: HANDLE = -1;
+pub const TRUE: BOOL = 1;
+pub const FALSE: BOOL = 0;
+
+// 错误码
+pub const ERROR_SUCCESS: u32 = 0;
+pub const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+pub const ERROR_MORE_DATA: u32 = 234;
+pub const ERROR_NO_MORE_ITEMS: u32 = 259;
+pub const ERROR_BUFFER_OVERFLOW: u32 = 111;
+pub const ERROR_SERVICE_ALREADY_RUNNING: u32 = 1056;
+pub const ERROR_SERVICE_NOT_ACTIVE: u32 = 1062;
+
+// 注册表
+pub const HKEY_CLASSES_ROOT: HKEY = (0x8000_0000u32 as i32) as HKEY;
+pub const HKEY_CURRENT_USER: HKEY = (0x8000_0001u32 as i32) as HKEY;
+pub const HKEY_LOCAL_MACHINE: HKEY = (0x8000_0002u32 as i32) as HKEY;
+pub const HKEY_USERS: HKEY = (0x8000_0003u32 as i32) as HKEY;
+pub const HKEY_CURRENT_CONFIG: HKEY = (0x8000_0005u32 as i32) as HKEY;
+
+pub const KEY_QUERY_VALUE: DWORD = 0x0001;
+pub const KEY_ENUMERATE_SUB_KEYS: DWORD = 0x0008;
+pub const KEY_READ: DWORD = 0x20019;
+pub const KEY_WRITE: DWORD = 0x20006;
+pub const KEY_CREATE_SUB_KEY: DWORD = 0x0004;
+pub const KEY_WOW64_64KEY: DWORD = 0x0100;
+
+pub const REG_NONE: DWORD = 0;
+pub const REG_SZ: DWORD = 1;
+pub const REG_EXPAND_SZ: DWORD = 2;
+pub const REG_BINARY: DWORD = 3;
+pub const REG_DWORD: DWORD = 4;
+pub const REG_DWORD_BIG_ENDIAN: DWORD = 5;
+pub const REG_LINK: DWORD = 6;
+pub const REG_MULTI_SZ: DWORD = 7;
+pub const REG_QWORD: DWORD = 11;
+
+// 服务
+pub const SC_MANAGER_CONNECT: DWORD = 0x0001;
+pub const SC_MANAGER_ENUMERATE_SERVICE: DWORD = 0x0004;
+pub const SERVICE_QUERY_STATUS: DWORD = 0x0004;
+pub const SERVICE_START: DWORD = 0x0010;
+pub const SERVICE_STOP: DWORD = 0x0020;
+pub const SERVICE_CONTROL_STOP: DWORD = 0x0001;
+pub const SERVICE_STATE_ALL: DWORD = 0x0003;
+pub const SC_STATUS_PROCESS_INFO: DWORD = 0;
+pub const SERVICE_WIN32_OWN_PROCESS: DWORD = 0x10;
+pub const SERVICE_WIN32_SHARE_PROCESS: DWORD = 0x20;
+pub const SERVICE_KERNEL_DRIVER: DWORD = 0x1;
+pub const SERVICE_FILE_SYSTEM_DRIVER: DWORD = 0x2;
+pub const SERVICE_INTERACTIVE_PROCESS: DWORD = 0x100;
+
+// 进程
+pub const TH32CS_SNAPPROCESS: DWORD = 0x0000_0002;
+pub const PROCESS_TERMINATE: DWORD = 0x0001;
+pub const PROCESS_QUERY_INFORMATION: DWORD = 0x0400;
+pub const PROCESS_QUERY_LIMITED_INFORMATION: DWORD = 0x1000;
+pub const PROCESS_VM_READ: DWORD = 0x0010;
+
+// 服务状态
+pub const SERVICE_STOPPED: DWORD = 0x1;
+pub const SERVICE_START_PENDING: DWORD = 0x2;
+pub const SERVICE_STOP_PENDING: DWORD = 0x3;
+pub const SERVICE_RUNNING: DWORD = 0x4;
+pub const SERVICE_CONTINUE_PENDING: DWORD = 0x5;
+pub const SERVICE_PAUSE_PENDING: DWORD = 0x6;
+pub const SERVICE_PAUSED: DWORD = 0x7;
+
+// FormatMessageW
+pub const FORMAT_MESSAGE_FROM_SYSTEM: DWORD = 0x0000_1000;
+pub const FORMAT_MESSAGE_IGNORE_INSERTS: DWORD = 0x0000_0200;
+
+// GetComputerNameExW
+pub const COMPUTER_NAME_PHYSICAL_DNS_HOST: DWORD = 3;
+
+// 驱动器类型
+pub const DRIVE_UNKNOWN: u32 = 0;
+pub const DRIVE_NO_ROOT_DIR: u32 = 1;
+pub const DRIVE_FIXED: u32 = 2;
+pub const DRIVE_REMOVABLE: u32 = 3;
+pub const DRIVE_REMOTE: u32 = 4;
+pub const DRIVE_CDROM: u32 = 5;
+pub const DRIVE_RAMDISK: u32 = 6;
+
+// GetAdaptersAddresses
+pub const AF_UNSPEC: DWORD = 0;
+pub const AF_INET: u16 = 2;
+pub const AF_INET6: u16 = 23;
+pub const IP_ADAPTER_DHCP_ENABLED: ULONG = 0x4;
+pub const IF_TYPE_ETHERNET_CSMACD: u32 = 6;
+pub const IF_TYPE_IEEE80211: u32 = 71;
+pub const IF_TYPE_SOFTWARE_LOOPBACK: u32 = 24;
+pub const IF_TYPE_TUNNEL: u32 = 131;
+
+// TCP 状态 (MIB_TCP_STATE)
+pub const MIB_TCP_STATE_CLOSED: DWORD = 1;
+pub const MIB_TCP_STATE_LISTEN: DWORD = 2;
+pub const MIB_TCP_STATE_SYN_SENT: DWORD = 3;
+pub const MIB_TCP_STATE_SYN_RCVD: DWORD = 4;
+pub const MIB_TCP_STATE_ESTAB: DWORD = 5;
+pub const MIB_TCP_STATE_FIN_WAIT1: DWORD = 6;
+pub const MIB_TCP_STATE_FIN_WAIT2: DWORD = 7;
+pub const MIB_TCP_STATE_CLOSE_WAIT: DWORD = 8;
+pub const MIB_TCP_STATE_CLOSING: DWORD = 9;
+pub const MIB_TCP_STATE_LAST_ACK: DWORD = 10;
+pub const MIB_TCP_STATE_TIME_WAIT: DWORD = 11;
+pub const MIB_TCP_STATE_DELETE_TCB: DWORD = 12;
+
+// 账户名格式 (GetUserNameExW)
+pub const NameUnknown: DWORD = 0;
+pub const NameFullyQualifiedDN: DWORD = 1;
+pub const NameSamCompatible: DWORD = 2;
+
+// IF_OPER_STATUS
+pub const IfOperStatusUp: u32 = 1;
+pub const IfOperStatusDown: u32 = 2;
+pub const IfOperStatusTesting: u32 = 3;
+pub const IfOperStatusDormant: u32 = 4;
+pub const IfOperStatusNotPresent: u32 = 5;
+pub const IfOperStatusLowerLayerDown: u32 = 6;
+
+// ---------------------------------------------------------------------------
+// 结构体
+// ---------------------------------------------------------------------------
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct FILETIME {
+    pub dwLowDateTime: DWORD,
+    pub dwHighDateTime: DWORD,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct SYSTEMTIME {
+    pub wYear: WORD,
+    pub wMonth: WORD,
+    pub wDayOfWeek: WORD,
+    pub wDay: WORD,
+    pub wHour: WORD,
+    pub wMinute: WORD,
+    pub wSecond: WORD,
+    pub wMilliseconds: WORD,
+}
+
+#[repr(C)]
+pub struct MEMORYSTATUSEX {
+    pub dwLength: DWORD,
+    pub dwMemoryLoad: DWORD,
+    pub ullTotalPhys: u64,
+    pub ullAvailPhys: u64,
+    pub ullTotalPageFile: u64,
+    pub ullAvailPageFile: u64,
+    pub ullTotalVirtual: u64,
+    pub ullAvailVirtual: u64,
+    pub ullAvailExtendedVirtual: u64,
+}
+
+#[repr(C)]
+pub struct SYSTEM_INFO {
+    pub wProcessorArchitecture: WORD,
+    pub wReserved: WORD,
+    pub dwPageSize: DWORD,
+    pub lpMinimumApplicationAddress: *mut c_void,
+    pub lpMaximumApplicationAddress: *mut c_void,
+    pub dwActiveProcessorMask: ULONG_PTR,
+    pub dwNumberOfProcessors: DWORD,
+    pub dwProcessorType: DWORD,
+    pub dwGranularity: DWORD,
+    pub wProcessorLevel: WORD,
+    pub wProcessorRevision: WORD,
+}
+
+#[repr(C)]
+pub struct OSVERSIONINFOEXW {
+    pub dwOSVersionInfoSize: DWORD,
+    pub dwMajorVersion: DWORD,
+    pub dwMinorVersion: DWORD,
+    pub dwBuildNumber: DWORD,
+    pub dwPlatformId: DWORD,
+    pub szCSDVersion: [WCHAR; 256],
+    pub wServicePackMajor: WORD,
+    pub wServicePackMinor: WORD,
+    pub wSuiteMask: WORD,
+    pub wProductType: BYTE,
+    pub wReserved: BYTE,
+}
+
+#[repr(C)]
+pub struct PROCESSENTRY32W {
+    pub dwSize: DWORD,
+    pub cntUsage: DWORD,
+    pub th32ProcessID: DWORD,
+    pub th32DefaultHeapID: ULONG_PTR,
+    pub th32ModuleID: DWORD,
+    pub cntThreads: DWORD,
+    pub th32ParentProcessID: DWORD,
+    pub pcPriClassBase: i32,
+    pub dwFlags: DWORD,
+    pub szExeFile: [WCHAR; 260],
+}
+
+#[repr(C)]
+pub struct PROCESS_MEMORY_COUNTERS_EX {
+    pub cb: DWORD,
+    pub PageFaultCount: DWORD,
+    pub PeakWorkingSetSize: usize,
+    pub WorkingSetSize: usize,
+    pub QuotaPeakPagedPoolUsage: usize,
+    pub QuotaPagedPoolUsage: usize,
+    pub QuotaPeakNonPagedPoolUsage: usize,
+    pub QuotaNonPagedPoolUsage: usize,
+    pub PagefileUsage: usize,
+    pub PeakPagefileUsage: usize,
+    pub PrivateUsage: usize,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct SERVICE_STATUS {
+    pub dwServiceType: DWORD,
+    pub dwCurrentState: DWORD,
+    pub dwControlsAccepted: DWORD,
+    pub dwWin32ExitCode: DWORD,
+    pub dwServiceSpecificExitCode: DWORD,
+    pub dwCheckPoint: DWORD,
+    pub dwWaitHint: DWORD,
+}
+
+#[repr(C)]
+pub struct SERVICE_STATUS_PROCESS {
+    pub dwServiceType: DWORD,
+    pub dwCurrentState: DWORD,
+    pub dwControlsAccepted: DWORD,
+    pub dwWin32ExitCode: DWORD,
+    pub dwServiceSpecificExitCode: DWORD,
+    pub dwCheckPoint: DWORD,
+    pub dwWaitHint: DWORD,
+    pub dwProcessId: DWORD,
+    pub dwServiceFlags: DWORD,
+}
+
+#[repr(C)]
+pub struct ENUM_SERVICE_STATUSW {
+    pub lpServiceName: *mut WCHAR,
+    pub lpDisplayName: *mut WCHAR,
+    pub ServiceStatus: SERVICE_STATUS,
+}
+
+#[repr(C)]
+pub struct MIB_TCPROW2 {
+    pub dwState: DWORD,
+    pub dwLocalAddr: DWORD,
+    pub dwLocalPort: DWORD,
+    pub dwRemoteAddr: DWORD,
+    pub dwRemotePort: DWORD,
+    pub dwOwningPid: DWORD,
+    pub dwOffloadState: DWORD,
+}
+
+#[repr(C)]
+pub struct MIB_TCP6ROW2 {
+    pub ucLocalAddr: [BYTE; 16],
+    pub dwLocalScopeId: DWORD,
+    pub dwLocalPort: DWORD,
+    pub ucRemoteAddr: [BYTE; 16],
+    pub dwRemoteScopeId: DWORD,
+    pub dwRemotePort: DWORD,
+    pub State: DWORD,
+    pub dwOwningPid: DWORD,
+    pub dwOffloadState: DWORD,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SOCKET_ADDRESS {
+    pub lpSockaddr: *mut BYTE,
+    pub iSockaddrLength: i32,
+}
+
+#[repr(C)]
+pub struct IP_ADAPTER_UNICAST_ADDRESS {
+    pub Length: ULONG,
+    pub Flags: DWORD,
+    pub Next: *mut IP_ADAPTER_UNICAST_ADDRESS,
+    pub Address: SOCKET_ADDRESS,
+    pub PrefixOrigin: i32,
+    pub SuffixOrigin: i32,
+    pub DadState: i32,
+    pub ValidLifetime: ULONG,
+    pub PreferredLifetime: ULONG,
+    pub LeaseLifetime: ULONG,
+    pub OnLinkPrefixLength: u8,
+    pub _pad: [u8; 7],
+}
+
+/// 只声明到 `FirstPrefix` 为止（我们用到的字段全部位于该偏移之前）。
+/// 调用 GetAdaptersAddresses 时按 OS 实际结构长度申请缓冲区，
+/// 遍历依靠 `Next` 指针，因此结构体更短是安全的。
+#[repr(C)]
+pub struct IP_ADAPTER_ADDRESSES {
+    pub Length: ULONG,
+    pub IfIndex: DWORD,
+    pub Next: *mut IP_ADAPTER_ADDRESSES,
+    pub AdapterName: *mut i8,
+    pub FirstUnicastAddress: *mut IP_ADAPTER_UNICAST_ADDRESS,
+    pub FirstAnycastAddress: *mut c_void,
+    pub FirstMulticastAddress: *mut c_void,
+    pub FirstDnsServerAddress: *mut c_void,
+    pub DnsSuffix: *mut WCHAR,
+    pub Description: *mut WCHAR,
+    pub FriendlyName: *mut WCHAR,
+    pub PhysicalAddress: [BYTE; 8],
+    pub PhysicalAddressLength: ULONG,
+    pub Flags: ULONG,
+    pub Mtu: ULONG,
+    pub IfType: ULONG,
+    pub OperStatus: ULONG,
+    pub Ipv6IfIndex: DWORD,
+    pub ZoneIndices: [DWORD; 16],
+    pub FirstPrefix: *mut c_void,
+}
+
+// ---------------------------------------------------------------------------
+// 外部函数声明
+// ---------------------------------------------------------------------------
+
+#[link(name = "kernel32")]
+extern "system" {
+    pub fn GetTickCount64() -> u64;
+    pub fn GlobalMemoryStatusEx(lpBuffer: *mut MEMORYSTATUSEX) -> BOOL;
+    pub fn GetSystemInfo(lpSystemInfo: *mut SYSTEM_INFO);
+    pub fn GetComputerNameExW(
+        NameType: DWORD,
+        lpBuffer: *mut WCHAR,
+        nSize: *mut DWORD,
+    ) -> BOOL;
+    pub fn GetLogicalDrives() -> DWORD;
+    pub fn GetLogicalDriveStringsW(nBufferLength: DWORD, lpBuffer: *mut WCHAR) -> DWORD;
+    pub fn GetDriveTypeW(lpRootPathName: *const WCHAR) -> DWORD;
+    pub fn GetDiskFreeSpaceExW(
+        lpDirectoryName: *const WCHAR,
+        lpFreeBytesAvailableToCaller: *mut u64,
+        lpTotalNumberOfBytes: *mut u64,
+        lpTotalNumberOfFreeBytes: *mut u64,
+    ) -> BOOL;
+    pub fn GetVolumeInformationW(
+        lpRootPathName: *const WCHAR,
+        lpVolumeNameBuffer: *mut WCHAR,
+        nVolumeNameSize: DWORD,
+        lpVolumeSerialNumber: *mut DWORD,
+        lpMaximumComponentLength: *mut DWORD,
+        lpFileSystemFlags: *mut DWORD,
+        lpFileSystemNameBuffer: *mut WCHAR,
+        nFileSystemNameSize: DWORD,
+    ) -> BOOL;
+    pub fn CreateToolhelp32Snapshot(dwFlags: DWORD, th32ProcessID: DWORD) -> HANDLE;
+    pub fn Process32FirstW(hSnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
+    pub fn Process32NextW(hSnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
+    pub fn OpenProcess(
+        dwDesiredAccess: DWORD,
+        bInheritHandle: BOOL,
+        dwProcessId: DWORD,
+    ) -> HANDLE;
+    pub fn TerminateProcess(hProcess: HANDLE, uExitCode: u32) -> BOOL;
+    pub fn CloseHandle(hObject: HANDLE) -> BOOL;
+    pub fn K32GetProcessMemoryInfo(
+        Process: HANDLE,
+        ppsmemCounters: *mut PROCESS_MEMORY_COUNTERS_EX,
+        cb: DWORD,
+    ) -> BOOL;
+    pub fn FormatMessageW(
+        dwFlags: DWORD,
+        lpSource: *const c_void,
+        dwMessageId: DWORD,
+        dwLanguageId: DWORD,
+        lpBuffer: *mut WCHAR,
+        nSize: DWORD,
+        arguments: *mut c_void,
+    ) -> DWORD;
+    pub fn SetConsoleOutputCP(wCodePageID: UINT) -> BOOL;
+    pub fn SetConsoleCP(wCodePageID: UINT) -> BOOL;
+    pub fn GetEnvironmentStringsW() -> *mut WCHAR;
+    pub fn FreeEnvironmentStringsW(lpszEnvironmentBlock: *mut WCHAR) -> BOOL;
+    pub fn LocalFree(hMem: HANDLE) -> HANDLE;
+    pub fn GetModuleFileNameW(hModule: HANDLE, lpFilename: *mut WCHAR, nSize: DWORD) -> DWORD;
+    pub fn SystemTimeToTzSpecificLocalTime(
+        lpTimeZoneInformation: *const c_void,
+        lpUniversalTime: *const SYSTEMTIME,
+        lpLocalTime: *mut SYSTEMTIME,
+    ) -> BOOL;
+}
+
+pub type UINT = u32;
+
+#[link(name = "ntdll")]
+extern "system" {
+    pub fn RtlGetVersion(lpVersionInformation: *mut OSVERSIONINFOEXW) -> NTSTATUS;
+}
+
+#[link(name = "advapi32")]
+extern "system" {
+    // —— 服务控制管理器 ——
+    pub fn OpenSCManagerW(
+        lpMachineName: *const WCHAR,
+        lpDatabaseName: *const WCHAR,
+        dwDesiredAccess: DWORD,
+    ) -> SC_HANDLE;
+    pub fn OpenServiceW(
+        hSCManager: SC_HANDLE,
+        lpServiceName: *const WCHAR,
+        dwDesiredAccess: DWORD,
+    ) -> SC_HANDLE;
+    pub fn CloseServiceHandle(hSCObject: SC_HANDLE) -> BOOL;
+    pub fn EnumServicesStatusW(
+        hSCManager: SC_HANDLE,
+        dwServiceType: DWORD,
+        dwServiceState: DWORD,
+        lpServices: *mut ENUM_SERVICE_STATUSW,
+        cbBufSize: DWORD,
+        pcbBytesNeeded: *mut DWORD,
+        lpServicesReturned: *mut DWORD,
+        lpResumeHandle: *mut DWORD,
+    ) -> BOOL;
+    pub fn QueryServiceStatusEx(
+        hService: SC_HANDLE,
+        dwInfoLevel: DWORD,
+        lpBuffer: *mut SERVICE_STATUS_PROCESS,
+        cbBufSize: DWORD,
+        pcbBytesNeeded: *mut DWORD,
+    ) -> BOOL;
+    pub fn StartServiceW(
+        hService: SC_HANDLE,
+        dwNumServiceArgs: DWORD,
+        lpServiceArgVectors: *const *const WCHAR,
+    ) -> BOOL;
+    pub fn ControlService(
+        hService: SC_HANDLE,
+        dwControl: DWORD,
+        lpServiceStatus: *mut SERVICE_STATUS,
+    ) -> BOOL;
+
+    // —— 注册表 ——
+    pub fn RegOpenKeyExW(
+        hKey: HKEY,
+        lpSubKey: *const WCHAR,
+        ulOptions: DWORD,
+        samDesired: DWORD,
+        phkResult: *mut HKEY,
+    ) -> LSTATUS;
+    pub fn RegCreateKeyExW(
+        hKey: HKEY,
+        lpSubKey: *const WCHAR,
+        Reserved: DWORD,
+        lpClass: *const WCHAR,
+        dwOptions: DWORD,
+        samDesired: DWORD,
+        lpSecurityAttributes: *const c_void,
+        phkResult: *mut HKEY,
+        lpdwDisposition: *mut DWORD,
+    ) -> LSTATUS;
+    pub fn RegCloseKey(hKey: HKEY) -> LSTATUS;
+    pub fn RegEnumKeyExW(
+        hKey: HKEY,
+        dwIndex: DWORD,
+        lpName: *mut WCHAR,
+        lpcchName: *mut DWORD,
+        lpReserved: *mut DWORD,
+        lpClass: *mut WCHAR,
+        lpcchClass: *mut DWORD,
+        lpLastWriteTime: *mut FILETIME,
+    ) -> LSTATUS;
+    pub fn RegEnumValueW(
+        hKey: HKEY,
+        dwIndex: DWORD,
+        lpValueName: *mut WCHAR,
+        lpcchValueName: *mut DWORD,
+        lpReserved: *mut DWORD,
+        lpType: *mut DWORD,
+        lpData: *mut BYTE,
+        lpcbData: *mut DWORD,
+    ) -> LSTATUS;
+    pub fn RegQueryValueExW(
+        hKey: HKEY,
+        lpValueName: *const WCHAR,
+        lpReserved: *mut DWORD,
+        lpType: *mut DWORD,
+        lpData: *mut BYTE,
+        lpcbData: *mut DWORD,
+    ) -> LSTATUS;
+    pub fn RegSetValueExW(
+        hKey: HKEY,
+        lpValueName: *const WCHAR,
+        Reserved: DWORD,
+        dwType: DWORD,
+        lpData: *const BYTE,
+        cbData: DWORD,
+    ) -> LSTATUS;
+    pub fn RegDeleteValueW(hKey: HKEY, lpValueName: *const WCHAR) -> LSTATUS;
+    pub fn RegDeleteKeyW(hKey: HKEY, lpSubKey: *const WCHAR) -> LSTATUS;
+
+    // —— 账户 ——
+    pub fn GetUserNameW(lpBuffer: *mut WCHAR, pcbBuffer: *mut DWORD) -> BOOL;
+    pub fn LookupAccountNameW(
+        lpSystemName: *const WCHAR,
+        lpAccountName: *const WCHAR,
+        Sid: *mut c_void,
+        cbSid: *mut DWORD,
+        ReferencedDomainName: *mut WCHAR,
+        cchReferencedDomainName: *mut DWORD,
+        peUse: *mut DWORD,
+    ) -> BOOL;
+    pub fn ConvertSidToStringSidW(Sid: *const c_void, StringSid: *mut *mut WCHAR) -> BOOL;
+}
+
+#[link(name = "secur32")]
+extern "system" {
+    pub fn GetUserNameExW(
+        NameFormat: DWORD,
+        lpBuffer: *mut WCHAR,
+        nSize: *mut DWORD,
+    ) -> BOOL;
+}
+
+#[link(name = "iphlpapi")]
+extern "system" {
+    pub fn GetAdaptersAddresses(
+        Family: DWORD,
+        Flags: DWORD,
+        Reserved: *mut c_void,
+        AdapterAddresses: *mut IP_ADAPTER_ADDRESSES,
+        SizePointer: *mut ULONG,
+    ) -> ULONG;
+    pub fn GetTcpTable2(pTcpTable: *mut c_void, pdwSize: *mut DWORD, bOrder: BOOL) -> DWORD;
+    pub fn GetTcp6Table2(pTcpTable: *mut c_void, pdwSize: *mut DWORD, bOrder: BOOL) -> DWORD;
+}
+
+// ---------------------------------------------------------------------------
+// 编译期布局断言（x86_64-pc-windows-gnu）
+// ---------------------------------------------------------------------------
+const _: () = {
+    assert!(std::mem::size_of::<MEMORYSTATUSEX>() == 64);
+    assert!(std::mem::size_of::<SYSTEM_INFO>() == 48);
+    assert!(std::mem::size_of::<OSVERSIONINFOEXW>() == 540);
+    assert!(std::mem::size_of::<PROCESSENTRY32W>() == 568);
+    assert!(std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() == 80);
+    assert!(std::mem::size_of::<SERVICE_STATUS>() == 28);
+    assert!(std::mem::size_of::<SERVICE_STATUS_PROCESS>() == 36);
+    assert!(std::mem::size_of::<ENUM_SERVICE_STATUSW>() == 48);
+    assert!(std::mem::size_of::<MIB_TCPROW2>() == 28);
+    assert!(std::mem::size_of::<MIB_TCP6ROW2>() == 60);
+    assert!(std::mem::size_of::<SOCKET_ADDRESS>() == 16);
+    assert!(std::mem::size_of::<IP_ADAPTER_UNICAST_ADDRESS>() == 64);
+    assert!(std::mem::size_of::<IP_ADAPTER_ADDRESSES>() == 184);
+};
