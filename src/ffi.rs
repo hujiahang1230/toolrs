@@ -416,6 +416,12 @@ extern "system" {
         lpUniversalTime: *const SYSTEMTIME,
         lpLocalTime: *mut SYSTEMTIME,
     ) -> BOOL;
+    // —— 剪贴板内存 ——
+    pub fn GlobalAlloc(uFlags: UINT, dwBytes: usize) -> HANDLE;
+    pub fn GlobalLock(hMem: HANDLE) -> *mut c_void;
+    pub fn GlobalUnlock(hMem: HANDLE) -> BOOL;
+    pub fn GlobalFree(hMem: HANDLE) -> HANDLE;
+    pub fn GetModuleHandleW(lpModuleName: *const WCHAR) -> HANDLE;
 }
 
 pub type UINT = u32;
@@ -562,6 +568,299 @@ extern "system" {
     pub fn GetTcp6Table2(pTcpTable: *mut c_void, pdwSize: *mut DWORD, bOrder: BOOL) -> DWORD;
 }
 
+// ===========================================================================
+// 截图相关：user32 / gdi32 / dwmapi
+// ===========================================================================
+
+// —— 消息与常量 ——
+pub const WM_DESTROY: u32 = 0x0002;
+pub const WM_PAINT: u32 = 0x000F;
+pub const WM_KEYDOWN: u32 = 0x0100;
+pub const WM_MOUSEMOVE: u32 = 0x0200;
+pub const WM_LBUTTONDOWN: u32 = 0x0201;
+pub const WM_LBUTTONUP: u32 = 0x0202;
+pub const WM_RBUTTONDOWN: u32 = 0x0204;
+pub const WM_NCCREATE: u32 = 0x0081;
+pub const VK_ESCAPE: usize = 27;
+pub const MK_LBUTTON: usize = 0x0001;
+
+pub const WS_POPUP: DWORD = 0x8000_0000;
+pub const WS_EX_TOPMOST: DWORD = 0x0000_0008;
+pub const WS_EX_TOOLWINDOW: DWORD = 0x0000_0080;
+pub const GWLP_USERDATA: i32 = -21;
+pub const SW_SHOW: i32 = 5;
+
+pub const SRCCOPY: u32 = 0x00CC_0020;
+pub const BI_RGB: DWORD = 0;
+pub const DIB_RGB_COLORS: u32 = 0;
+pub const PW_RENDERFULLCONTENT: u32 = 2;
+pub const PS_SOLID: i32 = 0;
+pub const TRANSPARENT: i32 = 1;
+pub const NULL_BRUSH: i32 = 5;
+pub const DEFAULT_GUI_FONT: i32 = 17;
+pub const DI_NORMAL: u32 = 0x0003;
+pub const CURSOR_SHOWING: DWORD = 0x0000_0001;
+pub const IDC_CROSS: usize = 32515;
+
+// 剪贴板
+pub const CF_DIB: u32 = 8;
+pub const GMEM_MOVEABLE: UINT = 0x0002;
+
+// GetSystemMetrics
+pub const SM_XVIRTUALSCREEN: i32 = 76;
+pub const SM_YVIRTUALSCREEN: i32 = 77;
+pub const SM_CXVIRTUALSCREEN: i32 = 78;
+pub const SM_CYVIRTUALSCREEN: i32 = 79;
+pub const SM_CMONITORS: i32 = 80;
+
+// DWM
+pub const DWMWA_EXTENDED_FRAME_BOUNDS: DWORD = 9;
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct RECT {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct POINT {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// 带 lPrivate 的完整 MSG（部分 SDK 头文件省略该字段；
+/// 多声明字段只会多分配内存，可避免缓冲区溢出）
+#[repr(C)]
+pub struct MSG {
+    pub hwnd: isize,
+    pub message: u32,
+    pub wParam: usize,
+    pub lParam: isize,
+    pub time: DWORD,
+    pub pt: POINT,
+    pub lPrivate: DWORD,
+}
+
+#[repr(C)]
+pub struct WNDCLASSEXW {
+    pub cbSize: UINT,
+    pub style: UINT,
+    pub lpFnWndProc: WNDPROC,
+    pub cbClsExtra: i32,
+    pub cbWndExtra: i32,
+    pub hInstance: HANDLE,
+    pub hIcon: HANDLE,
+    pub hCursor: HANDLE,
+    pub hbrBackground: HANDLE,
+    pub lpszMenuName: *const WCHAR,
+    pub lpszClassName: *const WCHAR,
+    pub hIconSm: HANDLE,
+}
+
+#[repr(C)]
+pub struct PAINTSTRUCT {
+    pub hdc: isize,
+    pub fErase: BOOL,
+    pub rcPaint: RECT,
+    pub fRestore: BOOL,
+    pub fIncUpdate: BOOL,
+    pub rgbReserved: [BYTE; 32],
+}
+
+#[repr(C)]
+pub struct MONITORINFOEXW {
+    pub cbSize: DWORD,
+    pub rcMonitor: RECT,
+    pub rcWork: RECT,
+    pub dwFlags: DWORD,
+    pub szDevice: [WCHAR; 32],
+}
+
+#[repr(C)]
+pub struct CURSORINFO {
+    pub cbSize: DWORD,
+    pub flags: DWORD,
+    pub ptScreenPos: POINT,
+    pub hCursor: HANDLE,
+}
+
+#[repr(C)]
+pub struct ICONINFO {
+    pub fIcon: BOOL,
+    pub xHotspot: DWORD,
+    pub yHotspot: DWORD,
+    pub hbmMask: HANDLE,
+    pub hbmColor: HANDLE,
+}
+
+#[repr(C)]
+pub struct BITMAPINFOHEADER {
+    pub biSize: DWORD,
+    pub biWidth: i32,
+    pub biHeight: i32,
+    pub biPlanes: WORD,
+    pub biBitCount: WORD,
+    pub biCompression: DWORD,
+    pub biSizeImage: DWORD,
+    pub biXPelsPerMeter: i32,
+    pub biYPelsPerMeter: i32,
+    pub biClrUsed: DWORD,
+    pub biClrImportant: DWORD,
+}
+
+#[repr(C)]
+pub struct BITMAPINFO {
+    pub bmiHeader: BITMAPINFOHEADER,
+    pub bmiColors: [DWORD; 1],
+}
+
+/// 与 Windows SDK 一致：#pragma pack(2)，总大小14字节
+#[repr(C, packed(2))]
+#[derive(Clone, Copy)]
+pub struct BITMAPFILEHEADER {
+    pub bfType: WORD,
+    pub bfSize: DWORD,
+    pub bfReserved1: WORD,
+    pub bfReserved2: WORD,
+    pub bfOffBits: DWORD,
+}
+
+type WNDPROC = Option<extern "system" fn(isize, u32, usize, isize) -> isize>;
+type MONITOR_ENUM_PROC =
+    Option<extern "system" fn(isize, isize, *const RECT, isize) -> BOOL>;
+
+#[link(name = "user32")]
+extern "system" {
+    pub fn GetDC(hWnd: isize) -> isize;
+    pub fn ReleaseDC(hWnd: isize, hdc: isize) -> i32;
+    pub fn GetForegroundWindow() -> isize;
+    pub fn GetWindowTextW(hWnd: isize, lpString: *mut WCHAR, nMaxCount: i32) -> i32;
+    pub fn GetWindowTextLengthW(hWnd: isize) -> i32;
+    pub fn GetWindowRect(hWnd: isize, lpRect: *mut RECT) -> BOOL;
+    pub fn IsWindow(hWnd: isize) -> BOOL;
+    pub fn IsIconic(hWnd: isize) -> BOOL;
+    pub fn IsWindowVisible(hWnd: isize) -> BOOL;
+    pub fn PrintWindow(hWnd: isize, hdcBlt: isize, nFlags: DWORD) -> BOOL;
+    pub fn GetSystemMetrics(nIndex: i32) -> i32;
+
+    pub fn RegisterClassExW(lpwcx: *const WNDCLASSEXW) -> WORD;
+    #[allow(clippy::too_many_arguments)]
+    pub fn CreateWindowExW(
+        dwExStyle: DWORD,
+        lpClassName: *const WCHAR,
+        lpWindowName: *const WCHAR,
+        dwStyle: DWORD,
+        X: i32,
+        Y: i32,
+        nWidth: i32,
+        nHeight: i32,
+        hWndParent: isize,
+        hMenu: HANDLE,
+        hInstance: HANDLE,
+        lpParam: *mut c_void,
+    ) -> isize;
+    pub fn DefWindowProcW(hWnd: isize, Msg: u32, wParam: usize, lParam: isize) -> isize;
+    pub fn DestroyWindow(hWnd: isize) -> BOOL;
+    pub fn ShowWindow(hWnd: isize, nCmdShow: i32) -> BOOL;
+    pub fn SetForegroundWindow(hWnd: isize) -> BOOL;
+    pub fn PostQuitMessage(nExitCode: i32);
+    pub fn GetMessageW(
+        lpMsg: *mut MSG,
+        hWnd: isize,
+        wMsgFilterMin: DWORD,
+        wMsgFilterMax: DWORD,
+    ) -> i32;
+    pub fn TranslateMessage(lpMsg: *const MSG) -> BOOL;
+    pub fn DispatchMessageW(lpMsg: *const MSG) -> isize;
+    pub fn BeginPaint(hWnd: isize, lpPaint: *mut PAINTSTRUCT) -> isize;
+    pub fn EndPaint(hWnd: isize, lpPaint: *const PAINTSTRUCT) -> BOOL;
+    pub fn InvalidateRect(hWnd: isize, lpRect: *const RECT, bErase: BOOL) -> BOOL;
+    pub fn UpdateWindow(hWnd: isize) -> BOOL;
+    pub fn SetCapture(hWnd: isize) -> isize;
+    pub fn ReleaseCapture() -> BOOL;
+    pub fn LoadCursorW(hInstance: isize, lpCursorName: *const usize) -> isize;
+    pub fn SetWindowLongPtrW(hWnd: isize, nIndex: i32, dwNewLong: isize) -> isize;
+    pub fn GetWindowLongPtrW(hWnd: isize, nIndex: i32) -> isize;
+    pub fn EnumDisplayMonitors(
+        hdc: isize,
+        lprcClip: *const RECT,
+        lpfnEnum: MONITOR_ENUM_PROC,
+        dwData: isize,
+    ) -> BOOL;
+    pub fn GetMonitorInfoW(hMonitor: isize, lpmi: *mut MONITORINFOEXW) -> BOOL;
+    pub fn OpenClipboard(hWndNewOwner: isize) -> BOOL;
+    pub fn CloseClipboard() -> BOOL;
+    pub fn EmptyClipboard() -> BOOL;
+    pub fn SetClipboardData(uFormat: u32, hMem: HANDLE) -> HANDLE;
+    pub fn GetCursorInfo(pci: *mut CURSORINFO) -> BOOL;
+    pub fn GetIconInfo(hIcon: HANDLE, piconinfo: *mut ICONINFO) -> BOOL;
+    pub fn DrawIconEx(
+        hdc: isize,
+        xLeft: i32,
+        yTop: i32,
+        hIcon: isize,
+        cxWidth: i32,
+        cyWidth: i32,
+        istepIfAniCur: DWORD,
+        hbrFlickerFreeDraw: HANDLE,
+        diFlags: DWORD,
+    ) -> BOOL;
+}
+
+#[link(name = "gdi32")]
+extern "system" {
+    pub fn CreateCompatibleDC(hdc: isize) -> isize;
+    pub fn CreateCompatibleBitmap(hdc: isize, cx: i32, cy: i32) -> isize;
+    pub fn DeleteDC(hdc: isize) -> BOOL;
+    pub fn DeleteObject(hObject: isize) -> BOOL;
+    pub fn SelectObject(hdc: isize, h: isize) -> isize;
+    pub fn BitBlt(
+        hdc: isize,
+        nXDest: i32,
+        nYDest: i32,
+        nWidth: i32,
+        nHeight: i32,
+        hdcSrc: isize,
+        nXSrc: i32,
+        nYSrc: i32,
+        dwRop: DWORD,
+    ) -> BOOL;
+    pub fn CreateDIBSection(
+        hdc: isize,
+        pbmi: *const BITMAPINFO,
+        iUsage: DWORD,
+        ppvBits: *mut *mut c_void,
+        hSection: HANDLE,
+        dwOffset: DWORD,
+    ) -> HANDLE;
+    pub fn CreatePen(iStyle: i32, cWidth: i32, color: DWORD) -> isize;
+    pub fn Rectangle(hdc: isize, left: i32, top: i32, right: i32, bottom: i32) -> BOOL;
+    pub fn SetBkMode(hdc: isize, iBkMode: i32) -> i32;
+    pub fn SetTextColor(hdc: isize, color: DWORD) -> DWORD;
+    pub fn TextOutW(
+        hdc: isize,
+        nXStart: i32,
+        nYStart: i32,
+        lpString: *const WCHAR,
+        c: i32,
+    ) -> BOOL;
+    pub fn GetStockObject(i: i32) -> isize;
+}
+
+#[link(name = "dwmapi")]
+extern "system" {
+    pub fn DwmGetWindowAttribute(
+        hwnd: isize,
+        dwAttribute: DWORD,
+        pvAttribute: *mut c_void,
+        cbAttribute: DWORD,
+    ) -> i32;
+}
+
 // ---------------------------------------------------------------------------
 // 编译期布局断言（x86_64-pc-windows-gnu）
 // ---------------------------------------------------------------------------
@@ -579,4 +878,15 @@ const _: () = {
     assert!(std::mem::size_of::<SOCKET_ADDRESS>() == 16);
     assert!(std::mem::size_of::<IP_ADAPTER_UNICAST_ADDRESS>() == 64);
     assert!(std::mem::size_of::<IP_ADAPTER_ADDRESSES>() == 184);
+    // 截图相关
+    assert!(std::mem::size_of::<RECT>() == 16);
+    assert!(std::mem::size_of::<POINT>() == 8);
+    assert!(std::mem::size_of::<MSG>() == 48);
+    assert!(std::mem::size_of::<WNDCLASSEXW>() == 80);
+    assert!(std::mem::size_of::<PAINTSTRUCT>() == 72);
+    assert!(std::mem::size_of::<MONITORINFOEXW>() == 104);
+    assert!(std::mem::size_of::<CURSORINFO>() == 24);
+    assert!(std::mem::size_of::<ICONINFO>() == 32);
+    assert!(std::mem::size_of::<BITMAPINFOHEADER>() == 40);
+    assert!(std::mem::size_of::<BITMAPFILEHEADER>() == 14);
 };

@@ -7,6 +7,7 @@ pub mod netstat;
 pub mod port;
 pub mod ps;
 pub mod reg;
+pub mod shot;
 pub mod svc;
 pub mod sysinfo;
 pub mod whoami;
