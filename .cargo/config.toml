@@ -1,0 +1,10 @@
+# 交叉编译配置：使用 Zig 作为 Windows GNU 目标链接器
+# （完整构建方法见 README.md / build.sh）
+
+[build]
+# 禁用自包含链接器：沙箱内的 rustc 发行包不带 self-contained 组件，
+# 由 Zig 提供完整的 mingw/UCRT 运行时
+rustflags = ["-C", "link-self-contained=no"]
+
+[target.x86_64-pc-windows-gnu]
+linker = "/home/user/toolchain/zig-cc-windows-gnu.sh"

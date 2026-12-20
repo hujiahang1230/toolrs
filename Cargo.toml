@@ -1,0 +1,14 @@
+[package]
+name = "toolrs"
+version = "0.1.0"
+edition = "2021"
+description = "Windows 平台工具集 (A Windows system toolkit built with Rust)"
+license = "MIT"
+
+# 零外部依赖：所有 Win32 API 均在 src/ffi.rs 中手工声明
+[dependencies]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+strip = "debuginfo"
