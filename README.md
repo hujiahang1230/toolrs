@@ -20,6 +20,8 @@
 | `toolrs net` | 网卡与 IP：状态、MAC、MTU、单播地址、DHCP |
 | `toolrs netstat` | TCP 连接表（IPv4/IPv6，含所属进程名） |
 | `toolrs port <主机> <端口>` | TCP 端口连通性测试（支持多地址，3s 超时） |
+| `toolrs shot` | **截图**: 全屏（虚拟屏幕）/ `active` 活动窗口 / `region` 交互框选 / `screen <n>` 单显示器 / `<x y w h>` 指定区域 / `list` 显示器列表 |
+| `toolrs shot …` 选项 | `-o <文件>` 输出路径、`-d <秒>` 延迟、`--bmp` 格式、`--clip` 剪贴板、`--cursor` 含指针（`toolrs help shot` 详情） |
 | `toolrs svc list [过滤词]` | Windows 服务列表（状态/类型） |
 | `toolrs svc query/start/stop <服务名>` | 查询 / 启动 / 停止服务（start、stop 需管理员） |
 | `toolrs reg get <键> [值]` | 读取注册表值；不带值名则列出该键全部值 |
@@ -109,13 +111,26 @@ toolrs/
 └── src/
     ├── main.rs             # 子命令分发 + 中文帮助
     ├── ffi.rs              # Win32 API 手工绑定 + 编译期布局断言
+    ├── png.rs              # 纯 Rust PNG 编码器 (zlib + DEFLATE 定长 Huffman + LZ77)
     ├── util.rs             # 宽字符串/错误/表格/时间/大小/IPv6 工具
     └── tools/
         ├── sysinfo.rs  disk.rs   env.rs    whoami.rs  hosts.rs
         ├── ps.rs       svc.rs    net.rs    netstat.rs port.rs
-        ├── reg.rs      hash.rs
+        ├── reg.rs      hash.rs   shot.rs
         └── mod.rs
 ```
+
+### 截图工具实现要点
+
+- **采集**: `CreateDIBSection`（top-down 32bpp）+ `BitBlt`，坐标支持负值（虚拟屏幕）；
+  活动窗口优先 `DwmGetWindowAttribute` 可见边界 + `PrintWindow(PW_RENDERFULLCONTENT)`
+  （失败或全黑时回退屏幕截取）。
+- **交互框选**: 采集冻结画面 → 顶层全屏 `WS_POPUP` 覆盖窗口绘制背景与拖拽框，
+  消息循环 + `SetCapture`，ESC/右键取消。
+- **PNG 编码**: 自研 RFC1950/1951 实现——LZ77（3字节哈希链，窗口32KB）+
+  定长 Huffman，CRC-32/Adler-32 手写；已用 Python `zlib` 独立验证
+  （解压、CRC、像素逐字节一致），典型桌面截图压缩至原始数据的 ~1%。
+- **剪贴板**: `CF_DIB`（bottom-up 32bpp，最大兼容）；**BMP** 手写文件头（pack2）。
 
 ## 测试
 
@@ -125,15 +140,20 @@ cargo test --release --target .cargo/x86_64-pc-windows-gnu.json \
     -Zbuild-std=std,panic_abort -Zjson-target-spec
 ```
 
-单元测试共 **13 个**，覆盖：
+单元测试共 **20 个**，覆盖：
 
+- **PNG/DEFLATE**（7个）：CRC-32、Adler-32 已知答案测试；块结构校验；
+  deflate↔自研解码器往返（伪随机 / 重复文本 / 0~65536 字节边界）；
+  完整 PNG「编码→解码→filter→像素」往返；
 - **SHA-256**（FIPS 180-4 已知答案测试）：空串、`"abc"`、一百万个 `a`、
   55/56/63/64/65 字节分块边界；
 - **日期换算**：Unix 纪元、已知时间戳 `2023-11-14 22:13:20`、闰日 `2024-02-29`；
 - **网络格式化**：MIB DWORD→IPv4、端口字节序、IPv6 `::` 压缩各边界；
 - **展示格式化**：字节大小、运行时长、UTF-16 宽字符串往返。
 
-这些测试已在 Linux 侧以等价独立编译全部通过（本沙箱无法直接运行 Windows exe）。
+这些测试已在 Linux 侧以等价独立编译全部通过（本沙箱无法直接运行 Windows exe）；
+PNG 编码器另经 Python `zlib` 交叉验证（6幅测试图：纯色/渐变/UI/噪声/重复/1920×1080
+桌面模拟，解压后像素与源数据逐字节一致）。
 
 ## 兼容性与权限
 

@@ -4,6 +4,7 @@
 //! 所有 Win32 接口在 `ffi` 模块中手工声明。
 
 mod ffi;
+mod png;
 mod tools;
 mod util;
 
@@ -33,6 +34,13 @@ toolrs — Windows 平台工具集
   net                     网卡 / IP 地址 / MAC
   netstat                 TCP 连接表 (含进程归属)
   port <主机> <端口>      TCP 端口连通性测试
+
+截图
+  shot                    全屏截图 (虚拟屏幕, 覆盖所有显示器)
+  shot active             活动窗口    shot region  交互式框选
+  shot screen <n>         第n个显示器  shot list    显示器列表
+  shot <x> <y> <w> <h>   指定区域
+  选项: -o <文件> -d <秒> --bmp --clip --cursor     (toolrs help shot)
 
 注册表与文件
   reg get <键> [值]       读取注册表值 (不带值名则列出全部)
@@ -89,6 +97,7 @@ fn main() {
             ),
             Some("port") => println!("用法: toolrs port <主机> <端口>  或  toolrs port <主机:端口>"),
             Some("hash") => println!("用法: toolrs hash <文件> [文件...]"),
+            Some("shot") | Some("screenshot") => tools::shot::run(&["--help".into()]),
             Some(other) => println!("暂无 “{other}” 的专项帮助，请参考总帮助。\n{HELP}"),
             None => print!("{HELP}"),
         },
@@ -101,6 +110,7 @@ fn main() {
         "svc" => tools::svc::run(&args[1..]),
         "net" => tools::net::run(),
         "netstat" => tools::netstat::run(),
+        "shot" | "screenshot" | "capture" => tools::shot::run(&args[1..]),
         "port" => tools::port::run(&args[1..]),
         "reg" => tools::reg::run(&args[1..]),
         "hash" => tools::hash::run(&args[1..]),
