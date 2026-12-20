@@ -861,6 +861,279 @@ extern "system" {
     ) -> i32;
 }
 
+// ===========================================================================
+// 图形界面 (GUI): 通用控件 / 公共对话框 / 窗口管理
+// ===========================================================================
+
+// —— 消息 ——
+pub const WM_COMMAND: u32 = 0x0111;
+pub const WM_NOTIFY: u32 = 0x004E;
+pub const WM_SETFONT: u32 = 0x0030;
+pub const WM_CLOSE: u32 = 0x0010;
+pub const WM_LBUTTONDBLCLK: u32 = 0x0203;
+pub const WM_SETTEXT: u32 = 0x000C;
+pub const WM_GETTEXT: u32 = 0x000D;
+pub const WM_GETTEXTLENGTH: u32 = 0x000E;
+pub const IMAGE_BITMAP: usize = 0;
+
+// —— 通知码 ——
+pub const BN_CLICKED: i32 = 0;
+pub const CBN_SELCHANGE: i32 = 1;
+pub const NM_CLICK: i32 = -2;
+pub const NM_DBLCLK: i32 = -3;
+pub const LVN_ITEMCHANGED: i32 = -101;
+pub const LVN_COLUMNCLICK: i32 = -108;
+pub const LVN_ITEMACTIVATE: i32 = -114;
+
+// —— 窗口样式 ——
+pub const WS_OVERLAPPED: DWORD = 0x0000_0000;
+pub const WS_CAPTION: DWORD = 0x00C0_0000;
+pub const WS_SYSMENU: DWORD = 0x0008_0000;
+pub const WS_MINIMIZEBOX: DWORD = 0x0002_0000;
+pub const WS_THICKFRAME: DWORD = 0x0004_0000;
+pub const WS_CHILD: DWORD = 0x4000_0000;
+pub const WS_VISIBLE: DWORD = 0x1000_0000;
+pub const WS_BORDER: DWORD = 0x0080_0000;
+pub const WS_VSCROLL: DWORD = 0x0020_0000;
+pub const WS_HSCROLL: DWORD = 0x0010_0000;
+pub const WS_TABSTOP: DWORD = 0x0001_0000;
+pub const WS_EX_CLIENTEDGE: DWORD = 0x0000_0200;
+pub const GWL_STYLE: i32 = -16;
+pub const GWL_ID: i32 = -12;
+pub const SW_HIDE: i32 = 0;
+pub const SW_SHOWNORMAL: i32 = 1;
+
+// —— 按钮 / 复选 ——
+pub const BS_PUSHBUTTON: DWORD = 0x0000_0000;
+pub const BS_AUTOCHECKBOX: DWORD = 0x0000_0003;
+pub const BS_GROUPBOX: DWORD = 0x0000_0007;
+pub const BM_GETCHECK: u32 = 0x00F0;
+pub const BM_SETCHECK: u32 = 0x00F1;
+pub const BST_UNCHECKED: isize = 0;
+pub const BST_CHECKED: isize = 1;
+
+// —— 编辑框 ——
+pub const ES_LEFT: DWORD = 0x0000;
+pub const ES_AUTOHSCROLL: DWORD = 0x0080;
+pub const ES_MULTILINE: DWORD = 0x0004;
+pub const ES_AUTOVSCROLL: DWORD = 0x0040;
+pub const ES_READONLY: DWORD = 0x0800;
+pub const ES_WANTRETURN: DWORD = 0x1000;
+pub const EM_SETSEL: u32 = 0x00B1;
+pub const EM_REPLACESEL: u32 = 0x00C2;
+
+// —— 静态文本 ——
+pub const SS_LEFT: DWORD = 0x0000_0000;
+pub const SS_LEFTNOWORDWRAP: DWORD = 0x0000_000C;
+pub const SS_BITMAP: DWORD = 0x0000_000E;
+pub const STM_SETIMAGE: u32 = 0x0172;
+
+// —— 下拉框 ——
+pub const CBS_DROPDOWNLIST: DWORD = 0x0003;
+pub const CBS_HASSTRINGS: DWORD = 0x0200;
+pub const CB_ADDSTRING: u32 = 0x0143;
+pub const CB_GETCOUNT: u32 = 0x0146;
+pub const CB_GETCURSEL: u32 = 0x0147;
+pub const CB_GETLBTEXT: u32 = 0x0148;
+pub const CB_RESETCONTENT: u32 = 0x014B;
+pub const CB_SETCURSEL: u32 = 0x014E;
+
+// —— 消息框 ——
+pub const MB_OK: u32 = 0x0000_0000;
+pub const MB_OKCANCEL: u32 = 0x0000_0001;
+pub const MB_YESNO: u32 = 0x0000_0004;
+pub const MB_ICONERROR: u32 = 0x0000_0010;
+pub const MB_ICONINFORMATION: u32 = 0x0000_0040;
+pub const MB_ICONWARNING: u32 = 0x0000_0030;
+pub const MB_TASKMODAL: u32 = 0x0000_2000;
+pub const IDOK: i32 = 1;
+pub const IDCANCEL: i32 = 2;
+pub const IDYES: i32 = 6;
+pub const IDNO: i32 = 7;
+
+// —— 列表视图 (SysListView32) ——
+pub const LVS_REPORT: DWORD = 0x0001;
+pub const LVS_SHOWSELALWAYS: DWORD = 0x0008;
+pub const LVS_NOSORTHEADER: DWORD = 0x8000;
+pub const LVS_EX_GRIDLINES: u32 = 0x0000_0001;
+pub const LVS_EX_FULLROWSELECT: u32 = 0x0000_0020;
+pub const LVM_FIRST: u32 = 0x1000;
+pub const LVM_GETITEMCOUNT: u32 = LVM_FIRST + 4;
+pub const LVM_DELETEALLITEMS: u32 = LVM_FIRST + 9;
+pub const LVM_GETNEXTITEM: u32 = LVM_FIRST + 12;
+pub const LVM_SETEXTENDEDLISTVIEWSTYLE: u32 = LVM_FIRST + 54;
+pub const LVM_INSERTITEMW: u32 = LVM_FIRST + 77;
+pub const LVM_SETITEMTEXTW: u32 = LVM_FIRST + 116;
+pub const LVM_GETITEMTEXTW: u32 = LVM_FIRST + 115;
+pub const LVM_INSERTCOLUMNW: u32 = LVM_FIRST + 97;
+pub const LVM_SETCOLUMNWIDTH: u32 = LVM_FIRST + 30;
+pub const LVIF_TEXT: u32 = 0x0001;
+pub const LVCF_FMT: u32 = 0x0001;
+pub const LVCF_WIDTH: u32 = 0x0002;
+pub const LVCF_TEXT: u32 = 0x0004;
+pub const LVCF_SUBITEM: u32 = 0x0008;
+pub const LVCFMT_LEFT: i32 = 0;
+pub const LVCFMT_RIGHT: i32 = 1;
+pub const LVNI_SELECTED: u32 = 0x0002;
+
+// —— 通用控件初始化 ——
+pub const ICC_LISTVIEW_CLASSES: DWORD = 0x0001;
+pub const ICC_TREEVIEW_CLASSES: DWORD = 0x0002;
+pub const ICC_BAR_CLASSES: DWORD = 0x0004;
+pub const ICC_TAB_CLASSES: DWORD = 0x0008;
+pub const ICC_STANDARD_CLASSES: DWORD = 0x4000;
+
+// —— 公共文件对话框 ——
+pub const OFN_OVERWRITEPROMPT: DWORD = 0x0000_0002;
+pub const OFN_HIDEREADONLY: DWORD = 0x0000_0004;
+pub const OFN_NOCHANGEDIR: DWORD = 0x0000_0008;
+pub const OFN_PATHMUSTEXIST: DWORD = 0x0000_0800;
+pub const OFN_FILEMUSTEXIST: DWORD = 0x0000_1000;
+
+// —— 资源 ——
+pub const IDC_ARROW_RES: usize = 32512;
+pub const IDI_APPLICATION_RES: usize = 32512;
+
+// —— 结构体 ——
+#[repr(C)]
+pub struct NMHDR {
+    pub hwndFrom: isize,
+    pub idFrom: usize,
+    pub code: i32,
+}
+
+#[repr(C)]
+pub struct LVITEMW {
+    pub mask: u32,
+    pub iItem: i32,
+    pub iSubItem: i32,
+    pub state: u32,
+    pub stateMask: u32,
+    pub pszText: *mut WCHAR,
+    pub cchTextMax: i32,
+    pub iImage: i32,
+    pub lParam: isize,
+    pub iIndent: i32,
+    pub iGroupId: i32,
+    pub cColumns: u32,
+    pub puColumns: *mut u32,
+    pub piColFmt: *mut i32,
+    pub iGroup: i32,
+}
+
+#[repr(C)]
+pub struct LVCOLUMNW {
+    pub mask: u32,
+    pub fmt: i32,
+    pub cx: i32,
+    pub pszText: *mut WCHAR,
+    pub cchTextMax: i32,
+    pub iSubItem: i32,
+    pub iImage: i32,
+    pub iOrder: i32,
+    pub cxMin: i32,
+    pub cxDefault: i32,
+    pub cxIdeal: i32,
+}
+
+#[repr(C)]
+pub struct INITCOMMONCONTROLSEX {
+    pub dwSize: DWORD,
+    pub dwICC: DWORD,
+}
+
+#[repr(C)]
+pub struct OPENFILENAMEW {
+    pub lStructSize: DWORD,
+    pub hwndOwner: isize,
+    pub hInstance: isize,
+    pub lpstrFilter: *const WCHAR,
+    pub lpstrCustomFilter: *mut WCHAR,
+    pub nMaxCustFilter: DWORD,
+    pub nFilterIndex: DWORD,
+    pub lpstrFile: *mut WCHAR,
+    pub nMaxFile: DWORD,
+    pub lpstrFileTitle: *mut WCHAR,
+    pub nMaxFileTitle: DWORD,
+    pub lpstrInitialDir: *const WCHAR,
+    pub lpstrTitle: *const WCHAR,
+    pub Flags: DWORD,
+    pub nFileOffset: WORD,
+    pub nFileExtension: WORD,
+    pub lpstrDefExt: *const WCHAR,
+    pub lCustData: isize,
+    pub lpfnHook: isize,
+    pub lpTemplateName: *const WCHAR,
+    pub pvReserved: *mut c_void,
+    pub dwReserved: DWORD,
+    pub FlagsEx: DWORD,
+}
+
+// —— 函数 ——
+#[link(name = "comctl32")]
+extern "system" {
+    pub fn InitCommonControlsEx(picce: *const INITCOMMONCONTROLSEX) -> BOOL;
+}
+
+#[link(name = "comdlg32")]
+extern "system" {
+    pub fn GetOpenFileNameW(lpofn: *mut OPENFILENAMEW) -> BOOL;
+    pub fn GetSaveFileNameW(lpofn: *mut OPENFILENAMEW) -> BOOL;
+}
+
+// user32 GUI 补充
+#[link(name = "user32")]
+extern "system" {
+    pub fn SendMessageW(hWnd: isize, Msg: u32, wParam: usize, lParam: isize) -> isize;
+    pub fn SetWindowTextW(hWnd: isize, lpString: *const WCHAR) -> BOOL;
+    pub fn EnableWindow(hWnd: isize, bEnable: BOOL) -> BOOL;
+    pub fn MoveWindow(
+        hWnd: isize,
+        X: i32,
+        Y: i32,
+        nWidth: i32,
+        nHeight: i32,
+        bRepaint: BOOL,
+    ) -> BOOL;
+    pub fn SetFocus(hWnd: isize) -> isize;
+    pub fn AdjustWindowRectEx(
+        lpRect: *mut RECT,
+        dwStyle: DWORD,
+        bMenu: BOOL,
+        dwExStyle: DWORD,
+    ) -> BOOL;
+    pub fn MessageBoxW(
+        hWnd: isize,
+        lpText: *const WCHAR,
+        lpCaption: *const WCHAR,
+        uType: u32,
+    ) -> i32;
+    pub fn FillRect(hDC: isize, lprc: *const RECT, hbr: isize) -> i32;
+    pub fn LoadIconW(hInstance: isize, lpIconName: *const usize) -> isize;
+}
+
+// gdi32 GUI 补充
+#[link(name = "gdi32")]
+extern "system" {
+    pub fn StretchDIBits(
+        hdc: isize,
+        xDest: i32,
+        yDest: i32,
+        wDest: i32,
+        hDest: i32,
+        xSrc: i32,
+        ySrc: i32,
+        wSrc: i32,
+        hSrc: i32,
+        lpvBits: *const c_void,
+        lpbmi: *const BITMAPINFO,
+        iUsage: DWORD,
+        dwRop: DWORD,
+    ) -> i32;
+    pub fn SetStretchBltMode(hdc: isize, mode: i32) -> i32;
+    pub fn CreateSolidBrush(color: DWORD) -> isize;
+}
+
 // ---------------------------------------------------------------------------
 // 编译期布局断言（x86_64-pc-windows-gnu）
 // ---------------------------------------------------------------------------
@@ -889,4 +1162,10 @@ const _: () = {
     assert!(std::mem::size_of::<ICONINFO>() == 32);
     assert!(std::mem::size_of::<BITMAPINFOHEADER>() == 40);
     assert!(std::mem::size_of::<BITMAPFILEHEADER>() == 14);
+    // GUI 相关
+    assert!(std::mem::size_of::<NMHDR>() == 24);
+    assert!(std::mem::size_of::<LVITEMW>() == 88);
+    assert!(std::mem::size_of::<LVCOLUMNW>() == 56);
+    assert!(std::mem::size_of::<INITCOMMONCONTROLSEX>() == 8);
+    assert!(std::mem::size_of::<OPENFILENAMEW>() == 152);
 };

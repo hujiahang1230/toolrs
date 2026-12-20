@@ -71,105 +71,12 @@ pub fn os_error(code: u32) -> String {
     format!("{msg} (错误码 {code})")
 }
 
-/// 打印错误并退出
+/// 打印错误并退出 (主要用于不可恢复错误)
+#[allow(dead_code)]
 pub fn fail(msg: &str) -> ! {
     let mut err = std::io::stderr();
     let _ = writeln!(err, "\x1b[31m错误:\x1b[0m {msg}");
     std::process::exit(1)
-}
-
-// ---------------------------------------------------------------------------
-// 表格输出
-// ---------------------------------------------------------------------------
-
-/// 计算字符显示宽度（中日韩全角字符按 2 列计）
-fn char_width(c: char) -> usize {
-    let cp = c as u32;
-    // 常见全角/CJK 区段
-    let wide_ranges = [
-        0x1100..=0x115F,
-        0x2E80..=0x303E,
-        0x3041..=0x33FF,
-        0x3400..=0x4DBF,
-        0x4E00..=0x9FFF,
-        0xA000..=0xA4CF,
-        0xAC00..=0xD7A3,
-        0xF900..=0xFAFF,
-        0xFE30..=0xFE4F,
-        0xFF00..=0xFF60,
-        0xFFE0..=0xFFE6,
-        0x1F300..=0x1F64F,
-        0x1F900..=0x1F9FF,
-        0x20000..=0x3FFFD,
-    ];
-    if wide_ranges.iter().any(|r| r.contains(&cp)) {
-        2
-    } else {
-        1
-    }
-}
-
-pub fn display_width(s: &str) -> usize {
-    s.chars().map(char_width).sum()
-}
-
-/// 按显示宽度右侧填充到 `width` 列
-fn pad_right(s: &str, width: usize) -> String {
-    let w = display_width(s);
-    if w >= width {
-        s.to_string()
-    } else {
-        format!("{s}{}", " ".repeat(width - w))
-    }
-}
-
-/// 按显示宽度左侧填充到 `width` 列
-fn pad_left(s: &str, width: usize) -> String {
-    let w = display_width(s);
-    if w >= width {
-        s.to_string()
-    } else {
-        format!("{}{}", " ".repeat(width - w), s)
-    }
-}
-
-/// 打印对齐表格。`right_align` 中的列右对齐（数字列）
-pub fn print_table(header: &[&str], rows: &[Vec<String>], right_align: &[usize]) {
-    let cols = header.len();
-    let mut widths: Vec<usize> = header.iter().map(|h| display_width(h)).collect();
-    for row in rows {
-        for (i, cell) in row.iter().enumerate().take(cols) {
-            widths[i] = widths[i].max(display_width(cell));
-        }
-    }
-    // 表头
-    let mut line = String::new();
-    for (i, h) in header.iter().enumerate() {
-        if i > 0 {
-            line.push_str("  ");
-        }
-        line.push_str(&pad_right(h, widths[i]));
-    }
-    println!("{}", line.trim_end());
-    // 分隔线
-    let total: usize = widths.iter().sum::<usize>() + (cols - 1) * 2;
-    println!("{}", "-".repeat(total.min(120)));
-    // 数据行
-    for row in rows {
-        let mut line = String::new();
-        for i in 0..cols {
-            if i > 0 {
-                line.push_str("  ");
-            }
-            let cell = row.get(i).map(String::as_str).unwrap_or("");
-            if right_align.contains(&i) {
-                line.push_str(&pad_left(cell, widths[i]));
-            } else {
-                line.push_str(&pad_right(cell, widths[i]));
-            }
-        }
-        println!("{}", line.trim_end());
-    }
 }
 
 // ---------------------------------------------------------------------------

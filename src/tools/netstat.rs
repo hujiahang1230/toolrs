@@ -4,6 +4,15 @@ use crate::ffi;
 use crate::tools::ps;
 use crate::util::*;
 
+pub struct Conn {
+    pub proto: &'static str,
+    pub local: String,
+    pub remote: String,
+    pub state: String,
+    pub pid: u32,
+    pub name: String,
+}
+
 fn state_name(s: ffi::DWORD) -> &'static str {
     match s {
         ffi::MIB_TCP_STATE_CLOSED => "CLOSED",
@@ -22,16 +31,9 @@ fn state_name(s: ffi::DWORD) -> &'static str {
     }
 }
 
-struct Row {
-    proto: &'static str,
-    local: String,
-    remote: String,
-    state: String,
-    pid: u32,
-}
-
-pub fn run() {
-    let mut rows: Vec<Row> = Vec::new();
+/// 收集 TCP 连接表 (LISTEN 排前)
+pub fn collect() -> Result<Vec<Conn>, String> {
+    let mut rows: Vec<Conn> = Vec::new();
 
     // —— IPv4 ——
     let mut size: ffi::DWORD = 0;
@@ -51,7 +53,7 @@ pub fn run() {
                     &*(base.add(4 + i as usize * std::mem::size_of::<ffi::MIB_TCPROW2>())
                         as *const ffi::MIB_TCPROW2)
                 };
-                rows.push(Row {
+                rows.push(Conn {
                     proto: "TCP4",
                     local: format!(
                         "{}:{}",
@@ -65,6 +67,7 @@ pub fn run() {
                     ),
                     state: state_name(row.dwState).into(),
                     pid: row.dwOwningPid,
+                    name: String::new(),
                 });
             }
         }
@@ -88,7 +91,7 @@ pub fn run() {
                     &*(base.add(4 + i as usize * std::mem::size_of::<ffi::MIB_TCP6ROW2>())
                         as *const ffi::MIB_TCP6ROW2)
                 };
-                rows.push(Row {
+                rows.push(Conn {
                     proto: "TCP6",
                     local: format!(
                         "[{}]:{}",
@@ -102,6 +105,7 @@ pub fn run() {
                     ),
                     state: state_name(row.State).into(),
                     pid: row.dwOwningPid,
+                    name: String::new(),
                 });
             }
         }
@@ -109,15 +113,18 @@ pub fn run() {
 
     // PID → 进程名
     let procs = ps::snapshot_processes();
-    let name_of = |pid: u32| -> String {
-        procs
-            .iter()
-            .find(|p| p.pid == pid)
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| if pid == 0 { "-".into() } else { "?".into() })
-    };
+    for r in &mut rows {
+        r.name = if r.pid == 0 {
+            "-".into()
+        } else {
+            procs
+                .iter()
+                .find(|p| p.pid == r.pid)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "?".into())
+        };
+    }
 
-    // LISTEN 排前，再按本地端口
     rows.sort_by(|a, b| {
         let la = a.state == "LISTEN";
         let lb = b.state == "LISTEN";
@@ -125,30 +132,5 @@ pub fn run() {
             .then(a.local.cmp(&b.local))
             .then(a.remote.cmp(&b.remote))
     });
-
-    let table: Vec<Vec<String>> = rows
-        .iter()
-        .map(|r| {
-            vec![
-                r.proto.into(),
-                r.local.clone(),
-                r.remote.clone(),
-                r.state.clone(),
-                r.pid.to_string(),
-                name_of(r.pid),
-            ]
-        })
-        .collect();
-
-    println!();
-    println!(
-        "\x1b[1m== TCP 连接 (共 {} 条) ==\x1b[0m",
-        table.len()
-    );
-    print_table(
-        &["协议", "本地地址", "远程地址", "状态", "PID", "进程"],
-        &table,
-        &[4],
-    );
-    println!();
+    Ok(rows)
 }

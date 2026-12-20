@@ -15,7 +15,7 @@ pub struct ProcInfo {
 pub fn snapshot_processes() -> Vec<ProcInfo> {
     let snap = unsafe { ffi::CreateToolhelp32Snapshot(ffi::TH32CS_SNAPPROCESS, 0) };
     if snap == ffi::INVALID_HANDLE_VALUE {
-        fail(&format!("创建进程快照失败: {}", last_error()));
+        return Vec::new();
     }
     let mut out = Vec::new();
     let mut entry: ffi::PROCESSENTRY32W = unsafe { std::mem::zeroed() };
@@ -66,56 +66,20 @@ pub fn snapshot_processes() -> Vec<ProcInfo> {
     out
 }
 
-pub fn run(args: &[String]) {
-    // toolrs ps            → 列表
-    // toolrs ps kill <pid> → 结束进程
-    if args.first().map(String::as_str) == Some("kill") {
-        let pid: u32 = args
-            .get(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or_else(|| fail("用法: toolrs ps kill <PID>"));
-        return kill(pid);
-    }
-
-    let mut procs = snapshot_processes();
-    procs.sort_by(|a, b| b.ws.cmp(&a.ws).then(b.pid.cmp(&a.pid)));
-
-    let rows: Vec<Vec<String>> = procs
-        .iter()
-        .map(|p| {
-            vec![
-                p.pid.to_string(),
-                p.ppid.to_string(),
-                p.threads.to_string(),
-                if p.ws > 0 {
-                    human_size(p.ws)
-                } else {
-                    "-".into()
-                },
-                p.name.clone(),
-            ]
-        })
-        .collect();
-
-    println!();
-    println!("\x1b[1m== 进程列表 (按内存占用排序, 共 {} 个) ==\x1b[0m", procs.len());
-    print_table(&["PID", "父PID", "线程", "内存", "名称"], &rows, &[0, 1, 2, 3]);
-    println!();
-}
-
-fn kill(pid: u32) {
+/// 结束进程
+pub fn kill(pid: u32) -> Result<(), String> {
     if pid == 0 {
-        fail("拒绝结束 PID 0 (idle 进程)");
+        return Err("拒绝结束 PID 0 (idle 进程)".into());
     }
     let h = unsafe { ffi::OpenProcess(ffi::PROCESS_TERMINATE, 0, pid) };
     if h == 0 {
-        fail(&format!("无法打开进程 {pid}: {}", last_error()));
+        return Err(format!("无法打开进程 {pid}: {}", last_error()));
     }
     let ok = unsafe { ffi::TerminateProcess(h, 1) };
     let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
     unsafe { ffi::CloseHandle(h) };
     if ok == 0 {
-        fail(&format!("结束进程 {pid} 失败: {}", os_error(err as u32)));
+        return Err(format!("结束进程 {pid} 失败: {}", os_error(err as u32)));
     }
-    println!("已请求结束进程 {pid}");
+    Ok(())
 }

@@ -46,7 +46,8 @@ fn registry_string(hive: ffi::HKEY, path: &str, name: &str) -> Option<String> {
     Some(wbuf(&buf))
 }
 
-pub fn run() {
+/// 收集系统信息，返回 (项目, 值) 列表
+pub fn collect() -> Vec<(String, String)> {
     // —— OS 版本 ——
     let mut ver = ffi::OSVERSIONINFOEXW {
         dwOSVersionInfoSize: std::mem::size_of::<ffi::OSVERSIONINFOEXW>() as u32,
@@ -76,7 +77,7 @@ pub fn run() {
         "EditionID",
     );
 
-    let mut os_line = product.clone();
+    let mut os_line = product;
     if let Some(dv) = &display_ver {
         os_line.push_str(&format!(" {dv}"));
     }
@@ -92,7 +93,7 @@ pub fn run() {
         os_line.push_str(&format!(" [{e}]"));
     }
 
-    // —— 主机名 / 用户 ——
+    // —— 主机名 ——
     let mut name_len: ffi::DWORD = 256;
     let mut hostname = vec![0u16; name_len as usize];
     let hn_ok = unsafe {
@@ -145,38 +146,48 @@ pub fn run() {
     let now = unix_now();
     let boot = now - uptime_secs as i64;
 
-    println!();
-    println!("\x1b[1m== 系统信息 ==\x1b[0m");
-    println!("  操作系统  : {os_line}");
-    println!("  主机名    : {hostname}");
-    println!("  处理器    : {cpu_name}");
-    println!(
-        "  CPU 架构  : {}  |  逻辑核心: {}  |  页大小: {} KB",
-        arch, sys_info.dwNumberOfProcessors, sys_info.dwPageSize / 1024
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut push = |k: &str, v: String| out.push((k.to_string(), v));
+
+    push("操作系统", os_line);
+    push("主机名", hostname);
+    push("处理器", cpu_name);
+    push(
+        "CPU 架构",
+        format!(
+            "{}  |  逻辑核心 {}  |  页大小 {} KB",
+            arch, sys_info.dwNumberOfProcessors, sys_info.dwPageSize / 1024
+        ),
     );
     if mem_ok {
-        println!(
-            "  内存      : 总计 {} / 可用 {}  (已用 {}%)",
-            human_size(mem.ullTotalPhys),
-            human_size(mem.ullAvailPhys),
-            mem.dwMemoryLoad
+        push(
+            "内存",
+            format!(
+                "总计 {} / 可用 {}  (已用 {}%)",
+                human_size(mem.ullTotalPhys),
+                human_size(mem.ullAvailPhys),
+                mem.dwMemoryLoad
+            ),
         );
-        println!(
-            "  提交内存  : 总计 {} / 可用 {}",
-            human_size(mem.ullTotalPageFile),
-            human_size(mem.ullAvailPageFile)
+        push(
+            "提交内存",
+            format!(
+                "总计 {} / 可用 {}",
+                human_size(mem.ullTotalPageFile),
+                human_size(mem.ullAvailPageFile)
+            ),
         );
-        println!(
-            "  虚拟内存  : 总计 {} / 可用 {}",
-            human_size(mem.ullTotalVirtual),
-            human_size(mem.ullAvailVirtual)
+        push(
+            "虚拟内存",
+            format!(
+                "总计 {} / 可用 {}",
+                human_size(mem.ullTotalVirtual),
+                human_size(mem.ullAvailVirtual)
+            ),
         );
     }
-    println!(
-        "  运行时间  : {}",
-        human_uptime(uptime_secs)
-    );
-    println!("  开机时间  : {}", local_time_string(boot));
-    println!("  当前时间  : {}", local_time_string(now));
-    println!();
+    push("运行时间", human_uptime(uptime_secs));
+    push("开机时间", local_time_string(boot));
+    push("当前时间", local_time_string(now));
+    out
 }

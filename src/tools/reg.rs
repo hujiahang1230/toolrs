@@ -1,10 +1,16 @@
-//! reg — 注册表：读取 / 列举 / 写入 / 删除
+//! reg — 注册表：浏览子键与值 / 写入 / 删除
 
 use crate::ffi;
 use crate::util::*;
 
+pub struct RegView {
+    pub subkeys: Vec<String>,
+    /// (名称, 类型, 数据)
+    pub values: Vec<(String, String, String)>,
+}
+
 /// 解析根键前缀，返回 (HKEY, 剩余子路径)
-fn parse_hive(path: &str) -> (ffi::HKEY, String) {
+fn parse_hive(path: &str) -> Result<(ffi::HKEY, String), String> {
     let p = path.replace('/', "\\");
     let lower = p.to_lowercase();
     const HIVES: [(&str, ffi::HKEY); 10] = [
@@ -21,15 +27,36 @@ fn parse_hive(path: &str) -> (ffi::HKEY, String) {
     ];
     for (prefix, hive) in HIVES {
         if lower.starts_with(prefix) {
-            return (hive, p[prefix.len()..].to_string());
+            return Ok((hive, p[prefix.len()..].to_string()));
         }
     }
-    fail(&format!(
+    Err(format!(
         "无法识别的根键: “{path}”\n支持: HKLM / HKCU / HKCR / HKU / HKCC (或全称 HKEY_…)"
     ))
 }
 
-fn open_key(hive: ffi::HKEY, sub: &str, create: bool) -> ffi::HKEY {
+/// 规范化路径 (全大写根键前缀 + 反斜杠)
+pub fn normalize_path(path: &str) -> Result<String, String> {
+    let (hive, sub) = parse_hive(path)?;
+    let root = if hive == ffi::HKEY_LOCAL_MACHINE {
+        "HKEY_LOCAL_MACHINE"
+    } else if hive == ffi::HKEY_CURRENT_USER {
+        "HKEY_CURRENT_USER"
+    } else if hive == ffi::HKEY_CLASSES_ROOT {
+        "HKEY_CLASSES_ROOT"
+    } else if hive == ffi::HKEY_USERS {
+        "HKEY_USERS"
+    } else {
+        "HKEY_CURRENT_CONFIG"
+    };
+    if sub.is_empty() {
+        Ok(root.to_string())
+    } else {
+        Ok(format!("{root}\\{sub}"))
+    }
+}
+
+fn open_key(hive: ffi::HKEY, sub: &str, create: bool) -> Result<ffi::HKEY, String> {
     let s = wide(sub);
     let mut key: ffi::HKEY = 0;
     if create {
@@ -47,7 +74,7 @@ fn open_key(hive: ffi::HKEY, sub: &str, create: bool) -> ffi::HKEY {
             )
         };
         if st != 0 {
-            fail(&format!("创建/打开键失败: {}", os_error(st as u32)));
+            return Err(format!("创建/打开键失败: {}", os_error(st as u32)));
         }
     } else {
         let st = unsafe {
@@ -60,10 +87,10 @@ fn open_key(hive: ffi::HKEY, sub: &str, create: bool) -> ffi::HKEY {
             )
         };
         if st != 0 {
-            fail(&format!("打开键失败: {}", os_error(st as u32)));
+            return Err(format!("打开键失败: {}", os_error(st as u32)));
         }
     }
-    key
+    Ok(key)
 }
 
 fn type_name(t: ffi::DWORD) -> &'static str {
@@ -176,137 +203,15 @@ fn read_value(key: ffi::HKEY, name: &str) -> Option<(ffi::DWORD, Vec<u8>)> {
     Some((ty, data))
 }
 
-pub fn run(args: &[String]) {
-    let cmd = args.first().map(String::as_str).unwrap_or("get");
-    match cmd {
-        "get" => {
-            let path = args.get(1).unwrap_or_else(|| {
-                fail("用法: toolrs reg get <键路径> [值名称]\n      例: toolrs reg get HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion ProductName")
-            });
-            let value = args.get(2);
-            get(path, value.map(String::as_str))
-        }
-        "ls" | "list" => {
-            let path = args
-                .get(1)
-                .unwrap_or_else(|| fail("用法: toolrs reg ls <键路径>"));
-            list(path)
-        }
-        "set" => {
-            // reg set <键> <值名> <数据> [类型]
-            let path = args.get(1).unwrap_or_else(|| {
-                fail("用法: toolrs reg set <键路径> <值名称> <数据> [sz|expand_sz|dword|qword|multi|binary]")
-            });
-            let name = args.get(2).unwrap_or_else(|| fail("缺少值名称"));
-            let data = args.get(3).unwrap_or_else(|| fail("缺少数据"));
-            let ty = args.get(4).map(String::as_str);
-            set(path, name, data, ty)
-        }
-        "del" | "delete" => {
-            let path = args.get(1).unwrap_or_else(|| {
-                fail("用法: toolrs reg del <键路径> [值名称]\n      带值名称删除该值；不带则删除整个键 (需无子键)")
-            });
-            let value = args.get(2);
-            del(path, value.map(String::as_str))
-        }
-        _ => fail("用法: toolrs reg [get|ls|set|del] …  (toolrs help reg 查看详情)"),
-    }
-}
-
-fn get(path: &str, value: Option<&str>) {
-    let (hive, sub) = parse_hive(path);
-    let key = open_key(hive, &sub, false);
-    match value {
-        None => {
-            // 列出该键下所有值
-            println!();
-            println!("\x1b[1m== {path} ==\x1b[0m");
-            print_values(key);
-        }
-        Some(name) => {
-            if name.is_empty() {
-                // 默认值
-                match read_value(key, "") {
-                    Some((ty, data)) => {
-                        println!();
-                        println!("\x1b[1m== {path} ==\x1b[0m");
-                        println!("  (默认)  [{}]  {}", type_name(ty), render_data(ty, &data));
-                    }
-                    None => fail("该键没有默认值"),
-                }
-            } else {
-                match read_value(key, name) {
-                    Some((ty, data)) => {
-                        println!();
-                        println!("\x1b[1m== {path} ==\x1b[0m");
-                        println!("  {name}  [{}]  {}", type_name(ty), render_data(ty, &data));
-                    }
-                    None => fail(&format!("值 “{name}” 不存在或无法读取")),
-                }
-            }
-        }
-    }
-    unsafe { ffi::RegCloseKey(key) };
-    println!();
-}
-
-fn print_values(key: ffi::HKEY) {
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    let mut index: ffi::DWORD = 0;
-    loop {
-        let mut name_buf = [0u16; 16384];
-        let mut name_len = name_buf.len() as ffi::DWORD;
-        let st = unsafe {
-            ffi::RegEnumValueW(
-                key,
-                index,
-                name_buf.as_mut_ptr(),
-                &mut name_len,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        if st as u32 == ffi::ERROR_NO_MORE_ITEMS {
-            break;
-        }
-        if st != 0 {
-            break;
-        }
-        let name = wbuf(&name_buf[..name_len as usize + 1]);
-        match read_value(key, &name) {
-            Some((ty, data)) => {
-                let display = if name.is_empty() {
-                    "(默认)".into()
-                } else {
-                    name
-                };
-                rows.push(vec![display, type_name(ty).into(), render_data(ty, &data)]);
-            }
-            None => rows.push(vec![name, "?".into(), "(无法读取)".into()]),
-        }
-        index += 1;
-    }
-    if rows.is_empty() {
-        println!("  (无值)");
-    } else {
-        print_table(&["名称", "类型", "数据"], &rows, &[]);
-    }
-}
-
-fn list(path: &str) {
-    let (hive, sub) = parse_hive(path);
-    let key = open_key(hive, &sub, false);
-
-    println!();
-    println!("\x1b[1m== {path} ==\x1b[0m");
+/// 浏览一个键: 返回子键列表与值列表
+pub fn browse(path: &str) -> Result<RegView, String> {
+    let (hive, sub) = parse_hive(path)?;
+    let key = open_key(hive, &sub, false)?;
 
     // 子键
     let mut subkeys: Vec<String> = Vec::new();
     let mut index: ffi::DWORD = 0;
     loop {
-        // Windows 子键名最长 255 字符，16384 缓冲不会溢出
         let mut name_buf = [0u16; 16384];
         let mut name_len = name_buf.len() as ffi::DWORD;
         let st = unsafe {
@@ -327,129 +232,158 @@ fn list(path: &str) {
         subkeys.push(wbuf(&name_buf[..name_len as usize + 1]));
         index += 1;
     }
-    if !subkeys.is_empty() {
-        subkeys.sort();
-        println!("\x1b[36m子键 ({}):\x1b[0m", subkeys.len());
-        for sk in &subkeys {
-            println!("  [{sk}]");
-        }
-    }
+    subkeys.sort();
 
     // 值
-    println!("\x1b[36m值:\x1b[0m");
-    print_values(key);
+    let mut values: Vec<(String, String, String)> = Vec::new();
+    let mut vindex: ffi::DWORD = 0;
+    loop {
+        let mut name_buf = [0u16; 16384];
+        let mut name_len = name_buf.len() as ffi::DWORD;
+        let st = unsafe {
+            ffi::RegEnumValueW(
+                key,
+                vindex,
+                name_buf.as_mut_ptr(),
+                &mut name_len,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if st as u32 == ffi::ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        if st != 0 {
+            break;
+        }
+        let name = wbuf(&name_buf[..name_len as usize + 1]);
+        let display = if name.is_empty() {
+            "(默认)".to_string()
+        } else {
+            name.clone()
+        };
+        match read_value(key, &name) {
+            Some((ty, data)) => values.push((display, type_name(ty).into(), render_data(ty, &data))),
+            None => values.push((display, "?".into(), "(无法读取)".into())),
+        }
+        vindex += 1;
+    }
     unsafe { ffi::RegCloseKey(key) };
-    println!();
+
+    Ok(RegView { subkeys, values })
 }
 
-fn set(path: &str, name: &str, data: &str, ty_arg: Option<&str>) {
-    let (hive, sub) = parse_hive(path);
-    // 若 data 是纯数字且未指定类型 → 默认按 dword 处理更直观？保持显式：
-    let ty_str = ty_arg.unwrap_or("sz").to_lowercase();
-    let (ty, bytes): (ffi::DWORD, Vec<u8>) = match ty_str.as_str() {
+/// 删除一个值
+pub fn delete_value(path: &str, name: &str) -> Result<(), String> {
+    let (hive, sub) = parse_hive(path)?;
+    let key = open_key(hive, &sub, false)?;
+    let n = wide(name);
+    let st = unsafe { ffi::RegDeleteValueW(key, n.as_ptr()) };
+    unsafe { ffi::RegCloseKey(key) };
+    if st != 0 {
+        return Err(format!("删除值失败: {}", os_error(st as u32)));
+    }
+    Ok(())
+}
+
+/// 删除一个键 (需无子键)
+#[allow(dead_code)]
+pub fn delete_key(path: &str) -> Result<(), String> {
+    let (hive, sub) = parse_hive(path)?;
+    if sub.is_empty() {
+        return Err("不能删除根键".into());
+    }
+    open_key(hive, &sub, false)?; // 校验存在
+    let n = wide(&sub);
+    let st = unsafe { ffi::RegDeleteKeyW(hive, n.as_ptr()) };
+    if st != 0 {
+        return Err(format!(
+            "删除键失败 (若存在子键需先删除子键): {}",
+            os_error(st as u32)
+        ));
+    }
+    Ok(())
+}
+
+/// 写入值; ty: None/Some("sz")=字符串, Some("dword"), Some("qword"), Some("binary"), Some("multi")
+pub fn set_value(path: &str, name: &str, data: &str, ty: Option<&str>) -> Result<(), String> {
+    let (hive, sub) = parse_hive(path)?;
+    let ty_str = ty.unwrap_or("sz").to_lowercase();
+    let (reg_ty, bytes): (ffi::DWORD, Vec<u8>) = match ty_str.as_str() {
         "sz" | "string" => (ffi::REG_SZ, wide_trim_nul(data)),
         "expand_sz" | "expand" => (ffi::REG_EXPAND_SZ, wide_trim_nul(data)),
         "dword" => {
-            let v = parse_int(data);
-            (ffi::REG_DWORD, v.to_le_bytes().to_vec())
+            let v = parse_int(data)?;
+            (ffi::REG_DWORD, v.to_le_bytes()[..4].to_vec())
         }
         "qword" => {
-            let v = parse_int(data);
+            let v = parse_int(data)?;
             (ffi::REG_QWORD, v.to_le_bytes().to_vec())
         }
         "multi" => {
             let mut out: Vec<u8> = Vec::new();
             for item in data.split(';') {
-                out.extend(
-                    wide(item.trim())
-                        .iter()
-                        .flat_map(|u| u.to_le_bytes()),
-                );
+                out.extend(wide(item.trim()).iter().flat_map(|u| u.to_le_bytes()));
             }
-            out.extend_from_slice(&[0, 0]); // 双 NUL 结尾
+            out.extend_from_slice(&[0, 0]);
             (ffi::REG_MULTI_SZ, out)
         }
         "binary" | "hex" => {
-            let clean: String = data.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+            let clean: String = data
+                .chars()
+                .filter(|c| !c.is_whitespace() && *c != '-')
+                .collect();
             if !clean.chars().all(|c| c.is_ascii_hexdigit()) {
-                fail("binary 数据只允许十六进制字符 (0-9, a-f, A-F)");
+                return Err("binary 数据只允许十六进制字符 (0-9, a-f, A-F)".into());
             }
             if clean.len() % 2 != 0 {
-                fail("binary 数据必须是偶数个十六进制字符");
+                return Err("binary 数据必须是偶数个十六进制字符".into());
             }
-            // 上面已校验纯 ASCII 十六进制，此处解析必然成功
             let mut out = Vec::with_capacity(clean.len() / 2);
             for pair in clean.as_bytes().chunks_exact(2) {
-                let s = std::str::from_utf8(pair).expect("hex is ascii");
-                out.push(u8::from_str_radix(s, 16).expect("validated hex"));
+                let s = std::str::from_utf8(pair).map_err(|_| "无效数据".to_string())?;
+                out.push(u8::from_str_radix(s, 16).map_err(|_| "无效十六进制".to_string())?);
             }
             (ffi::REG_BINARY, out)
         }
-        other => fail(&format!(
-            "未知类型 “{other}”，支持: sz, expand_sz, dword, qword, multi, binary"
-        )),
+        other => {
+            return Err(format!(
+                "未知类型 “{other}”，支持: sz, expand_sz, dword, qword, multi, binary"
+            ))
+        }
     };
 
-    let key = open_key(hive, &sub, true);
+    let key = open_key(hive, &sub, true)?;
     let n = wide(name);
     let st = unsafe {
         ffi::RegSetValueExW(
             key,
             n.as_ptr(),
             0,
-            ty,
+            reg_ty,
             bytes.as_ptr(),
             bytes.len() as ffi::DWORD,
         )
     };
     unsafe { ffi::RegCloseKey(key) };
     if st != 0 {
-        fail(&format!("写入失败: {}", os_error(st as u32)));
+        return Err(format!("写入失败: {}", os_error(st as u32)));
     }
-    println!("已写入 {path} ← {name} [{}]", type_name(ty));
+    Ok(())
 }
 
-fn del(path: &str, value: Option<&str>) {
-    let (hive, sub) = parse_hive(path);
-    let key = open_key(hive, &sub, false);
-    match value {
-        Some(name) => {
-            let n = wide(name);
-            let st = unsafe { ffi::RegDeleteValueW(key, n.as_ptr()) };
-            unsafe { ffi::RegCloseKey(key) };
-            if st != 0 {
-                fail(&format!("删除值失败: {}", os_error(st as u32)));
-            }
-            println!("已删除值 {path} ← {name}");
-        }
-        None => {
-            unsafe { ffi::RegCloseKey(key) };
-            let n = wide(&sub);
-            let st = unsafe { ffi::RegDeleteKeyW(hive, n.as_ptr()) };
-            if st != 0 {
-                fail(&format!(
-                    "删除键失败 (若存在子键需先删除子键): {}",
-                    os_error(st as u32)
-                ));
-            }
-            println!("已删除键 {path}");
-        }
-    }
-}
-
-/// &str → REG_SZ 字节（UTF-16LE，不含结尾 NUL，API 会自动补）
+/// &str → REG_SZ 字节 (UTF-16LE, 不含结尾 NUL)
 fn wide_trim_nul(s: &str) -> Vec<u8> {
-    s.encode_utf16()
-        .flat_map(|u| u.to_le_bytes())
-        .collect()
+    s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()
 }
 
-fn parse_int(s: &str) -> u64 {
+fn parse_int(s: &str) -> Result<u64, String> {
     let t = s.trim();
     if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-        u64::from_str_radix(h, 16).unwrap_or_else(|_| fail(&format!("无法解析十六进制数: {s}")))
+        u64::from_str_radix(h, 16).map_err(|_| format!("无法解析十六进制数: {s}"))
     } else {
-        t.parse::<u64>()
-            .unwrap_or_else(|_| fail(&format!("无法解析整数: {s}")))
+        t.parse::<u64>().map_err(|_| format!("无法解析整数: {s}"))
     }
 }
