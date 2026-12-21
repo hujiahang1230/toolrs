@@ -1169,3 +1169,181 @@ const _: () = {
     assert!(std::mem::size_of::<INITCOMMONCONTROLSEX>() == 8);
     assert!(std::mem::size_of::<OPENFILENAMEW>() == 152);
 };
+
+// ===========================================================================
+// 实用工具: 文件查找 / Ping / DNS / Shell
+// ===========================================================================
+
+// —— 常量 ——
+pub const ERROR_FILE_NOT_FOUND: u32 = 2;
+pub const ERROR_PATH_NOT_FOUND: u32 = 3;
+pub const ERROR_NO_MORE_FILES: u32 = 18;
+pub const FILE_ATTRIBUTE_DIRECTORY: DWORD = 0x0000_0010;
+pub const FILE_ATTRIBUTE_REPARSE_POINT: DWORD = 0x0000_0400;
+
+pub const DNS_TYPE_A: u16 = 1;
+pub const DNS_TYPE_NS: u16 = 2;
+pub const DNS_TYPE_PTR: u16 = 12;
+pub const DNS_TYPE_CNAME: u16 = 5;
+pub const DNS_TYPE_MX: u16 = 15;
+pub const DNS_TYPE_TXT: u16 = 16;
+pub const DNS_TYPE_AAAA: u16 = 28;
+pub const DNS_QUERY_BYPASS_CACHE: DWORD = 0x0000_0008;
+pub const DNS_FREE_RECORD_LIST: u32 = 1; // DnsFreeType: DnsFreeRecordList
+pub const IP_SUCCESS: DWORD = 0;
+pub const BIF_RETURNONLYFSDIRS: DWORD = 0x0000_0001;
+
+// —— 结构体 ——
+
+/// WIN32_FIND_DATAW: 与 Windows 头文件逐字段同布局, x64 下 592 字节。
+/// 时间字段用既有 FILETIME (两个 DWORD, 对齐 4) —— 若写成 u64, repr(C)
+/// 会按 8 对齐插入填充, 偏移将与 Windows 头文件不一致
+#[repr(C)]
+pub struct WIN32_FIND_DATAW {
+    pub dwFileAttributes: DWORD,
+    pub ftCreationTime: FILETIME,
+    pub ftLastAccessTime: FILETIME,
+    pub ftLastWriteTime: FILETIME,
+    pub nFileSizeHigh: DWORD,
+    pub nFileSizeLow: DWORD,
+    pub dwReserved0: DWORD,
+    pub dwReserved1: DWORD,
+    pub cFileName: [WCHAR; 260],
+    pub cAlternateFileName: [WCHAR; 14],
+}
+
+/// ICMP_ECHO_REPLY (iphlpapi): x64 布局 40 字节
+#[repr(C)]
+pub struct ICMP_ECHO_REPLY {
+    pub Address: u32,
+    pub Status: u32,
+    pub RoundTripTime: u32,
+    pub DataSize: DWORD,
+    pub Reserved: u16,
+    pub Data: *mut c_void,
+    pub Options: *mut c_void,
+}
+
+/// DNS_TXT_DATA / DNS_MX_DATA: 仅按需读取, 不整体分配
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct DNS_TXT_DATA {
+    pub dwStringCount: DWORD,
+    pub pStringArray: *mut *mut i8,
+}
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub struct DNS_MX_DATA {
+    pub wPreference: WORD,
+    pub pNameExchange: *mut i8,
+}
+
+/// DNS 记录 Data 联合: 只声明本项目用到的成员
+#[repr(C)]
+#[derive(Copy, Clone)]
+pub union DNS_DATA_UNION {
+    pub a: DWORD,
+    pub aaaa: [u8; 16],
+    pub host: *mut i8,
+    pub txt: DNS_TXT_DATA,
+    pub mx: DNS_MX_DATA,
+}
+
+/// DNS_RECORDW (windns.h): 头部偏移与 SDK 一致; Data 联合按需读取
+#[repr(C)]
+pub struct DNS_RECORDW {
+    pub pNext: *mut DNS_RECORDW,
+    pub pName: *const WCHAR,
+    pub wType: WORD,
+    pub wDataLength: WORD,
+    pub Flags: DWORD,
+    pub dwTtl: DWORD,
+    pub dwReserved: DWORD,
+    pub Data: DNS_DATA_UNION,
+}
+
+/// BROWSEINFOW (shlobj.h): x64 布局 64 字节
+#[repr(C)]
+pub struct BROWSEINFOW {
+    pub hwndOwner: isize,
+    pub pidlRoot: *mut c_void,
+    pub pszDisplayName: *mut WCHAR,
+    pub lpszTitle: *const WCHAR,
+    pub ulFlags: DWORD,
+    pub lpfn: *mut c_void,
+    pub lParam: isize,
+    pub iImage: i32,
+}
+
+// —— 函数 ——
+
+#[link(name = "kernel32")]
+extern "system" {
+    pub fn FindFirstFileW(lpFileName: *const WCHAR, lpFindFileData: *mut WIN32_FIND_DATAW) -> HANDLE;
+    pub fn FindNextFileW(hFindFile: HANDLE, lpFindFileData: *mut WIN32_FIND_DATAW) -> BOOL;
+    pub fn FindClose(hFindFile: HANDLE) -> BOOL;
+    pub fn DeleteFileW(lpFileName: *const WCHAR) -> BOOL;
+}
+
+#[link(name = "iphlpapi")]
+extern "system" {
+    pub fn IcmpCreateFile() -> HANDLE;
+    pub fn IcmpCloseHandle(IcmpHandle: HANDLE) -> BOOL;
+    pub fn IcmpSendEcho(
+        IcmpHandle: HANDLE,
+        DestinationAddress: u32,
+        RequestData: *const c_void,
+        RequestSize: WORD,
+        RequestOptions: *mut c_void,
+        ReplyBuffer: *mut c_void,
+        ReplySize: DWORD,
+        Timeout: DWORD,
+    ) -> DWORD;
+}
+
+#[link(name = "dnsapi")]
+extern "system" {
+    pub fn DnsQuery_W(
+        pszName: *const WCHAR,
+        wType: WORD,
+        dwOptions: DWORD,
+        pExtra: *mut c_void,
+        ppQueryResults: *mut *mut DNS_RECORDW,
+        pReserved: *mut c_void,
+    ) -> DWORD;
+    pub fn DnsRecordListFree(pDnsRecord: *mut DNS_RECORDW, FreeType: u32);
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    pub fn ShellExecuteW(
+        hwnd: isize,
+        lpOperation: *const WCHAR,
+        lpFile: *const WCHAR,
+        lpParameters: *const WCHAR,
+        lpDirectory: *const WCHAR,
+        nShowCmd: i32,
+    ) -> isize;
+    pub fn SHBrowseForFolderW(lpbi: *const BROWSEINFOW) -> *mut c_void;
+    pub fn SHGetPathFromIDListW(pidl: *const c_void, pszPath: *mut WCHAR) -> BOOL;
+}
+
+#[link(name = "ole32")]
+extern "system" {
+    pub fn CoTaskMemFree(pv: *mut c_void);
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<WIN32_FIND_DATAW>() == 592);
+    assert!(std::mem::size_of::<ICMP_ECHO_REPLY>() == 40);
+    assert!(std::mem::size_of::<BROWSEINFOW>() == 64);
+    // DNS_RECORDW 头部偏移 (Data 联合大小与 SDK 可能不同, 但本项目仅按偏移读取)
+    assert!(std::mem::offset_of!(DNS_RECORDW, pNext) == 0);
+    assert!(std::mem::offset_of!(DNS_RECORDW, pName) == 8);
+    assert!(std::mem::offset_of!(DNS_RECORDW, wType) == 16);
+    assert!(std::mem::offset_of!(DNS_RECORDW, Flags) == 20);
+    assert!(std::mem::offset_of!(DNS_RECORDW, dwTtl) == 24);
+    assert!(std::mem::offset_of!(DNS_RECORDW, Data) == 32);
+    assert!(std::mem::offset_of!(DNS_TXT_DATA, pStringArray) == 8);
+    assert!(std::mem::offset_of!(DNS_MX_DATA, pNameExchange) == 8);
+};

@@ -25,12 +25,12 @@
 
 1. 在 **Windows 10/11 x64** 上双击 `toolrs.exe` 启动（无控制台窗口，无需安装任何运行库）。
 2. 左侧点击导航按钮切换页面；带「刷新」按钮的页面可随时重新拉取数据。
-3. 涉及写操作（结束进程、停止服务、修改注册表）会弹出确认框；
+3. 涉及写操作（结束进程、停止服务、修改注册表、删除启动项、触发卸载）会弹出确认框；
    **服务启停、写入 HKLM、结束他人进程** 需以管理员身份运行。
 
 ## 界面与功能
 
-主窗口客户区固定 **1040×700**（不可缩放）：左侧为 8 个导航按钮，右侧为对应页面；
+主窗口客户区固定 **1040×700**（不可缩放）：左侧为 12 个导航按钮，右侧为对应页面；
 切换页面即隐藏/显示该页控件，进入时自动刷新数据。
 
 | 页面 | 功能 |
@@ -41,7 +41,11 @@
 | **网络** | 网卡表（索引/类型/状态/MAC/MTU/IP）、TCP 连接表（协议/地址/状态/PID/进程名）、端口连通性探测（3 秒超时，逐地址显示耗时） |
 | **注册表** | 路径输入打开（支持 HKLM / HKCU / HKCR / HKU / HKCC），双击子键进入，支持上级与刷新；值数据按类型完整解析（SZ / DWORD / QWORD / MULTI_SZ / BINARY）；新建字符串值、新建 DWORD 值、删除值（模态输入对话框） |
 | **截图** | 全屏（多显示器拼接）/ 活动窗口 / 框选区域 / 指定显示器；可设延迟秒数、可选绘制鼠标指针；等比缩放实时预览；保存为 PNG（无损）/ BMP，或一键复制到剪贴板 |
-| **文件** | SHA-256 文件校验（选择文件即计算，纯 Rust 实现）；查看 hosts 文件；查看环境变量（均只读多行视图） |
+| **文件** | SHA-256 文件校验（选择文件即计算，纯 Rust 实现）；查看 hosts 文件（可用记事本直接编辑）；查看环境变量 |
+| **启动项** | 枚举注册表 Run / RunOnce（HKCU/HKLM 的 64 位与 WOW6432Node）与用户/公共启动文件夹；选中后删除该启动项（二次确认） |
+| **已安装** | 枚举卸载注册表项（名称/版本/发布者/预估大小/卸载命令，32/64 位视图）；一键启动选中程序的卸载流程 |
+| **网络工具** | Ping（ICMP 回显 ×4，逐次延迟 + 丢包率 + 最短/平均/最长统计，IPv4）；DNS 查询（A / AAAA / CNAME / MX / TXT，`DnsQuery_W` 绕过缓存） |
+| **文件搜索** | 大文件扫描（按 MB 阈值，结果按大小降序，双击用资源管理器定位该文件）；按文件名包含关键字搜索（不区分大小写） |
 | **帮助** | 中文功能说明与使用提示 |
 
 通用交互约定：
@@ -140,11 +144,12 @@ toolrs/
     │   ├── mod.rs          # 主窗口、侧边导航、页面切换、WM_COMMAND/WM_NOTIFY 分发
     │   ├── ctl.rs          # 控件创建/默认字体/ListView/文件对话框/MessageBox 辅助
     │   ├── dialog.rs       # 模态输入对话框 (禁用主窗 + 嵌套消息循环)
-    │   └── page_*.rs       # 系统/进程/服务/网络/注册表/截图/文件/帮助 8 个页面
+    │   └── page_*.rs       # 系统/进程/服务/网络/注册表/截图/文件/启动项/已安装/网络工具/文件搜索/帮助 12 个页面
     └── tools/              # 数据层: collect/query/kill/set_value 等纯数据 API
         ├── sysinfo.rs  disk.rs   env.rs    whoami.rs  hosts.rs
         ├── ps.rs       svc.rs    net.rs    netstat.rs port.rs
-        ├── reg.rs      hash.rs   shot.rs
+        ├── reg.rs      hash.rs   shot.rs   startup.rs apps.rs
+        ├── ping.rs     dns.rs    find.rs
         └── mod.rs
 ```
 
@@ -164,6 +169,15 @@ toolrs/
   典型桌面截图压缩至原始数据的约 1%。
 - **注册表**：`RegOpenKeyExW(KEY_WOW64_64KEY)` 统一 64 位视图；
   SZ / DWORD / QWORD / MULTI_SZ / BINARY 数据按类型渲染为可读文本。
+- **Ping / DNS / 文件搜索**：`IcmpCreateFile` + `IcmpSendEcho`（超时 1 秒 ×4，
+  解析 `ICMP_ECHO_REPLY` 得往返时延并统计丢包）；`DnsQuery_W(DNS_QUERY_BYPASS_CACHE)`
+  遍历 `DNS_RECORDW` 链表按类型解码（A/AAAA 点分与压缩 IPv6、TXT 分段、MX 优先级）；
+  `FindFirstFileW` / `FindNextFileW` 迭代栈式目录遍历（跳过 reparse point，
+  限制扫描条目与深度），大文件结果按大小降序。
+- **启动项 / 已安装程序**：注册表 `RegEnumValueW` 枚举 Run/RunOnce 六个键位 +
+  启动文件夹 `FindFirstFileW` 枚举；卸载项遍历三个 `Uninstall` 根键
+  （含 WOW6432Node），删除/卸载分别走 `RegDeleteValueW`/`DeleteFileW` 与
+  `ShellExecuteW` 启动卸载命令。
 - **模态输入**：创建弹窗 → `EnableWindow(主窗, FALSE)` → 嵌套 `GetMessage` 循环，
   `WM_DESTROY → PostQuitMessage` 由嵌套循环消费后返回并恢复主窗。
 
