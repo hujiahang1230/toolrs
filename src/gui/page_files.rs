@@ -30,8 +30,10 @@ impl Page {
         ctrls.push(edit_hashresult);
 
         // --- hosts ---
-        ctrls.push(ctl::label(m, "hosts 文件 (只读)", x, y + 90, 300, 18));
+        ctrls.push(ctl::label(m, "hosts 文件", x, y + 90, 300, 18));
+        let btn_hostedit = ctl::button(m, "用记事本编辑", super::ID_F_HOSTEDIT, x + w - 216, y + 86, 112, 26);
         let btn_hostrefresh = ctl::button(m, "重新读取", super::ID_F_HOSTREFRESH, x + w - 96, y + 86, 96, 26);
+        ctrls.push(btn_hostedit);
         ctrls.push(btn_hostrefresh);
         let edit_hosts = ctl::edit_multi(m, super::ID_F_HOSTS, x, y + 110, w, 208, true);
         ctrls.push(edit_hosts);
@@ -94,6 +96,25 @@ impl Page {
         match hosts::read_hosts() {
             Ok(text) => ctl::set_text(&self.edit_hosts, &text),
             Err(e) => ctl::error(self.main, &e),
+        }
+    }
+
+    /// 用记事本打开 hosts 文件 (需管理员权限才能保存)
+    pub fn edit_hosts(&self) {
+        let path = std::env::var("SystemRoot")
+            .map(|r| format!("{r}\\System32\\drivers\\etc\\hosts"))
+            .unwrap_or_else(|_| r"C:\\Windows\\System32\\drivers\\etc\\hosts".into());
+        let notepad = crate::util::wide("notepad.exe");
+        let path_w = crate::util::wide(&path);
+        unsafe {
+            crate::ffi::ShellExecuteW(
+                self.main,
+                crate::util::wide("open").as_ptr(),
+                notepad.as_ptr(),
+                path_w.as_ptr(),
+                std::ptr::null(),
+                crate::ffi::SW_SHOWNORMAL,
+            );
         }
     }
 

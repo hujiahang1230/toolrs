@@ -2,13 +2,17 @@
 
 pub mod ctl;
 pub mod dialog;
+mod page_apps;
 mod page_files;
+mod page_finder;
 mod page_help;
 mod page_net;
+mod page_netkit;
 mod page_proc;
 mod page_reg;
 mod page_svc;
 mod page_shot;
+mod page_startup;
 mod page_sys;
 
 use crate::ffi;
@@ -31,7 +35,9 @@ const NAV_W: i32 = 112;
 const NAV_H: i32 = 34;
 const NAV_GAP: i32 = 6;
 
-const NAV_LABELS: [&str; 8] = ["系统", "进程", "服务", "网络", "注册表", "截图", "文件", "帮助"];
+const NAV_LABELS: [&str; 12] = [
+    "系统", "进程", "服务", "网络", "注册表", "截图", "文件", "启动项", "已安装", "网络工具", "文件搜索", "帮助",
+];
 
 const ID_NAV_BASE: u32 = 100;
 
@@ -80,6 +86,32 @@ const ID_F_HOSTREFRESH: i32 = 174;
 const ID_F_HOSTS: i32 = 175;
 const ID_F_ENVREFRESH: i32 = 176;
 const ID_F_ENV: i32 = 177;
+const ID_F_HOSTEDIT: i32 = 178;
+// 启动项页
+const ID_SU_REFRESH: i32 = 190;
+const ID_SU_DELETE: i32 = 191;
+const ID_LV_SU: i32 = 192;
+// 已安装页
+const ID_APPS_REFRESH: i32 = 200;
+const ID_APPS_UNINSTALL: i32 = 201;
+const ID_LV_APPS: i32 = 202;
+// 网络工具页
+const ID_NETKIT_PING: i32 = 210;
+const ID_NETKIT_DNS: i32 = 211;
+const ID_NETKIT_HOST: i32 = 212;
+const ID_NETKIT_DOMAIN: i32 = 213;
+const ID_NETKIT_TYPE: i32 = 214;
+const ID_LV_DNS: i32 = 215;
+// 文件搜索页
+const ID_FIND_DIR: i32 = 220;
+const ID_FIND_BROWSE: i32 = 221;
+const ID_FIND_BIG: i32 = 222;
+const ID_FIND_MB: i32 = 223;
+const ID_FIND_LIMIT: i32 = 224;
+const ID_FIND_NAME: i32 = 225;
+const ID_FIND_PATTERN: i32 = 226;
+const ID_LV_BIG: i32 = 228;
+const ID_LV_FOUND: i32 = 229;
 // 列表视图
 const ID_LV_SYS: i32 = 180;
 const ID_LV_DISK: i32 = 181;
@@ -104,6 +136,10 @@ pub struct App {
     reg: page_reg::Page,
     shot: page_shot::Page,
     files: page_files::Page,
+    startup: page_startup::Page,
+    apps: page_apps::Page,
+    netkit: page_netkit::Page,
+    finder: page_finder::Page,
     help: page_help::Page,
 }
 
@@ -125,13 +161,17 @@ impl App {
             reg: page_reg::Page::create(main),
             shot: page_shot::Page::create(main),
             files: page_files::Page::create(main),
+            startup: page_startup::Page::create(main),
+            apps: page_apps::Page::create(main),
+            netkit: page_netkit::Page::create(main),
+            finder: page_finder::Page::create(main),
             help: page_help::Page::create(main),
         };
         app.show_page(0);
         app
     }
 
-    fn page_ctrls(&self) -> [&Vec<isize>; 8] {
+    fn page_ctrls(&self) -> [&Vec<isize>; 12] {
         [
             &self.sys.ctrls,
             &self.ps.ctrls,
@@ -140,6 +180,10 @@ impl App {
             &self.reg.ctrls,
             &self.shot.ctrls,
             &self.files.ctrls,
+            &self.startup.ctrls,
+            &self.apps.ctrls,
+            &self.netkit.ctrls,
+            &self.finder.ctrls,
             &self.help.ctrls,
         ]
     }
@@ -159,13 +203,15 @@ impl App {
             2 => self.svc.refresh(),
             3 => self.net.refresh(),
             4 => self.reg.refresh(),
-            7 => {}
+            7 => self.startup.refresh(),
+            8 => self.apps.refresh(),
+            9 | 10 => {}
             _ => {}
         }
     }
 
     fn command(&mut self, id: u32, code: i32) {
-        if (ID_NAV_BASE..ID_NAV_BASE + 8).contains(&id) {
+        if (ID_NAV_BASE..ID_NAV_BASE + 12).contains(&id) {
             self.show_page((id - ID_NAV_BASE) as usize);
             return;
         }
@@ -194,7 +240,17 @@ impl App {
             ID_F_HASHBROWSE => self.files.browse_hash(),
             ID_F_HASH => self.files.hash_file(),
             ID_F_HOSTREFRESH => self.files.refresh_hosts(),
+            ID_F_HOSTEDIT => self.files.edit_hosts(),
             ID_F_ENVREFRESH => self.files.refresh_env(),
+            ID_SU_REFRESH => self.startup.refresh(),
+            ID_SU_DELETE => self.startup.delete(),
+            ID_APPS_REFRESH => self.apps.refresh(),
+            ID_APPS_UNINSTALL => self.apps.uninstall(),
+            ID_NETKIT_PING => self.netkit.do_ping(),
+            ID_NETKIT_DNS => self.netkit.do_dns(),
+            ID_FIND_BROWSE => self.finder.browse_dir(),
+            ID_FIND_BIG => self.finder.search_big(),
+            ID_FIND_NAME => self.finder.search_name(),
             _ => {
                 let _ = code;
             }
@@ -205,6 +261,10 @@ impl App {
         // 注册表: 双击子键进入
         if id == ID_LV_REG_SUB && (code == ffi::NM_DBLCLK || code == ffi::LVN_ITEMACTIVATE) {
             self.reg.enter_subkey();
+        }
+        // 大文件双击 → 资源管理器定位到该文件
+        if id == ID_LV_BIG && (code == ffi::NM_DBLCLK || code == ffi::LVN_ITEMACTIVATE) {
+            self.finder.reveal_selected();
         }
     }
 }
