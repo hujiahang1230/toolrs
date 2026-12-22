@@ -30,7 +30,7 @@
 
 ## 界面与功能
 
-主窗口客户区固定 **1040×700**（不可缩放）：左侧为 12 个导航按钮，右侧为对应页面；
+主窗口客户区固定 **1040×700**（不可缩放）：左侧为 14 个导航按钮，右侧为对应页面；
 切换页面即隐藏/显示该页控件，进入时自动刷新数据。
 
 | 页面 | 功能 |
@@ -42,10 +42,12 @@
 | **注册表** | 路径输入打开（支持 HKLM / HKCU / HKCR / HKU / HKCC），双击子键进入，支持上级与刷新；值数据按类型完整解析（SZ / DWORD / QWORD / MULTI_SZ / BINARY）；新建字符串值、新建 DWORD 值、删除值（模态输入对话框） |
 | **截图** | 全屏（多显示器拼接）/ 活动窗口 / 框选区域 / 指定显示器；可设延迟秒数、可选绘制鼠标指针；等比缩放实时预览；保存为 PNG（无损）/ BMP，或一键复制到剪贴板 |
 | **文件** | SHA-256 文件校验（选择文件即计算，纯 Rust 实现）；查看 hosts 文件（可用记事本直接编辑）；查看环境变量 |
-| **启动项** | 枚举注册表 Run / RunOnce（HKCU/HKLM 的 64 位与 WOW6432Node）与用户/公共启动文件夹；选中后删除该启动项（二次确认） |
+| **启动项** | Autoruns 风格统一枚举：注册表 Run/RunOnce（HKCU/HKLM 64 位与 WOW6432Node，含 `RunDisabled`/`RunOnceDisabled` 禁用镜像键共 12 处）、用户/公共启动文件夹（`.disabled` 后缀识别）、计划任务（`System32\Tasks` 中登录/启动触发，UTF-16 XML 解析启用态）、自动启动服务与驱动（`Start ∈ 引导/系统/自动/禁用`）、Chrome/Edge 扩展（只读）；**一键启用/禁用**（注册表值在 Run ↔ RunDisabled 搬移、文件夹改名、任务走 `schtasks`、服务改启动类型）；类别下拉筛选；删除（二次确认） |
 | **已安装** | 枚举卸载注册表项（名称/版本/发布者/预估大小/卸载命令，32/64 位视图）；一键启动选中程序的卸载流程 |
 | **网络工具** | Ping（ICMP 回显 ×4，逐次延迟 + 丢包率 + 最短/平均/最长统计，IPv4）；DNS 查询（A / AAAA / CNAME / MX / TXT，`DnsQuery_W` 绕过缓存） |
 | **文件搜索** | 大文件扫描（按 MB 阈值，结果按大小降序，双击用资源管理器定位该文件）；按文件名包含关键字搜索（不区分大小写） |
+| **用户账户** | 本地用户列表（账户/状态/描述）；新建用户、禁用/启用、修改密码、删除账户（`NetUser*`，内置账户保护）；本地组成员管理：查询组成员、加入成员（用户名或 `域\用户名`）、移除成员（`NetLocalGroup*`，需管理员） |
+| **隐私清理** | 10 类痕迹勾选清理：最近文档、运行对话框历史、地址栏、文件打开/保存对话框历史、剪贴板、临时 Internet 文件、系统临时文件、回收站（`SHEmptyRecycleBinW`）、任务栏跳转列表、DNS 缓存（`DnsFlushResolverCache`）；可先「扫描所选」估算条目/体积，清理二次确认后逐项报告结果 |
 | **帮助** | 中文功能说明与使用提示 |
 
 通用交互约定：
@@ -144,12 +146,13 @@ toolrs/
     │   ├── mod.rs          # 主窗口、侧边导航、页面切换、WM_COMMAND/WM_NOTIFY 分发
     │   ├── ctl.rs          # 控件创建/默认字体/ListView/文件对话框/MessageBox 辅助
     │   ├── dialog.rs       # 模态输入对话框 (禁用主窗 + 嵌套消息循环)
-    │   └── page_*.rs       # 系统/进程/服务/网络/注册表/截图/文件/启动项/已安装/网络工具/文件搜索/帮助 12 个页面
+    │   └── page_*.rs       # 系统/进程/服务/网络/注册表/截图/文件/启动项/已安装/网络工具/文件搜索/用户账户/隐私清理/帮助 14 个页面
     └── tools/              # 数据层: collect/query/kill/set_value 等纯数据 API
         ├── sysinfo.rs  disk.rs   env.rs    whoami.rs  hosts.rs
         ├── ps.rs       svc.rs    net.rs    netstat.rs port.rs
         ├── reg.rs      hash.rs   shot.rs   startup.rs apps.rs
-        ├── ping.rs     dns.rs    find.rs
+        ├── ping.rs     dns.rs    find.rs    tasks.rs  browsext.rs
+        ├── users.rs    privacy.rs
         └── mod.rs
 ```
 
@@ -174,8 +177,27 @@ toolrs/
   遍历 `DNS_RECORDW` 链表按类型解码（A/AAAA 点分与压缩 IPv6、TXT 分段、MX 优先级）；
   `FindFirstFileW` / `FindNextFileW` 迭代栈式目录遍历（跳过 reparse point，
   限制扫描条目与深度），大文件结果按大小降序。
-- **启动项 / 已安装程序**：注册表 `RegEnumValueW` 枚举 Run/RunOnce 六个键位 +
-  启动文件夹 `FindFirstFileW` 枚举；卸载项遍历三个 `Uninstall` 根键
+- **启动项（Autoruns 风格）**：`RegEnumValueW` 枚举 Run/RunOnce 及其
+  `*Disabled` 镜像键（HKCU/HKLM/HKLM-WOW6432Node × Run/RunOnce × 启用/禁用 = 12 键）；
+  启用/禁用把值在两键间**原类型搬移**（`RegSetValueExW` + `RegDeleteValueW`）；
+  启动文件夹项以 `.disabled` 后缀实现停用（收集时还原显示）；
+  计划任务遍历 `System32\Tasks`（深度限制 + 仅登录/启动触发），启用态取
+  `<Settings>` 段内 `<Enabled>false</Enabled>`（UTF-16 BOM 解码），开关与删除走
+  `schtasks.exe`（`CREATE_NO_WINDOW` + 退出码判成败）；
+  服务仅列启动类型为自动/禁用者，经 `ChangeServiceConfigW` 切换
+  （`SERVICE_NO_CHANGE` 保持其余配置）；浏览器扩展解析 `manifest.json`
+  （手写 JSON 转义与 `_locales` 回退），启/删引导至浏览器内管理。
+- **隐私清理**：注册表类（RecentDocs 含子键值、RunMRU、TypedPaths、
+  ComDlg32 双键）逐值 `RegDeleteValueW`；文件类（INetCache、%TEMP%、
+  跳转列表目录）递归删内容保留目录并统计被占用跳过数；回收站走
+  `SHEmptyRecycleBinW(SHERB_NOCONFIRMATION|NOPROGRESSUI|NOSOUND)`
+  并区分空/需管理员 HRESULT；剪贴板 `Open/Empty/CloseClipboard`；
+  DNS 调 `DnsFlushResolverCache`（mingw `dnsapi.def` 未收录旧名 `DnsFlushCache`）。
+- **本地用户与组**：`NetUserEnum/NetLocalGroupEnum`（level 1/3，`ERROR_MORE_DATA`
+  续传循环 + `NetApiBufferFree`）；创建/改密/启停走 `NetUserSetInfo`
+  （1003/1008 级）；成员增删用 level 3 `domainandname`；错误码映射为中文提示
+  （5=需管理员、2224=已存在、2245=组已存在…）。
+- **已安装程序**：卸载项遍历三个 `Uninstall` 根键
   （含 WOW6432Node），删除/卸载分别走 `RegDeleteValueW`/`DeleteFileW` 与
   `ShellExecuteW` 启动卸载命令。
 - **模态输入**：创建弹窗 → `EnableWindow(主窗, FALSE)` → 嵌套 `GetMessage` 循环，
@@ -189,7 +211,7 @@ cargo test --release --target .cargo/x86_64-pc-windows-gnu.json \
     -Zbuild-std=std,panic_abort -Zjson-target-spec
 ```
 
-单元测试共 **20 个**（`cargo test --no-run` 编译通过），覆盖：
+单元测试共 **29 个**（`cargo test --no-run` 编译通过），覆盖：
 
 - **PNG/DEFLATE**（7 个）：CRC-32、Adler-32 已知答案；块结构校验；
   deflate↔自研解码器往返（伪随机 / 重复文本 / 0~65536 字节边界）；
@@ -199,6 +221,13 @@ cargo test --release --target .cargo/x86_64-pc-windows-gnu.json \
 - **日期换算**（3 个）：Unix 纪元、`2023-11-14 22:13:20`、闰日 `2024-02-29`。
 - **网络格式化**（3 个）：MIB DWORD→IPv4、端口字节序、IPv6 `::` 压缩边界。
 - **展示格式化**（3 个）：字节大小、运行时长、UTF-16 宽字符串往返。
+- **启动项**（2 个）：注册表 `Run ↔ RunDisabled` 后缀往返（含幂等）、
+  文件 `.disabled` 后缀往返。
+- **计划任务**（3 个）：`<Settings>` 内 `Enabled` 判定（触发器上的同名节点
+  不算数）、登录/启动触发器识别、任务文件 UTF-16 LE/BE 与 UTF-8 解码。
+- **浏览器扩展**（2 个）：`manifest.json` 名称/版本提取（含转义）、
+  语义化版本排序选最高版。
+- **本地用户**（2 个）：账户 flags→状态文本、NetAPI 错误码中文映射。
 
 本沙箱无法直接运行 Windows exe，测试以等价独立编译在 Linux 侧全部通过；
 PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/UI/噪声/重复/1920×1080
