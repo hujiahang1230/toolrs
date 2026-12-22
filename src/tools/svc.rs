@@ -248,3 +248,216 @@ pub fn stop(name: &str) -> Result<String, String> {
     }
     Ok(msg)
 }
+
+// ---------------------------------------------------------------------------
+// 启动项增强: 自动启动服务/驱动枚举与启动类型切换
+// ---------------------------------------------------------------------------
+
+pub struct AutoRow {
+    pub name: String,
+    pub display: String,
+    /// 启动类型文本: 引导/系统/自动/手动/已禁用
+    pub start: String,
+    /// 是否为延迟自动启动
+    pub delayed: bool,
+    /// 运行状态 (来自 SCM 枚举; 不在枚举结果中则为空)
+    pub state: String,
+}
+
+fn start_name(v: u32) -> &'static str {
+    match v {
+        ffi::SERVICE_BOOT_START => "引导",
+        ffi::SERVICE_SYSTEM_START => "系统",
+        ffi::SERVICE_AUTO_START => "自动",
+        ffi::SERVICE_DEMAND_START => "手动",
+        ffi::SERVICE_DISABLED => "已禁用",
+        _ => "其他",
+    }
+}
+
+fn read_dword(hive: ffi::HKEY, sub: &str, name: &str) -> Option<u32> {
+    let s = wide(sub);
+    let mut key: ffi::HKEY = 0;
+    let st = unsafe {
+        ffi::RegOpenKeyExW(hive, s.as_ptr(), 0, ffi::KEY_READ | ffi::KEY_WOW64_64KEY, &mut key)
+    };
+    if st != 0 {
+        return None;
+    }
+    let n = wide(name);
+    let mut ty: ffi::DWORD = 0;
+    let mut size: ffi::DWORD = 4;
+    let mut val: u32 = 0;
+    let st = unsafe {
+        ffi::RegQueryValueExW(
+            key,
+            n.as_ptr(),
+            std::ptr::null_mut(),
+            &mut ty,
+            &mut val as *mut u32 as *mut u8,
+            &mut size,
+        )
+    };
+    unsafe { ffi::RegCloseKey(key) };
+    if st != 0 || ty != ffi::REG_DWORD {
+        return None;
+    }
+    Some(val)
+}
+
+fn read_sz(hive: ffi::HKEY, sub: &str, name: &str) -> Option<String> {
+    let s = wide(sub);
+    let mut key: ffi::HKEY = 0;
+    let st = unsafe {
+        ffi::RegOpenKeyExW(hive, s.as_ptr(), 0, ffi::KEY_READ | ffi::KEY_WOW64_64KEY, &mut key)
+    };
+    if st != 0 {
+        return None;
+    }
+    let n = wide(name);
+    let mut ty: ffi::DWORD = 0;
+    let mut size: ffi::DWORD = 0;
+    let st = unsafe {
+        ffi::RegQueryValueExW(
+            key,
+            n.as_ptr(),
+            std::ptr::null_mut(),
+            &mut ty,
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if st != 0 || (ty != ffi::REG_SZ && ty != ffi::REG_EXPAND_SZ) || size == 0 {
+        unsafe { ffi::RegCloseKey(key) };
+        return None;
+    }
+    let mut buf = vec![0u8; size as usize];
+    let st = unsafe {
+        ffi::RegQueryValueExW(
+            key,
+            n.as_ptr(),
+            std::ptr::null_mut(),
+            &mut ty,
+            buf.as_mut_ptr(),
+            &mut size,
+        )
+    };
+    unsafe { ffi::RegCloseKey(key) };
+    if st != 0 {
+        return None;
+    }
+    let units: Vec<u16> = buf
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+    Some(crate::util::wbuf(&units[..end]))
+}
+
+/// 枚举会随开机自动启动的服务与驱动 (Start ∈ 引导/系统/自动/禁用)
+pub fn autostart_rows() -> Result<Vec<AutoRow>, String> {
+    // 运行状态来自既有 SCM 枚举
+    let mut state_map = std::collections::HashMap::new();
+    if let Ok(rows) = collect_services(None) {
+        for r in rows {
+            state_map.insert(r.name, r.state);
+        }
+    }
+
+    let base = r"SYSTEM\CurrentControlSet\Services";
+    let s = wide(base);
+    let mut key: ffi::HKEY = 0;
+    let st = unsafe {
+        ffi::RegOpenKeyExW(
+            ffi::HKEY_LOCAL_MACHINE,
+            s.as_ptr(),
+            0,
+            ffi::KEY_READ | ffi::KEY_WOW64_64KEY,
+            &mut key,
+        )
+    };
+    if st != 0 {
+        return Err(format!("打开服务注册表键失败: {}", os_error(st as u32)));
+    }
+
+    let mut out = Vec::new();
+    let mut index: ffi::DWORD = 0;
+    loop {
+        let mut name_buf = [0u16; 4096];
+        let mut name_len = name_buf.len() as ffi::DWORD;
+        let st = unsafe {
+            ffi::RegEnumKeyExW(
+                key,
+                index,
+                name_buf.as_mut_ptr(),
+                &mut name_len,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if st as u32 == ffi::ERROR_NO_MORE_ITEMS || st != 0 {
+            break;
+        }
+        let name = crate::util::wbuf(&name_buf[..name_len as usize + 1]);
+        if let Some(start) = read_dword(key, &name, "Start") {
+            let interesting = matches!(
+                start,
+                ffi::SERVICE_BOOT_START
+                    | ffi::SERVICE_SYSTEM_START
+                    | ffi::SERVICE_AUTO_START
+                    | ffi::SERVICE_DISABLED
+            );
+            if interesting {
+                let delayed = read_dword(key, &name, "DelayedAutostart") == Some(1);
+                let display = read_sz(key, &name, "DisplayName").unwrap_or_else(|| name.clone());
+                let state = state_map.get(&name).cloned().unwrap_or_default();
+                out.push(AutoRow {
+                    name,
+                    display,
+                    start: start_name(start).to_string(),
+                    delayed,
+                    state,
+                });
+            }
+        }
+        index += 1;
+    }
+    unsafe { ffi::RegCloseKey(key) };
+    out.sort_by(|a, b| a.display.to_lowercase().cmp(&b.display.to_lowercase()));
+    Ok(out)
+}
+
+/// 设置服务启动类型: true = 自动 (保留 DelayedAutostart 注册表位), false = 禁用
+pub fn set_start_type(name: &str, auto: bool) -> Result<(), String> {
+    let scm = open_scm()?;
+    let svc = open_service(scm, name, ffi::SERVICE_CHANGE_CONFIG)?;
+    let st = unsafe {
+        ffi::ChangeServiceConfigW(
+            svc,
+            ffi::SERVICE_NO_CHANGE,
+            if auto {
+                ffi::SERVICE_AUTO_START
+            } else {
+                ffi::SERVICE_DISABLED
+            },
+            ffi::SERVICE_NO_CHANGE,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    unsafe {
+        ffi::CloseServiceHandle(svc);
+        ffi::CloseServiceHandle(scm);
+    }
+    if st == 0 {
+        return Err(format!("设置启动类型失败: {}", last_error()));
+    }
+    Ok(())
+}

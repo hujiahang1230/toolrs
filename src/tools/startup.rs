@@ -1,26 +1,90 @@
-//! startup — 自启动项管理 (注册表 Run/RunOnce + 启动文件夹)
+//! startup — 自启动项统一管理 (Autoruns 风格)
+//!
+//! 覆盖: 注册表 Run/RunOnce (含禁用镜像键) · 启动文件夹 (含 .disabled) ·
+//! 计划任务 (登录/启动触发) · 自动启动服务/驱动 · 浏览器扩展 (只读)。
+//! 启用/禁用: 注册表值在 `…Run` ↔ `…RunDisabled` 间移动; 文件夹项改名
+//! `.disabled`; 计划任务走 schtasks; 服务改启动类型; 扩展需在浏览器内管理。
 
 use crate::ffi;
-use crate::util::{last_error, os_error, wbuf, wide};
+use crate::tools::{browsext, tasks};
+use crate::util::{last_error, os_error, wide};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Cat {
+    Reg,
+    Folder,
+    Task,
+    Svc,
+    Ext,
+}
+
+impl Cat {
+    pub fn label(self) -> &'static str {
+        match self {
+            Cat::Reg => "注册表",
+            Cat::Folder => "启动文件夹",
+            Cat::Task => "计划任务",
+            Cat::Svc => "服务",
+            Cat::Ext => "浏览器扩展",
+        }
+    }
+}
+
+#[derive(Clone)]
 pub enum Kind {
     Reg {
         hive: ffi::HKEY,
         sub: String,
         val: String,
     },
-    File { path: String },
+    /// path = 当前实际路径 (禁用态带 .disabled 后缀)
+    File {
+        path: String,
+    },
+    Task {
+        path: String,
+    },
+    Svc {
+        name: String,
+    },
+    Ext,
 }
 
+#[derive(Clone)]
 pub struct Item {
-    /// 来源标签, 如 "HKCU Run" / "启动文件夹"
-    pub source: String,
+    pub cat: Cat,
     pub name: String,
-    pub cmd: String,
+    /// 详情 (命令 / 触发器 / 版本 …)
+    pub detail: String,
+    /// 来源位置 (键路径 / 目录 / 任务路径 …)
+    pub location: String,
+    pub enabled: bool,
     pub kind: Kind,
 }
 
-fn read_sz_value(key: ffi::HKEY, name: &str) -> Option<String> {
+const DISABLED_SUFFIX: &str = "Disabled";
+const FILE_DISABLED_SUFFIX: &str = ".disabled";
+
+/// 注册表键切换: `…Run` ↔ `…RunDisabled` (纯函数, 供测试)
+pub fn toggle_reg_sub(sub: &str, disable: bool) -> String {
+    if disable {
+        if sub.ends_with(DISABLED_SUFFIX) {
+            sub.to_string()
+        } else {
+            format!("{sub}{DISABLED_SUFFIX}")
+        }
+    } else if let Some(stripped) = sub.strip_suffix(DISABLED_SUFFIX) {
+        stripped.to_string()
+    } else {
+        sub.to_string()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 注册表 Run / RunOnce (含禁用镜像)
+// ---------------------------------------------------------------------------
+
+fn read_value_raw(key: ffi::HKEY, name: &str) -> Option<(ffi::DWORD, Vec<u8>)> {
     let n = wide(name);
     let mut ty: ffi::DWORD = 0;
     let mut size: ffi::DWORD = 0;
@@ -34,28 +98,41 @@ fn read_sz_value(key: ffi::HKEY, name: &str) -> Option<String> {
             &mut size,
         )
     };
-    if st != 0 || (ty != ffi::REG_SZ && ty != ffi::REG_EXPAND_SZ) {
+    if st != 0 || size == 0 {
         return None;
     }
-    let mut buf = vec![0u16; (size as usize / 2 + 1).max(2)];
+    let mut buf = vec![0u8; size as usize];
     let st = unsafe {
         ffi::RegQueryValueExW(
             key,
             n.as_ptr(),
             std::ptr::null_mut(),
             &mut ty,
-            buf.as_mut_ptr() as *mut u8,
+            buf.as_mut_ptr(),
             &mut size,
         )
     };
     if st != 0 {
         return None;
     }
-    let units = (size as usize / 2).min(buf.len().saturating_sub(1));
-    Some(wbuf(&buf[..units]))
+    buf.truncate(size as usize);
+    Some((ty, buf))
 }
 
-fn enum_run_key(hive: ffi::HKEY, sub: &str, source: &str, out: &mut Vec<Item>) {
+fn read_sz_value(key: ffi::HKEY, name: &str) -> Option<String> {
+    let (ty, buf) = read_value_raw(key, name)?;
+    if ty != ffi::REG_SZ && ty != ffi::REG_EXPAND_SZ {
+        return None;
+    }
+    let units: Vec<u16> = buf
+        .chunks_exact(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+    Some(crate::util::wbuf(&units[..end]))
+}
+
+fn enum_run_key(hive: ffi::HKEY, sub: &str, location: &str, enabled: bool, out: &mut Vec<Item>) {
     let s = wide(sub);
     let mut key: ffi::HKEY = 0;
     let st = unsafe {
@@ -89,13 +166,15 @@ fn enum_run_key(hive: ffi::HKEY, sub: &str, source: &str, out: &mut Vec<Item>) {
         if st as u32 == ffi::ERROR_NO_MORE_ITEMS || st != 0 {
             break;
         }
-        let name = wbuf(&name_buf[..name_len as usize + 1]);
+        let name = crate::util::wbuf(&name_buf[..name_len as usize + 1]);
         if let Some(cmd) = read_sz_value(key, &name) {
             if !cmd.trim().is_empty() {
                 out.push(Item {
-                    source: source.to_string(),
+                    cat: Cat::Reg,
                     name: name.clone(),
-                    cmd,
+                    detail: cmd,
+                    location: location.to_string(),
+                    enabled,
                     kind: Kind::Reg {
                         hive,
                         sub: sub.to_string(),
@@ -109,7 +188,11 @@ fn enum_run_key(hive: ffi::HKEY, sub: &str, source: &str, out: &mut Vec<Item>) {
     unsafe { ffi::RegCloseKey(key) };
 }
 
-fn enum_startup_folder(dir: &str, source: &str, out: &mut Vec<Item>) {
+// ---------------------------------------------------------------------------
+// 启动文件夹
+// ---------------------------------------------------------------------------
+
+fn enum_startup_folder(dir: &str, location: &str, out: &mut Vec<Item>) {
     let pattern = wide(&format!("{}\\*", dir.trim_end_matches('\\')));
     let mut data: ffi::WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
     let h = unsafe { ffi::FindFirstFileW(pattern.as_ptr(), &mut data) };
@@ -119,13 +202,19 @@ fn enum_startup_folder(dir: &str, source: &str, out: &mut Vec<Item>) {
     loop {
         let attr = data.dwFileAttributes;
         if attr & ffi::FILE_ATTRIBUTE_DIRECTORY == 0 {
-            let name = wbuf(&data.cFileName);
-            if !name.is_empty() {
-                let path = format!("{}\\{}", dir.trim_end_matches('\\'), name);
+            let file = crate::util::wbuf(&data.cFileName);
+            if !file.is_empty() {
+                let path = format!("{}\\{}", dir.trim_end_matches('\\'), file);
+                let (name, enabled) = match file.strip_suffix(FILE_DISABLED_SUFFIX) {
+                    Some(stem) => (stem.to_string(), false),
+                    None => (file, true),
+                };
                 out.push(Item {
-                    source: source.to_string(),
+                    cat: Cat::Folder,
                     name,
-                    cmd: path.clone(),
+                    detail: path.clone(),
+                    location: location.to_string(),
+                    enabled,
                     kind: Kind::File { path },
                 });
             }
@@ -137,47 +226,40 @@ fn enum_startup_folder(dir: &str, source: &str, out: &mut Vec<Item>) {
     unsafe { ffi::FindClose(h) };
 }
 
-/// 收集全部自启动项
-pub fn collect() -> Result<Vec<Item>, String> {
+// ---------------------------------------------------------------------------
+// 汇总
+// ---------------------------------------------------------------------------
+
+/// 收集全部自启动项 (best-effort: 个别来源无权限时跳过)
+pub fn collect() -> Vec<Item> {
     let mut items = Vec::new();
 
-    // 注册表 Run / RunOnce (64 位视图 + WOW6432Node)
-    enum_run_key(
-        ffi::HKEY_CURRENT_USER,
-        "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-        "HKCU Run",
-        &mut items,
-    );
-    enum_run_key(
-        ffi::HKEY_CURRENT_USER,
-        "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
-        "HKCU RunOnce",
-        &mut items,
-    );
-    enum_run_key(
-        ffi::HKEY_LOCAL_MACHINE,
-        "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-        "HKLM Run",
-        &mut items,
-    );
-    enum_run_key(
-        ffi::HKEY_LOCAL_MACHINE,
-        "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
-        "HKLM RunOnce",
-        &mut items,
-    );
-    enum_run_key(
-        ffi::HKEY_LOCAL_MACHINE,
-        "Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Run",
-        "HKLM Run (32位)",
-        &mut items,
-    );
-    enum_run_key(
-        ffi::HKEY_LOCAL_MACHINE,
-        "Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
-        "HKLM RunOnce (32位)",
-        &mut items,
-    );
+    // 注册表 Run / RunOnce: 6 个常规键 + 6 个禁用镜像键
+    let bases: [(ffi::HKEY, &str, &str); 3] = [
+        (
+            ffi::HKEY_CURRENT_USER,
+            "Software\\Microsoft\\Windows\\CurrentVersion",
+            "HKCU",
+        ),
+        (
+            ffi::HKEY_LOCAL_MACHINE,
+            "Software\\Microsoft\\Windows\\CurrentVersion",
+            "HKLM",
+        ),
+        (
+            ffi::HKEY_LOCAL_MACHINE,
+            "Software\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion",
+            "HKLM (32位)",
+        ),
+    ];
+    for (hive, base, label) in bases {
+        for suffix in ["Run", "RunOnce"] {
+            let sub = format!("{base}\\{suffix}");
+            enum_run_key(hive, &sub, &format!("{label} {suffix}"), true, &mut items);
+            let dsub = format!("{base}\\{suffix}{DISABLED_SUFFIX}");
+            enum_run_key(hive, &dsub, &format!("{label} {suffix} (已禁用)"), false, &mut items);
+        }
+    }
 
     // 启动文件夹 (用户 + 公共)
     if let Ok(appdata) = std::env::var("APPDATA") {
@@ -189,10 +271,177 @@ pub fn collect() -> Result<Vec<Item>, String> {
         enum_startup_folder(&dir, "公共启动文件夹", &mut items);
     }
 
-    Ok(items)
+    // 计划任务 (登录/启动触发)
+    for t in tasks::collect() {
+        items.push(Item {
+            cat: Cat::Task,
+            name: t.name,
+            detail: format!("{} · {}", t.trigger, if t.author.is_empty() { "未知作者" } else { &t.author }),
+            location: t.path.clone(),
+            enabled: t.enabled,
+            kind: Kind::Task { path: t.path },
+        });
+    }
+
+    // 自动启动的服务与驱动
+    if let Ok(rows) = crate::tools::svc::autostart_rows() {
+        for r in rows {
+            items.push(Item {
+                cat: Cat::Svc,
+                name: r.display.clone(),
+                detail: format!(
+                    "{} · {}{}{}",
+                    r.name,
+                    r.start,
+                    if r.delayed { " · 延迟" } else { "" },
+                    if r.state.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · {}", r.state)
+                    }
+                ),
+                location: "服务".to_string(),
+                enabled: r.start != "已禁用",
+                kind: Kind::Svc { name: r.name },
+            });
+        }
+    }
+
+    // 浏览器扩展 (只读)
+    for e in browsext::collect() {
+        items.push(Item {
+            cat: Cat::Ext,
+            name: e.name,
+            detail: format!("{} · {}", e.version, e.dir),
+            location: format!("{} · {}", e.browser, e.profile),
+            enabled: true,
+            kind: Kind::Ext,
+        });
+    }
+
+    items
 }
 
-/// 删除自启动项 (注册表值 / 启动文件夹中的文件)
+// ---------------------------------------------------------------------------
+// 启用 / 禁用
+// ---------------------------------------------------------------------------
+
+fn move_reg_value(hive: ffi::HKEY, src_sub: &str, dst_sub: &str, val: &str) -> Result<(), String> {
+    let src_w = wide(src_sub);
+    let mut src: ffi::HKEY = 0;
+    let st = unsafe {
+        ffi::RegOpenKeyExW(
+            hive,
+            src_w.as_ptr(),
+            0,
+            ffi::KEY_READ | ffi::KEY_WOW64_64KEY,
+            &mut src,
+        )
+    };
+    if st != 0 {
+        return Err(format!("打开源键失败: {}", os_error(st as u32)));
+    }
+    let Some((ty, data)) = read_value_raw(src, val) else {
+        unsafe { ffi::RegCloseKey(src) };
+        return Err("读取原值失败".into());
+    };
+    unsafe { ffi::RegCloseKey(src) };
+
+    let dst_w = wide(dst_sub);
+    let mut dst: ffi::HKEY = 0;
+    let st = unsafe {
+        ffi::RegCreateKeyExW(
+            hive,
+            dst_w.as_ptr(),
+            0,
+            std::ptr::null(),
+            0,
+            ffi::KEY_WRITE | ffi::KEY_WOW64_64KEY,
+            std::ptr::null(),
+            &mut dst,
+            std::ptr::null_mut(),
+        )
+    };
+    if st != 0 {
+        return Err(format!("创建目标键失败: {}", os_error(st as u32)));
+    }
+    let v = wide(val);
+    let st = unsafe {
+        ffi::RegSetValueExW(
+            dst,
+            v.as_ptr(),
+            0,
+            ty,
+            data.as_ptr(),
+            data.len() as ffi::DWORD,
+        )
+    };
+    unsafe { ffi::RegCloseKey(dst) };
+    if st != 0 {
+        return Err(format!("写入目标值失败: {}", os_error(st as u32)));
+    }
+
+    let src_w = wide(src_sub);
+    let mut src: ffi::HKEY = 0;
+    let st = unsafe {
+        ffi::RegOpenKeyExW(
+            hive,
+            src_w.as_ptr(),
+            0,
+            ffi::KEY_WRITE | ffi::KEY_WOW64_64KEY,
+            &mut src,
+        )
+    };
+    if st != 0 {
+        return Err(format!("打开源键失败: {}", os_error(st as u32)));
+    }
+    let v = wide(val);
+    let st = unsafe { ffi::RegDeleteValueW(src, v.as_ptr()) };
+    unsafe { ffi::RegCloseKey(src) };
+    if st != 0 {
+        return Err(format!("删除原值失败: {}", os_error(st as u32)));
+    }
+    Ok(())
+}
+
+fn rename_file(from: &str, to: &str) -> Result<(), String> {
+    std::fs::rename(from, to).map_err(|e| format!("重命名失败 ({from} → {to}): {e}"))
+}
+
+/// 启用/禁用启动项
+pub fn set_enabled(item: &Item, enable: bool) -> Result<(), String> {
+    match &item.kind {
+        Kind::Reg { hive, sub, val } => {
+            let dst = toggle_reg_sub(sub, !enable);
+            if dst == *sub {
+                return Ok(());
+            }
+            move_reg_value(*hive, sub, &dst, val)
+        }
+        Kind::File { path } => {
+            if enable {
+                let Some(orig) = path.strip_suffix(FILE_DISABLED_SUFFIX) else {
+                    return Ok(());
+                };
+                rename_file(path, orig)
+            } else {
+                if path.ends_with(FILE_DISABLED_SUFFIX) {
+                    return Ok(());
+                }
+                rename_file(path, &format!("{path}{FILE_DISABLED_SUFFIX}"))
+            }
+        }
+        Kind::Task { path } => tasks::set_enabled(path, enable),
+        Kind::Svc { name } => crate::tools::svc::set_start_type(name, enable),
+        Kind::Ext => Err("浏览器扩展的启用/禁用需在浏览器中管理".into()),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 删除
+// ---------------------------------------------------------------------------
+
+/// 删除启动项 (服务与浏览器扩展不支持删除)
 pub fn remove(item: &Item) -> Result<(), String> {
     match &item.kind {
         Kind::Reg { hive, sub, val } => {
@@ -225,5 +474,41 @@ pub fn remove(item: &Item) -> Result<(), String> {
             }
             Ok(())
         }
+        Kind::Task { path } => tasks::delete(path),
+        Kind::Svc { .. } => Err("服务不能在此删除, 可用“禁用”改为不自动启动".into()),
+        Kind::Ext => Err("请在浏览器的扩展页中移除该扩展".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_suffix_roundtrip() {
+        // 注册表键
+        let run = r"Software\Microsoft\Windows\CurrentVersion\Run";
+        let disabled = toggle_reg_sub(run, true);
+        assert!(disabled.ends_with("RunDisabled"));
+        assert_eq!(toggle_reg_sub(&disabled, false), run);
+        // RunOnce 同样适用 (Disabled 后缀挂在末尾)
+        let once = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+        let d2 = toggle_reg_sub(once, true);
+        assert!(d2.ends_with("RunOnceDisabled"));
+        assert_eq!(toggle_reg_sub(&d2, false), once);
+        // 幂等
+        assert_eq!(toggle_reg_sub(&disabled, true), disabled);
+        assert_eq!(toggle_reg_sub(run, false), run);
+    }
+
+    #[test]
+    fn file_disabled_roundtrip() {
+        let path = r"C:\Start Menu\Startup\myapp.lnk";
+        let disabled = format!("{path}{FILE_DISABLED_SUFFIX}");
+        assert!(disabled.ends_with(".disabled"));
+        assert_eq!(
+            disabled.strip_suffix(FILE_DISABLED_SUFFIX).unwrap(),
+            path
+        );
     }
 }

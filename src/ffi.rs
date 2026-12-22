@@ -796,6 +796,7 @@ extern "system" {
     pub fn CloseClipboard() -> BOOL;
     pub fn EmptyClipboard() -> BOOL;
     pub fn SetClipboardData(uFormat: u32, hMem: HANDLE) -> HANDLE;
+    pub fn IsClipboardFormatAvailable(format: u32) -> BOOL;
     pub fn GetCursorInfo(pci: *mut CURSORINFO) -> BOOL;
     pub fn GetIconInfo(hIcon: HANDLE, piconinfo: *mut ICONINFO) -> BOOL;
     pub fn DrawIconEx(
@@ -1346,4 +1347,167 @@ const _: () = {
     assert!(std::mem::offset_of!(DNS_RECORDW, Data) == 32);
     assert!(std::mem::offset_of!(DNS_TXT_DATA, pStringArray) == 8);
     assert!(std::mem::offset_of!(DNS_MX_DATA, pNameExchange) == 8);
+};
+
+// ---------------------------------------------------------------------------
+// 第6次请求: 启动项增强 / 隐私清理 / 本地用户与组
+// ---------------------------------------------------------------------------
+
+// 服务启动类型 (ChangeServiceConfigW)
+pub const SERVICE_CHANGE_CONFIG: DWORD = 0x0002;
+pub const SERVICE_NO_CHANGE: DWORD = 0xFFFF_FFFF;
+pub const SERVICE_BOOT_START: DWORD = 0;
+pub const SERVICE_SYSTEM_START: DWORD = 1;
+pub const SERVICE_AUTO_START: DWORD = 2;
+pub const SERVICE_DEMAND_START: DWORD = 3;
+pub const SERVICE_DISABLED: DWORD = 4;
+
+// Net* (netapi32)
+pub type NET_API_STATUS = DWORD;
+pub const MAX_PREFERRED_LENGTH: DWORD = 0xFFFF_FFFF;
+pub const UF_SCRIPT: DWORD = 0x0001;
+pub const UF_ACCOUNTDISABLE: DWORD = 0x0002;
+pub const UF_PASSWD_NOTREQD: DWORD = 0x0008;
+pub const UF_NORMAL_ACCOUNT: DWORD = 0x0200;
+pub const UF_DONT_EXPIRE_PASSWD: DWORD = 0x10000;
+
+// 回收站 (SHEmptyRecycleBinW)
+pub const SHERB_NOCONFIRMATION: DWORD = 0x0000_0001;
+pub const SHERB_NOPROGRESSUI: DWORD = 0x0000_0002;
+pub const SHERB_NOSOUND: DWORD = 0x0000_0004;
+/// HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) — 回收站为空
+pub const HRESULT_FILE_NOT_FOUND: i32 = 0x8007_0002u32 as i32;
+/// HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)
+pub const HRESULT_ACCESS_DENIED: i32 = 0x8007_0005u32 as i32;
+
+#[repr(C)]
+pub struct USER_INFO_1 {
+    pub usri1_name: *mut WCHAR,
+    pub usri1_password: *mut WCHAR,
+    pub usri1_comment: *mut WCHAR,
+    pub usri1_flags: DWORD,
+    pub usri1_script_path: *mut WCHAR,
+}
+
+#[repr(C)]
+pub struct USER_INFO_1003 {
+    pub usri1003_password: *mut WCHAR,
+}
+
+#[repr(C)]
+pub struct USER_INFO_1008 {
+    pub usri1008_flags: DWORD,
+}
+
+#[repr(C)]
+pub struct LOCALGROUP_INFO_1 {
+    pub lgrmi1_name: *mut WCHAR,
+    pub lgrmi1_comment: *mut WCHAR,
+}
+
+#[repr(C)]
+pub struct LOCALGROUP_MEMBERS_INFO_3 {
+    pub lgrmi3_domainandname: *mut WCHAR,
+}
+
+#[link(name = "netapi32")]
+extern "system" {
+    pub fn NetUserEnum(
+        servername: *const WCHAR,
+        level: DWORD,
+        filter: DWORD,
+        bufptr: *mut *mut u8,
+        prefmaxlen: DWORD,
+        entriesread: *mut DWORD,
+        totalentries: *mut DWORD,
+        resume_handle: *mut DWORD,
+    ) -> NET_API_STATUS;
+    pub fn NetUserAdd(
+        servername: *const WCHAR,
+        level: DWORD,
+        buf: *const u8,
+        parm_err: *mut DWORD,
+    ) -> NET_API_STATUS;
+    pub fn NetUserDel(servername: *const WCHAR, username: *const WCHAR) -> NET_API_STATUS;
+    pub fn NetUserSetInfo(
+        servername: *const WCHAR,
+        username: *const WCHAR,
+        level: DWORD,
+        buf: *const u8,
+        parm_err: *mut DWORD,
+    ) -> NET_API_STATUS;
+    pub fn NetLocalGroupEnum(
+        servername: *const WCHAR,
+        level: DWORD,
+        bufptr: *mut *mut u8,
+        prefmaxlen: DWORD,
+        entriesread: *mut DWORD,
+        totalentries: *mut DWORD,
+        resume_handle: *mut DWORD,
+    ) -> NET_API_STATUS;
+    pub fn NetLocalGroupGetMembers(
+        servername: *const WCHAR,
+        groupname: *const WCHAR,
+        level: DWORD,
+        bufptr: *mut *mut u8,
+        prefmaxlen: DWORD,
+        entriesread: *mut DWORD,
+        totalentries: *mut DWORD,
+        resume_handle: *mut DWORD,
+    ) -> NET_API_STATUS;
+    pub fn NetLocalGroupAddMembers(
+        servername: *const WCHAR,
+        groupname: *const WCHAR,
+        level: DWORD,
+        buf: *const u8,
+        totalentries: DWORD,
+    ) -> NET_API_STATUS;
+    pub fn NetLocalGroupDelMembers(
+        servername: *const WCHAR,
+        groupname: *const WCHAR,
+        level: DWORD,
+        buf: *const u8,
+        totalentries: DWORD,
+    ) -> NET_API_STATUS;
+    pub fn NetApiBufferFree(buffer: *mut c_void) -> NET_API_STATUS;
+}
+
+#[link(name = "shell32")]
+extern "system" {
+    pub fn SHEmptyRecycleBinW(
+        hwndOwner: isize,
+        pszRootPath: *const WCHAR,
+        dwFlags: DWORD,
+    ) -> i32; // HRESULT
+}
+
+#[link(name = "dnsapi")]
+extern "system" {
+    pub fn DnsFlushResolverCache();
+}
+
+#[link(name = "advapi32")]
+extern "system" {
+    pub fn ChangeServiceConfigW(
+        hService: SC_HANDLE,
+        dwServiceType: DWORD,
+        dwStartType: DWORD,
+        dwErrorControl: DWORD,
+        lpBinaryPathName: *const WCHAR,
+        lpLoadOrderGroup: *const WCHAR,
+        lpdwTagId: *mut DWORD,
+        lpDependencies: *const WCHAR,
+        lpServiceStartName: *const WCHAR,
+        lpPassword: *const WCHAR,
+        lpDisplayName: *const WCHAR,
+    ) -> BOOL;
+}
+
+// 结构体布局断言 (x64)
+const _: () = {
+    assert!(std::mem::size_of::<USER_INFO_1>() == 40);
+    assert!(std::mem::size_of::<USER_INFO_1003>() == 8);
+    assert!(std::mem::size_of::<USER_INFO_1008>() == 4);
+    assert!(std::mem::size_of::<LOCALGROUP_INFO_1>() == 16);
+    assert!(std::mem::size_of::<LOCALGROUP_MEMBERS_INFO_3>() == 8);
 };

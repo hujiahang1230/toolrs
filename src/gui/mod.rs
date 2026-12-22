@@ -8,11 +8,13 @@ mod page_finder;
 mod page_help;
 mod page_net;
 mod page_netkit;
+mod page_privacy;
 mod page_proc;
 mod page_reg;
 mod page_svc;
 mod page_shot;
 mod page_startup;
+mod page_users;
 mod page_sys;
 
 use crate::ffi;
@@ -35,8 +37,9 @@ const NAV_W: i32 = 112;
 const NAV_H: i32 = 34;
 const NAV_GAP: i32 = 6;
 
-const NAV_LABELS: [&str; 12] = [
-    "系统", "进程", "服务", "网络", "注册表", "截图", "文件", "启动项", "已安装", "网络工具", "文件搜索", "帮助",
+const NAV_LABELS: [&str; 14] = [
+    "系统", "进程", "服务", "网络", "注册表", "截图", "文件", "启动项", "已安装", "网络工具", "文件搜索", "用户账户",
+    "隐私清理", "帮助",
 ];
 
 const ID_NAV_BASE: u32 = 100;
@@ -91,6 +94,25 @@ const ID_F_HOSTEDIT: i32 = 178;
 const ID_SU_REFRESH: i32 = 190;
 const ID_SU_DELETE: i32 = 191;
 const ID_LV_SU: i32 = 192;
+const ID_SU_CAT: i32 = 193;
+const ID_SU_TOGGLE: i32 = 194;
+// 用户账户页
+const ID_LV_USERS: i32 = 240;
+const ID_U_NEW: i32 = 241;
+const ID_U_TOGGLE: i32 = 242;
+const ID_U_PASS: i32 = 243;
+const ID_U_DELETE: i32 = 244;
+const ID_U_REFRESH: i32 = 245;
+const ID_LV_GROUPS: i32 = 246;
+const ID_LV_MEMBERS: i32 = 247;
+const ID_G_QUERY: i32 = 248;
+const ID_G_ADD: i32 = 249;
+const ID_G_DEL: i32 = 250;
+const ID_G_REFRESH: i32 = 251;
+// 隐私清理页
+const ID_PV_CLEAN: i32 = 260;
+const ID_PV_SCAN: i32 = 261;
+// 262..=271 = 10 个类别复选框 (ID_PV_SCAN + 2 + i)
 // 已安装页
 const ID_APPS_REFRESH: i32 = 200;
 const ID_APPS_UNINSTALL: i32 = 201;
@@ -140,6 +162,8 @@ pub struct App {
     apps: page_apps::Page,
     netkit: page_netkit::Page,
     finder: page_finder::Page,
+    users: page_users::Page,
+    privacy: page_privacy::Page,
     help: page_help::Page,
 }
 
@@ -165,13 +189,15 @@ impl App {
             apps: page_apps::Page::create(main),
             netkit: page_netkit::Page::create(main),
             finder: page_finder::Page::create(main),
+            users: page_users::Page::create(main),
+            privacy: page_privacy::Page::create(main),
             help: page_help::Page::create(main),
         };
         app.show_page(0);
         app
     }
 
-    fn page_ctrls(&self) -> [&Vec<isize>; 12] {
+    fn page_ctrls(&self) -> [&Vec<isize>; 14] {
         [
             &self.sys.ctrls,
             &self.ps.ctrls,
@@ -184,6 +210,8 @@ impl App {
             &self.apps.ctrls,
             &self.netkit.ctrls,
             &self.finder.ctrls,
+            &self.users.ctrls,
+            &self.privacy.ctrls,
             &self.help.ctrls,
         ]
     }
@@ -205,13 +233,14 @@ impl App {
             4 => self.reg.refresh(),
             7 => self.startup.refresh(),
             8 => self.apps.refresh(),
-            9 | 10 => {}
+            11 => self.users.refresh(),
+            9 | 10 | 12 | 13 => {}
             _ => {}
         }
     }
 
     fn command(&mut self, id: u32, code: i32) {
-        if (ID_NAV_BASE..ID_NAV_BASE + 12).contains(&id) {
+        if (ID_NAV_BASE..ID_NAV_BASE + 14).contains(&id) {
             self.show_page((id - ID_NAV_BASE) as usize);
             return;
         }
@@ -244,6 +273,19 @@ impl App {
             ID_F_ENVREFRESH => self.files.refresh_env(),
             ID_SU_REFRESH => self.startup.refresh(),
             ID_SU_DELETE => self.startup.delete(),
+            ID_SU_TOGGLE => self.startup.toggle(),
+            ID_SU_CAT => self.startup.rebuild(),
+            ID_U_NEW => self.users.new_user(),
+            ID_U_TOGGLE => self.users.toggle_disable(),
+            ID_U_PASS => self.users.set_password(),
+            ID_U_DELETE => self.users.delete_user(),
+            ID_U_REFRESH => self.users.refresh(),
+            ID_G_QUERY => self.users.query_members(),
+            ID_G_ADD => self.users.add_member(),
+            ID_G_DEL => self.users.del_member(),
+            ID_G_REFRESH => self.users.refresh(),
+            ID_PV_SCAN => self.privacy.scan(),
+            ID_PV_CLEAN => self.privacy.clean(),
             ID_APPS_REFRESH => self.apps.refresh(),
             ID_APPS_UNINSTALL => self.apps.uninstall(),
             ID_NETKIT_PING => self.netkit.do_ping(),

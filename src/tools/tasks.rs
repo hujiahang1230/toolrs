@@ -1,0 +1,235 @@
+//! tasks — 计划任务 (登录/启动触发) 枚举与启用/禁用
+//!
+//! 状态读取: TaskCache 注册表不含启用位, Task Scheduler 在任务 XML 的
+//! `<Settings>` 段内写入 `<Enabled>false</Enabled>` 表示禁用 (触发器上的
+//! Enabled 是另一回事)。文件位于 `System32\Tasks`, 通常为 UTF-16 BOM。
+//! 启用/禁用/删除通过 `schtasks.exe` 完成 (参数与语言环境无关)。
+
+use std::process::Command;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub struct TaskInfo {
+    /// `\文件夹\任务名` (schtasks /tn 参数格式)
+    pub path: String,
+    pub name: String,
+    pub author: String,
+    /// "登录" / "启动" / "登录/启动"
+    pub trigger: String,
+    pub enabled: bool,
+}
+
+/// 枚举含登录/启动触发器的任务 (best-effort, 无权限的子树跳过)
+pub fn collect() -> Vec<TaskInfo> {
+    let Some(root) = tasks_root() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    walk(&root, &root, &mut out, 0);
+    out
+}
+
+fn tasks_root() -> Option<String> {
+    std::env::var("SystemRoot")
+        .ok()
+        .map(|r| format!("{r}\\System32\\Tasks"))
+}
+
+fn walk(root: &str, dir: &str, out: &mut Vec<TaskInfo>, depth: usize) {
+    if depth > 24 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let path_str = path.to_string_lossy().to_string();
+        if path.is_dir() {
+            walk(root, &path_str, out, depth + 1);
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let xml = decode_task_bytes(&bytes);
+        let Some(trigger) = trigger_of(&xml) else {
+            continue; // 非登录/启动触发 — 不属于开机自启范畴
+        };
+        let rel = path_str
+            .strip_prefix(root)
+            .unwrap_or(&path_str)
+            .trim_start_matches('\\');
+        if rel.is_empty() {
+            continue;
+        }
+        out.push(TaskInfo {
+            path: format!("\\{rel}"),
+            name: entry.file_name().to_string_lossy().to_string(),
+            author: author_of(&xml),
+            trigger,
+            enabled: settings_enabled(&xml),
+        });
+    }
+}
+
+/// 解码任务文件: UTF-16 BOM / UTF-8 (含 BOM) 均可
+pub(crate) fn decode_task_bytes(bytes: &[u8]) -> String {
+    if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        let body = if bytes.len() >= 3 && &bytes[..3] == b"\xEF\xBB\xBF" {
+            &bytes[3..]
+        } else {
+            bytes
+        };
+        String::from_utf8_lossy(body).into_owned()
+    }
+}
+
+fn section<'a>(xml: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let s = xml.find(open)? + open.len();
+    let e = xml[s..].find(close)? + s;
+    Some(&xml[s..e])
+}
+
+/// 任务整体是否启用: 仅看 `<Settings>` 内的 `<Enabled>` (缺省 = 启用)
+pub(crate) fn settings_enabled(xml: &str) -> bool {
+    let Some(settings) = section(xml, "<Settings>", "</Settings>") else {
+        return true;
+    };
+    !settings.contains("<Enabled>false</Enabled>")
+}
+
+/// 登录/启动触发器 → Some(标签); 其他任务 → None
+pub(crate) fn trigger_of(xml: &str) -> Option<String> {
+    let logon = xml.contains("<LogonTrigger>") || xml.contains("<LogonOrBootTrigger>");
+    let boot = xml.contains("<BootTrigger>") || xml.contains("<LogonOrBootTrigger>");
+    match (logon, boot) {
+        (true, true) => Some("登录/启动".into()),
+        (true, false) => Some("登录".into()),
+        (false, true) => Some("启动".into()),
+        _ => None,
+    }
+}
+
+pub(crate) fn author_of(xml: &str) -> String {
+    let raw = section(xml, "<Author>", "</Author>").unwrap_or("").trim();
+    unescape_xml(raw)
+}
+
+fn unescape_xml(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+}
+
+/// 启用/禁用任务 (schtasks /change)
+pub fn set_enabled(path: &str, enable: bool) -> Result<(), String> {
+    run(&[
+        "/change",
+        "/tn",
+        path,
+        if enable { "/enable" } else { "/disable" },
+    ])
+}
+
+/// 删除任务 (schtasks /delete /f)
+pub fn delete(path: &str) -> Result<(), String> {
+    run(&["/delete", "/tn", path, "/f"])
+}
+
+fn run(args: &[&str]) -> Result<(), String> {
+    let mut cmd = Command::new("schtasks.exe");
+    cmd.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd
+        .output()
+        .map_err(|e| format!("启动 schtasks.exe 失败: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "schtasks 退出码 {} (受保护的系统任务或需要管理员权限)",
+            out.status.code().unwrap_or(-1)
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DISABLED: &str = r#"<?xml version="1.0"?>
+<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+  <Settings><Enabled>false</Enabled><IdleSettings/></Settings>
+</Task>"#;
+
+    const ENABLED_TRIGGER_OFF: &str = r#"<Task><Triggers><BootTrigger><Enabled>false</Enabled>
+</BootTrigger></Triggers><Settings><AllowHardTerminate>true</AllowHardTerminate></Settings></Task>"#;
+
+    const NO_SETTINGS: &str = r#"<Task><Triggers><LogonTrigger/></Triggers></Task>"#;
+
+    #[test]
+    fn task_settings_enabled() {
+        assert!(!settings_enabled(DISABLED), "Settings 内 false → 禁用");
+        assert!(
+            settings_enabled(ENABLED_TRIGGER_OFF),
+            "仅触发器上的 false 不算禁用"
+        );
+        assert!(settings_enabled(NO_SETTINGS), "无 Settings → 启用");
+        assert!(settings_enabled("<Settings><Enabled>true</Enabled></Settings>"));
+    }
+
+    #[test]
+    fn task_trigger_detection() {
+        assert_eq!(trigger_of(DISABLED).as_deref(), Some("登录"));
+        assert_eq!(
+            trigger_of("<Task><Triggers><BootTrigger/></Triggers></Task>").as_deref(),
+            Some("启动")
+        );
+        assert_eq!(
+            trigger_of("<Task><Triggers><TimeTrigger/></Triggers></Task>"),
+            None,
+            "纯定时任务不算开机自启"
+        );
+        assert_eq!(
+            trigger_of("<Task><Triggers><LogonOrBootTrigger/></Triggers></Task>").as_deref(),
+            Some("登录/启动")
+        );
+    }
+
+    #[test]
+    fn task_bytes_decode() {
+        let text = "<Task>登录任务✓</Task>";
+        let mut utf16 = vec![0xFF, 0xFE];
+        for u in text.encode_utf16() {
+            utf16.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(decode_task_bytes(&utf16), text);
+        assert_eq!(decode_task_bytes(text.as_bytes()), text);
+        assert_eq!(
+            decode_task_bytes(&[0xEF, 0xBB, 0xBF, b'a', b'b'],
+            ),
+            "ab",
+            "UTF-8 BOM 剥离"
+        );
+    }
+}
