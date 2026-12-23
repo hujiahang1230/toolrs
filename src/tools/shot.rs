@@ -2,6 +2,9 @@
 //!
 //! 支持: 全屏(虚拟屏幕) / 活动窗口 / 交互式框选 / 指定区域 / 单显示器，
 //! 延迟拍摄、PNG/BMP 输出、剪贴板复制、包含鼠标指针。
+//! 坐标约定 (v0.3 4.9): 全部为物理像素 — 进程为逐监视器 V2 DPI 感知
+//! (main 设置), GetSystemMetrics/GetWindowRect/GetCursorPos/屏幕 DC
+//! 返回的即物理值, 四种模式在高 DPI 下无需额外换算。
 
 use crate::ffi;
 use crate::png;

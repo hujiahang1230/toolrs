@@ -184,6 +184,36 @@ pub struct MEMORYSTATUSEX {
     pub ullAvailExtendedVirtual: u64,
 }
 
+/// winbase.h SYSTEM_POWER_STATUS (GetSystemPowerStatus)
+#[repr(C)]
+pub struct SYSTEM_POWER_STATUS {
+    pub ACLineStatus: u8, // 0=离线 1=在线 255=未知
+    pub BatteryFlag: u8, // 128=无电池; 8=充电中
+    pub BatteryLifePercent: u8, // 255=未知
+    pub SystemStatusFlag: u8,
+    pub BatteryLifeTime: u32, // 秒; 0xFFFF_FFFF=未知
+    pub BatteryFullLifeTime: u32,
+}
+
+/// psapi.h PERFORMANCE_INFORMATION (K32GetPerformanceInfo)
+#[repr(C)]
+pub struct PERFORMANCE_INFORMATION {
+    pub cb: u32,
+    pub CommitTotal: usize,
+    pub CommitLimit: usize,
+    pub CommitPeak: usize,
+    pub PhysicalTotal: usize,
+    pub PhysicalAvailable: usize,
+    pub SystemCache: usize,
+    pub KernelTotal: usize,
+    pub KernelPaged: usize,
+    pub KernelNonpaged: usize,
+    pub PageSize: usize,
+    pub HandleCount: u32,
+    pub ProcessCount: u32,
+    pub ThreadCount: u32,
+}
+
 #[repr(C)]
 pub struct SYSTEM_INFO {
     pub wProcessorArchitecture: WORD,
@@ -358,6 +388,41 @@ extern "system" {
     pub fn GetTickCount64() -> u64;
     pub fn GlobalMemoryStatusEx(lpBuffer: *mut MEMORYSTATUSEX) -> BOOL;
     pub fn GetSystemInfo(lpSystemInfo: *mut SYSTEM_INFO);
+    pub fn GetSystemPowerStatus(lpSystemPowerStatus: *mut SYSTEM_POWER_STATUS) -> BOOL;
+    pub fn GetCurrentProcessId() -> u32;
+    pub fn CreateActCtxW(pActCtx: *const ACTCTXW) -> HANDLE;
+    pub fn ReleaseActCtx(hActCtx: HANDLE);
+    pub fn ActivateActCtx(hActCtx: HANDLE, lpCookie: *mut usize) -> BOOL;
+    pub fn DeactivateActCtx(dwFlags: u32, ulCookie: usize) -> BOOL;
+    pub fn MoveFileExW(
+        lpExistingFileName: *const u16,
+        lpNewFileName: *const u16,
+        dwFlags: u32,
+    ) -> BOOL;
+    pub fn GetSystemTimes(
+        lpIdleTime: *mut FILETIME,
+        lpKernelTime: *mut FILETIME,
+        lpUserTime: *mut FILETIME,
+    ) -> BOOL;
+    pub fn GetProcessTimes(
+        hProcess: isize,
+        lpCreationTime: *mut FILETIME,
+        lpExitTime: *mut FILETIME,
+        lpKernelTime: *mut FILETIME,
+        lpUserTime: *mut FILETIME,
+    ) -> BOOL;
+    #[link_name = "K32GetPerformanceInfo"]
+    pub fn GetPerformanceInfo(pPerformanceInformation: *mut PERFORMANCE_INFORMATION, cb: u32) -> BOOL;
+    pub fn DeviceIoControl(
+        hDevice: isize,
+        dwIoControlCode: u32,
+        lpInBuffer: *mut core::ffi::c_void,
+        nInBufferSize: u32,
+        lpOutBuffer: *mut core::ffi::c_void,
+        nOutBufferSize: u32,
+        lpBytesReturned: *mut u32,
+        lpOverlapped: *mut core::ffi::c_void,
+    ) -> BOOL;
     pub fn GetComputerNameExW(
         NameType: DWORD,
         lpBuffer: *mut WCHAR,
@@ -427,8 +492,26 @@ extern "system" {
 
 pub type UINT = u32;
 
+/// winternl.h: 分核时间 (SystemProcessorPerformanceInformation=8)
+/// KernelTime 含 idle (与 GetSystemTimes 同语义)
+#[repr(C)]
+pub struct SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION {
+    pub IdleTime: i64,
+    pub KernelTime: i64,
+    pub UserTime: i64,
+    pub Reserved1: [i64; 2],
+    pub Reserved2: u32,
+}
+
 #[link(name = "ntdll")]
 extern "system" {
+    /// 8 = SystemProcessorPerformanceInformation (待真机实测)
+    pub fn NtQuerySystemInformation(
+        SystemInformationClass: i32,
+        SystemInformation: *mut core::ffi::c_void,
+        SystemInformationLength: u32,
+        ReturnLength: *mut u32,
+    ) -> i32;
     pub fn RtlGetVersion(lpVersionInformation: *mut OSVERSIONINFOEXW) -> NTSTATUS;
 }
 
@@ -576,6 +659,16 @@ extern "system" {
 // —— 消息与常量 ——
 pub const WM_DESTROY: u32 = 0x0002;
 pub const WM_PAINT: u32 = 0x000F;
+pub const WM_ERASEBKGND: u32 = 0x0014;
+pub const EN_CHANGE: u32 = 0x0300; // 编辑框文本变化通知 (WM_COMMAND code)
+pub const MOVEFILE_COPY_ALLOWED: u32 = 0x0000_0002;
+pub const WM_DPICHANGED: u32 = 0x02E0;
+pub const WM_GETMINMAXINFO: u32 = 0x0024;
+pub const SWP_NOZORDER: u32 = 0x0004;
+pub const SWP_NOACTIVATE: u32 = 0x0010;
+pub const SWP_NOCOPYBITS: u32 = 0x0100;
+pub const WS_MAXIMIZEBOX: DWORD = 0x0001_0000;
+pub const WM_SIZE: u32 = 0x0005;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
@@ -780,12 +873,14 @@ extern "system" {
     pub fn BeginPaint(hWnd: isize, lpPaint: *mut PAINTSTRUCT) -> isize;
     pub fn EndPaint(hWnd: isize, lpPaint: *const PAINTSTRUCT) -> BOOL;
     pub fn InvalidateRect(hWnd: isize, lpRect: *const RECT, bErase: BOOL) -> BOOL;
+    pub fn GetClientRect(hWnd: isize, lpRect: *mut RECT) -> BOOL;
     pub fn UpdateWindow(hWnd: isize) -> BOOL;
     pub fn SetCapture(hWnd: isize) -> isize;
     pub fn ReleaseCapture() -> BOOL;
     pub fn LoadCursorW(hInstance: isize, lpCursorName: *const usize) -> isize;
     pub fn SetWindowLongPtrW(hWnd: isize, nIndex: i32, dwNewLong: isize) -> isize;
     pub fn GetWindowLongPtrW(hWnd: isize, nIndex: i32) -> isize;
+    pub fn GetParent(hWnd: isize) -> isize;
     pub fn EnumDisplayMonitors(
         hdc: isize,
         lprcClip: *const RECT,
@@ -841,6 +936,8 @@ extern "system" {
     ) -> HANDLE;
     pub fn CreatePen(iStyle: i32, cWidth: i32, color: DWORD) -> isize;
     pub fn Rectangle(hdc: isize, left: i32, top: i32, right: i32, bottom: i32) -> BOOL;
+    pub fn MoveToEx(hdc: isize, x: i32, y: i32, lpPoint: *mut POINT) -> BOOL;
+    pub fn LineTo(hdc: isize, x: i32, y: i32) -> BOOL;
     pub fn SetBkMode(hdc: isize, iBkMode: i32) -> i32;
     pub fn SetTextColor(hdc: isize, color: DWORD) -> DWORD;
     pub fn TextOutW(
@@ -961,6 +1058,11 @@ pub const LVS_SHOWSELALWAYS: DWORD = 0x0008;
 pub const LVS_NOSORTHEADER: DWORD = 0x8000;
 pub const LVS_EX_GRIDLINES: u32 = 0x0000_0001;
 pub const LVS_EX_FULLROWSELECT: u32 = 0x0000_0020;
+pub const LVIF_STATE: u32 = 0x0008;
+pub const LVS_EX_CHECKBOXES: u32 = 0x0000_0004;
+pub const LVM_SETITEMSTATE: u32 = LVM_FIRST + 43;
+pub const LVM_GETITEMSTATE: u32 = LVM_FIRST + 44;
+pub const LVIS_STATEIMAGEMASK: u32 = 0xF000;
 pub const LVM_FIRST: u32 = 0x1000;
 pub const LVM_GETITEMCOUNT: u32 = LVM_FIRST + 4;
 pub const LVM_DELETEALLITEMS: u32 = LVM_FIRST + 9;
@@ -1074,10 +1176,9 @@ pub struct OPENFILENAMEW {
 }
 
 // —— 函数 ——
-#[link(name = "comctl32")]
-extern "system" {
-    pub fn InitCommonControlsEx(picce: *const INITCOMMONCONTROLSEX) -> BOOL;
-}
+// 4.8: InitCommonControlsEx 不再静态导入 comctl32 (导入表在进程启动时即按
+// 默认上下文预加载系统 v5, 会使运行时激活的 v6 上下文失效);
+// 改由 main 在激活 v6 上下文后 LoadLibraryW + GetProcAddress 动态解析。
 
 #[link(name = "comdlg32")]
 extern "system" {
@@ -1089,6 +1190,19 @@ extern "system" {
 #[link(name = "user32")]
 extern "system" {
     pub fn SendMessageW(hWnd: isize, Msg: u32, wParam: usize, lParam: isize) -> isize;
+    pub fn SetProcessDpiAwarenessContext(value: isize) -> BOOL;
+    pub fn GetDpiForWindow(hWnd: isize) -> u32;
+    pub fn GetDpiForSystem() -> u32;
+    pub fn SetWindowPos(
+        hWnd: isize,
+        hWndInsertAfter: isize,
+        X: i32,
+        Y: i32,
+        cx: i32,
+        cy: i32,
+        uFlags: u32,
+    ) -> BOOL;
+    pub fn ScreenToClient(hWnd: isize, lpPoint: *mut POINT) -> BOOL;
     pub fn SetWindowTextW(hWnd: isize, lpString: *const WCHAR) -> BOOL;
     pub fn EnableWindow(hWnd: isize, bEnable: BOOL) -> BOOL;
     pub fn MoveWindow(
@@ -1329,6 +1443,7 @@ extern "system" {
         nShowCmd: i32,
     ) -> isize;
     pub fn SHBrowseForFolderW(lpbi: *const BROWSEINFOW) -> *mut c_void;
+    pub fn SHFileOperationW(lpFileOp: *mut SHFILEOPSTRUCTW) -> i32;
     pub fn SHGetPathFromIDListW(pidl: *const c_void, pszPath: *mut WCHAR) -> BOOL;
 }
 
@@ -1581,6 +1696,140 @@ pub const BM_SETIMAGE: u32 = 0x00F7;
 pub const IMAGE_ICON: u32 = 1;
 pub const SS_ICON: u32 = 0x0000_0003;
 
+// --- TreeView (SysTreeView32, v0.3 4.2 占用分析) + 自绘占比条 ---
+pub const TV_FIRST: u32 = 0x1100;
+pub const TVM_INSERTITEMW: u32 = TV_FIRST + 50; // 0x1132
+pub const TVM_DELETEITEM: u32 = TV_FIRST + 1;
+pub const TVM_EXPAND: u32 = TV_FIRST + 2;
+pub const TVM_GETITEMRECT: u32 = TV_FIRST + 4;
+pub const TVM_GETNEXTITEM: u32 = TV_FIRST + 10;
+pub const TVM_SELECTITEM: u32 = TV_FIRST + 11;
+pub const TVM_GETITEMW: u32 = TV_FIRST + 62;
+
+pub const TVIF_TEXT: u32 = 0x1;
+pub const TVIF_PARAM: u32 = 0x4;
+pub const TVIF_CHILDREN: u32 = 0x40;
+pub const TVI_ROOT: isize = -0x10000;
+pub const TVI_LAST: isize = -0xFFFE;
+pub const TVI_FIRST: isize = -0xFFFF;
+pub const TVE_EXPAND: usize = 0x2;
+pub const TVGN_CHILD: u32 = 0x4;
+pub const TVGN_ROOT: u32 = 0x0;
+
+pub const TVS_HASBUTTONS: DWORD = 0x0001;
+pub const TVS_HASLINES: DWORD = 0x0002;
+pub const TVS_LINESATROOT: DWORD = 0x0004;
+pub const TVS_SHOWSELALWAYS: DWORD = 0x0020;
+pub const TVS_FULLROWSELECT: DWORD = 0x1000;
+
+pub const TVN_FIRST: i32 = -400;
+pub const TVN_CUSTOMDRAW: i32 = TVN_FIRST - 12; // -412
+pub const NM_CUSTOMDRAW: i32 = -12;
+
+// 自定义绘制阶段/返回值
+pub const CDRF_DODEFAULT: isize = 0x0;
+pub const CDRF_NEWFONT: isize = 0x2;
+pub const CDRF_NOTIFYPOSTPAINT: isize = 0x10;
+pub const CDRF_NOTIFYITEMDRAW: isize = 0x20;
+pub const CDDS_PREPAINT: u32 = 0x1;
+pub const CDDS_ITEMPREPAINT: u32 = 0x10001;
+pub const CDDS_ITEMPOSTPAINT: u32 = 0x10002;
+
+#[repr(C)]
+pub struct TVITEMW {
+    pub mask: u32,
+    pub hItem: isize,
+    pub state: u32,
+    pub stateMask: u32,
+    pub pszText: *mut u16,
+    pub cchTextMax: i32,
+    pub iImage: i32,
+    pub iSelectedImage: i32,
+    pub cChildren: i32,
+    pub lParam: isize,
+}
+
+#[repr(C)]
+pub struct TVINSERTSTRUCTW {
+    pub hParent: isize,
+    pub hInsertAfter: isize,
+    pub item: TVITEMW,
+}
+
+#[repr(C)]
+pub struct NMCUSTOMDRAW {
+    pub hdr: NMHDR,
+    pub dwDrawStage: u32,
+    pub hdc: isize,
+    pub rc: RECT,
+    pub dwItemSpec: usize,
+    pub uItemState: u32,
+    pub lParam: isize,
+}
+
+#[repr(C)]
+pub struct NMTVCUSTOMDRAW {
+    pub nmcd: NMCUSTOMDRAW,
+    pub clrText: u32,
+    pub clrTextBk: u32,
+    pub iLevel: i32,
+}
+
+const _: () = assert!(std::mem::size_of::<TVITEMW>() == 56);
+const _: () = assert!(std::mem::size_of::<TVINSERTSTRUCTW>() == 72);
+const _: () = assert!(std::mem::size_of::<NMCUSTOMDRAW>() == 80);
+
+// --- PDH (v0.3 4.4 磁盘性能; 生命周期: Open→Collect每秒→Close, 页面负责) ---
+pub const PDH_FMT_DOUBLE: u32 = 0x0000_0200;
+pub const PDH_FMT_COUNTERVALUE_SIZE: usize = 16; // CStatus(4)+pad(4)+union(8)
+
+#[repr(C)]
+pub struct PDH_FMT_COUNTERVALUE {
+    pub CStatus: u32,
+    pub value: f64, // union 首选 double (按 PDH_FMT_DOUBLE 读)
+}
+
+#[link(name = "pdh")]
+extern "system" {
+    pub fn PdhOpenQueryW(
+        szDataSource: *const u16,
+        dwUserData: usize,
+        phQuery: *mut isize,
+    ) -> i32;
+    pub fn PdhAddEnglishCounterW(
+        hQuery: isize,
+        szFullCounterPath: *const u16,
+        dwUserData: usize,
+        phCounter: *mut isize,
+    ) -> i32;
+    pub fn PdhCollectQueryData(hQuery: isize) -> i32;
+    pub fn PdhGetFormattedCounterValue(
+        hCounter: isize,
+        dwFormat: u32,
+        lpdwType: *mut u32,
+        pValue: *mut PDH_FMT_COUNTERVALUE,
+    ) -> i32;
+    pub fn PdhCloseQuery(hQuery: isize) -> i32;
+}
+
+// --- SHFileOperationW (4.3: 重复文件移入回收站, 可恢复) ---
+pub const FO_DELETE: u32 = 0x3;
+pub const FOF_NOCONFIRMATION: u16 = 0x0010; // 已有二次确认, 跳过系统再确认
+pub const FOF_ALLOWUNDO: u16 = 0x0040; // 送回收站 (可恢复)
+pub const FOF_NOERRORUI: u16 = 0x0400;
+
+#[repr(C)]
+pub struct SHFILEOPSTRUCTW {
+    pub hwnd: isize,
+    pub wFunc: u32,
+    pub pFrom: *const u16,
+    pub pTo: *const u16,
+    pub fFlags: u16,
+    pub fAnyOperationsAborted: BOOL,
+    pub hNameMappings: *mut core::ffi::c_void,
+    pub lpszProgressTitle: *const u16,
+}
+
 // --- FormatMessage (系统错误 → 文本) ---
 pub const FORMAT_MESSAGE_FROM_HMODULE: DWORD = 0x0000_0800;
 pub const FORMAT_MESSAGE_ARGUMENT_ARRAY: DWORD = 0x0000_2000;
@@ -1588,8 +1837,65 @@ pub const FORMAT_MESSAGE_ARGUMENT_ARRAY: DWORD = 0x0000_2000;
 // --- 文件属性 ---
 pub const INVALID_FILE_ATTRIBUTES: DWORD = 0xFFFF_FFFF;
 
+// --- 文件 I/O (v0.3 4.1 扫描器 / 4.3 重复文件流式哈希) ---
+pub const FILE_READ_DATA: DWORD = 0x0001;
+pub const FILE_READ_ATTRIBUTES: DWORD = 0x0080;
+pub const FILE_SHARE_READ: DWORD = 0x0000_0001;
+pub const FILE_SHARE_WRITE: DWORD = 0x0000_0002;
+pub const FILE_SHARE_DELETE: DWORD = 0x0000_0004;
+pub const OPEN_EXISTING: DWORD = 3;
+pub const FILE_FLAG_NO_RECALL: DWORD = 0x0040_0000; // 云端占位: 只取元数据, 绝不触发下载
+pub const FILE_FLAG_SEQUENTIAL_SCAN: DWORD = 0x0800_0000;
+pub const GENERIC_READ: DWORD = 0x8000_0000;
+
+/// FILE_INFO_BY_HANDLE_CLASS
+pub const FileStandardInfo: u32 = 1;
+pub const FileIdInfo: u32 = 18;
+
+#[repr(C)]
+pub struct FILE_STANDARD_INFO {
+    pub AllocationSize: u64,
+    pub EndOfFile: u64,
+    pub NumberOfLinks: u32,
+    pub DeletePending: i8,
+    pub Directory: i8,
+}
+
+#[repr(C)]
+pub struct FILE_ID_128 {
+    pub Identifier: [u8; 16],
+}
+
+#[repr(C)]
+pub struct FILE_ID_INFO {
+    pub VolumeSerialNumber: u64,
+    pub FileId: FILE_ID_128,
+}
+
 extern "system" {
     pub fn GetFileAttributesW(lpFileName: *const WCHAR) -> DWORD;
+    pub fn CreateFileW(
+        lpFileName: *const WCHAR,
+        dwDesiredAccess: DWORD,
+        dwShareMode: DWORD,
+        lpSecurityAttributes: *mut c_void,
+        dwCreationDisposition: DWORD,
+        dwFlagsAndAttributes: DWORD,
+        hTemplateFile: HANDLE,
+    ) -> HANDLE;
+    pub fn ReadFile(
+        hFile: HANDLE,
+        lpBuffer: *mut c_void,
+        nNumberOfBytesToRead: DWORD,
+        lpNumberOfBytesRead: *mut DWORD,
+        lpOverlapped: *mut c_void,
+    ) -> BOOL;
+    pub fn GetFileInformationByHandleEx(
+        hFile: HANDLE,
+        FileInformationClass: u32,
+        lpFileInformation: *mut c_void,
+        dwBufferSize: u32,
+    ) -> BOOL;
 }
 
 // --- 文件扫描约定 (云占位属性) ---
@@ -1654,3 +1960,185 @@ extern "system" {
     pub fn LoadLibraryW(lpLibFileName: *const WCHAR) -> HANDLE;
     pub fn FreeLibrary(hLibModule: HANDLE) -> BOOL;
 }
+
+// --- MIB_IF_ROW2 (netioapi.h 真值, v0.3 4.4 网络差分) ---
+#[repr(C)]
+pub struct MIB_IF_ROW2 {
+    pub InterfaceLuid: u64, // NET_LUID
+    pub InterfaceIndex: u32,
+    pub InterfaceGuid: [u8; 16],
+    pub Alias: [u16; 257], // IF_MAX_STRING_SIZE(256)+1
+    pub Description: [u16; 257],
+    pub PhysicalAddressLength: u32,
+    pub PhysicalAddress: [u8; 32],
+    pub PermanentPhysicalAddress: [u8; 32],
+    pub Mtu: u32,
+    pub Type: u32,
+    pub TunnelType: u32,
+    pub MediaType: u32,
+    pub PhysicalMediumType: u32,
+    pub AccessType: u32,
+    pub DirectionType: u32,
+    pub InterfaceAndOperStatusFlags: u8, // 8 个 1-bit 位域
+    pub OperStatus: u32,
+    pub AdminStatus: u32,
+    pub MediaConnectState: u32,
+    pub NetworkGuid: [u8; 16],
+    pub ConnectionType: u32,
+    pub TransmitLinkSpeed: u64,
+    pub ReceiveLinkSpeed: u64,
+    pub InOctets: u64,
+    pub InUcastPkts: u64,
+    pub InNUcastPkts: u64,
+    pub InDiscards: u64,
+    pub InErrors: u64,
+    pub InUnknownProtos: u64,
+    pub InUcastOctets: u64,
+    pub InMulticastOctets: u64,
+    pub InBroadcastOctets: u64,
+    pub OutOctets: u64,
+    pub OutUcastPkts: u64,
+    pub OutNUcastPkts: u64,
+    pub OutDiscards: u64,
+    pub OutErrors: u64,
+    pub OutUcastOctets: u64,
+    pub OutMulticastOctets: u64,
+    pub OutBroadcastOctets: u64,
+    pub OutQLen: u64, // netioapi.h 尾字段 (漏抄曾致 size 差 8)
+}
+const _: () = assert!(std::mem::size_of::<MIB_IF_ROW2>() == 1352); // zig cc _Static_assert 对照 C sizeof=1352, 关键偏移逐一对齐
+
+#[repr(C)]
+pub struct MIB_IF_TABLE2 {
+    pub NumEntries: u32,
+    pub Table: [MIB_IF_ROW2; 1], // 尾部柔性数组 — 按长度读取
+}
+
+#[link(name = "iphlpapi")]
+extern "system" {
+    pub fn GetIfEntry2(Row: *mut MIB_IF_ROW2) -> u32;
+    pub fn GetIfTable2(Table: *mut *mut MIB_IF_TABLE2) -> u32;
+    pub fn FreeMibTable(Table: *mut core::ffi::c_void);
+}
+
+// --- SetupAPI (v0.3 4.5 电池设备枚举; GUID 真值见 devguid.h) ---
+#[repr(C)]
+pub struct GUID {
+    pub Data1: u32,
+    pub Data2: u16,
+    pub Data3: u16,
+    pub Data4: [u8; 8],
+}
+
+#[repr(C)]
+pub struct SP_DEVINFO_DATA {
+    pub cbSize: u32,
+    pub ClassGuid: GUID,
+    pub DevInst: u32,
+    pub Reserved: usize,
+}
+
+#[repr(C)]
+pub struct SP_DEVICE_INTERFACE_DATA {
+    pub cbSize: u32,
+    pub InterfaceClassGuid: GUID,
+    pub Flags: u32,
+    pub Reserved: usize,
+}
+
+#[link(name = "setupapi")]
+extern "system" {
+    pub fn SetupDiGetClassDevsW(
+        ClassGuid: *const GUID,
+        Enumerator: *const u16,
+        hwndParent: isize,
+        Flags: u32,
+    ) -> isize;
+    pub fn SetupDiEnumDeviceInterfaces(
+        DeviceInfoSet: isize,
+        DeviceInfoData: *mut SP_DEVINFO_DATA,
+        InterfaceClassGuid: *const GUID,
+        MemberIndex: u32,
+        DeviceInterfaceData: *mut SP_DEVICE_INTERFACE_DATA,
+    ) -> BOOL;
+    pub fn SetupDiGetDeviceInterfaceDetailW(
+        DeviceInfoSet: isize,
+        DeviceInterfaceData: *const SP_DEVICE_INTERFACE_DATA,
+        DeviceInterfaceDetailData: *mut core::ffi::c_void,
+        DeviceInterfaceDetailDataSize: u32,
+        RequiredSize: *mut u32,
+        DeviceInfoData: *mut SP_DEVINFO_DATA,
+    ) -> BOOL;
+    pub fn SetupDiDestroyDeviceInfoList(DeviceInfoSet: isize) -> BOOL;
+}
+
+// --- Restart Manager (v0.3 4.6 文件解锁; restartmanager.h 真值, zig cc 对照 size=668) ---
+#[repr(C)]
+pub struct RM_UNIQUE_PROCESS {
+    pub dwProcessId: u32,
+    pub ProcessStartTime: FILETIME,
+}
+
+#[repr(C)]
+pub struct RM_PROCESS_INFO {
+    pub Process: RM_UNIQUE_PROCESS,
+    pub strAppName: [u16; 256], // CCH_RM_MAX_APP_NAME(255)+1
+    pub strServiceShortName: [u16; 64], // CCH_RM_MAX_SVC_NAME(63)+1
+    pub ApplicationType: u32, // RM_APP_TYPE
+    pub AppStatus: u32,
+    pub TSSessionId: u32,
+    pub bRestartable: BOOL,
+}
+const _: () = assert!(std::mem::size_of::<RM_UNIQUE_PROCESS>() == 12);
+const _: () = assert!(std::mem::size_of::<RM_PROCESS_INFO>() == 668);
+
+#[link(name = "rstrtmgr")]
+extern "system" {
+    pub fn RmStartSession(
+        pSessionHandle: *mut u32,
+        dwSessionFlags: u32,
+        strSessionKey: *mut u16,
+    ) -> u32;
+    pub fn RmEndSession(dwSessionHandle: u32) -> u32;
+    pub fn RmRegisterResources(
+        dwSessionHandle: u32,
+        nFiles: u32,
+        rgsFileNames: *const *const u16,
+        nApplications: u32,
+        rgApplications: *mut RM_UNIQUE_PROCESS,
+        nServices: u32,
+        rgsServiceNames: *const *const u16,
+    ) -> u32;
+    pub fn RmGetList(
+        dwSessionHandle: u32,
+        pnProcInfoNeeded: *mut u32,
+        pnProcInfo: *mut u32,
+        rgAffectedApps: *mut RM_PROCESS_INFO,
+        lpdwRebootReasons: *mut u32,
+    ) -> u32;
+}
+
+// --- 激活上下文与 DPI (v0.3 4.8/4.9; winbase.h/winuser.h 真值) ---
+#[repr(C)]
+pub struct ACTCTXW {
+    pub cbSize: u32,
+    pub dwFlags: u32,
+    pub lpSource: *const u16,
+    pub wProcessorArchitecture: u16,
+    pub wLangId: u16,
+    pub lpAssemblyDirectory: *const u16,
+    pub lpResourceName: *const u16,
+    pub lpApplicationName: *const u16,
+    pub hModule: isize,
+}
+const _: () = assert!(std::mem::size_of::<ACTCTXW>() == 56);
+
+#[repr(C)]
+pub struct MINMAXINFO {
+    pub ptReserved: POINT,
+    pub ptMaxSize: POINT,
+    pub ptMaxPosition: POINT,
+    pub ptMinTrackSize: POINT,
+    pub ptMaxTrackSize: POINT,
+}
+const _: () = assert!(std::mem::size_of::<MINMAXINFO>() == 40);

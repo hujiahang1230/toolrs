@@ -20,6 +20,11 @@ mod page_cliphist;
 mod page_errcode;
 mod page_hosts;
 mod page_shutdown;
+mod page_du;
+mod page_dup;
+mod page_perf;
+mod page_unlock;
+mod page_rename;
 mod page_sys;
 mod page_texttool;
 
@@ -36,16 +41,23 @@ pub const CX: i32 = 128; // 内容区 x (侧边栏8 + 宽112 + 间距8)
 pub const CY: i32 = 8;
 pub const CW: i32 = 904; // 内容区宽 = 1040 - 128 - 8
 pub const CH: i32 = 684; // 内容区高 = 700 - 16
+pub const MIN_CLIENT_W: i32 = 800; // 可缩放最小客户区 (逻辑像素; 导航在该尺寸下仍容纳全部项)
+pub const MIN_CLIENT_H: i32 = 580;
 
 const NAV_X: i32 = 8;
 const NAV_Y: i32 = 8;
 const NAV_W: i32 = 112;
-const NAV_H: i32 = 26; // v0.2: 14→19 项, 压缩高度
-const NAV_GAP: i32 = 4;
+const NAV_H: i32 = 22; // v0.3: 23→24 项再压缩 (24 项末底=559px, 状态区 580 起; 4.9 将统一重排)
+const NAV_GAP: i32 = 1;
 
-const NAV_LABELS: [&str; 19] = [
+const NAV_LABELS: [&str; 24] = [
     "系统", "进程", "服务", "网络", "注册表", "截图", "文件", "启动项", "已安装", "网络工具", "文件搜索", "用户账户",
     "隐私清理", "帮助", "错误代码", "文本工具", "剪贴板", "Hosts规则", "定时关机",
+    "占用分析",
+    "重复查找",
+    "性能",
+    "解锁器",
+    "批量改名",
 ];
 
 const ID_NAV_BASE: u32 = 100;
@@ -175,6 +187,54 @@ const ID_SD_FORCE: i32 = 313;
 const ID_SD_START: i32 = 314;
 const ID_SD_CANCEL: i32 = 315;
 const ID_SD_TIMER: u32 = 325; // 页面级 1s 定时器 id
+
+// 占用分析页 (4.2) — 360 段
+const ID_DU_DIR: i32 = 360;
+const ID_DU_RUN: i32 = 361;
+const ID_DU_BROWSE: i32 = 362;
+const ID_DU_TREE: i32 = 363;
+const ID_DU_EXPORT: i32 = 364;
+
+// 重复查找页 (4.3) — 370 段
+const ID_DP_DIR: i32 = 370;
+const ID_DP_RUN: i32 = 371;
+const ID_DP_BROWSE: i32 = 372;
+const ID_DP_LV: i32 = 373;
+const ID_DP_KEEP: i32 = 374;
+const ID_DP_DEL: i32 = 375;
+
+// 性能页 (4.4/4.5) — 380 段
+const ID_PF_PAUSE: i32 = 380;
+const ID_PF_KILL: i32 = 381;
+const ID_PF_LV: i32 = 382;
+const ID_PF_TIMER: u32 = 383; // 页面级 1s 定时器 id
+
+// 文件解锁页 (4.6) — 390 段
+const ID_UL_PATH: i32 = 390;
+const ID_UL_BROWSE: i32 = 391;
+const ID_UL_RUN: i32 = 392;
+const ID_UL_LV: i32 = 393;
+const ID_UL_KILL: i32 = 394;
+const ID_UL_KILLALL: i32 = 395;
+
+// 批量重命名页 (4.7) — 400 段
+const ID_RN_LV: i32 = 400;
+const ID_RN_ADD: i32 = 401;
+const ID_RN_ADDDIR: i32 = 402;
+const ID_RN_REMOVE: i32 = 403;
+const ID_RN_CLEAR: i32 = 404;
+const ID_RN_PREFIX: i32 = 405;
+const ID_RN_SUFFIX: i32 = 406;
+const ID_RN_FIND: i32 = 407;
+const ID_RN_TO: i32 = 408;
+const ID_RN_SEQ: i32 = 409;
+const ID_RN_SEQSTART: i32 = 410;
+const ID_RN_SEQLEN: i32 = 411;
+const ID_RN_SEQHEAD: i32 = 412;
+const ID_RN_CASE: i32 = 413;
+const ID_RN_APPLY: i32 = 414;
+const ID_RN_UNDO: i32 = 415;
+const ID_RN_LOG: i32 = 416;
 const ID_MENU_COPY_TSV: i32 = 350; // 导出菜单: 复制
 const ID_MENU_SAVE_CSV: i32 = 351; // 导出菜单: 另存 CSV
 // 列表视图
@@ -191,6 +251,45 @@ const ID_LV_REG_VAL: i32 = 188;
 // ---------------------------------------------------------------------------
 // App 状态
 // ---------------------------------------------------------------------------
+
+/// 设计坐标快照 (4.9): 控件在 1040x700 设计空间中的客户区相对矩形,
+/// 重排时按当前客户区尺寸比例缩放 (幂等, 任意次调用结果一致)
+struct LayoutEntry {
+    hwnd: isize,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+/// v * num / den 四舍五入 (坐标/尺寸缩放)
+fn scale_round(v: i32, num: i32, den: i32) -> i32 {
+    if den <= 0 {
+        return v;
+    }
+    let prod = v as i64 * num as i64;
+    let off = if prod >= 0 { (den as i64) / 2 } else { -((den as i64) / 2) };
+    ((prod + off) / den as i64) as i32
+}
+
+/// 取子控件相对主窗口客户区的矩形 (设计快照用)
+fn design_rect(main: isize, h: isize) -> Option<(i32, i32, i32, i32)> {
+    unsafe {
+        let mut wr: ffi::RECT = std::mem::zeroed();
+        if ffi::GetWindowRect(h, &mut wr) == 0 {
+            return None;
+        }
+        let mut pt = ffi::POINT { x: wr.left, y: wr.top };
+        if ffi::ScreenToClient(main, &mut pt) == 0 {
+            return None;
+        }
+        let (w, hh) = (wr.right - wr.left, wr.bottom - wr.top);
+        if w <= 0 || hh <= 0 {
+            return None;
+        }
+        Some((pt.x, pt.y, w, hh))
+    }
+}
 
 pub struct App {
     pub active: usize,
@@ -217,14 +316,24 @@ pub struct App {
     cliphist: page_cliphist::Page,
     hosts: page_hosts::Page,
     shutdown: page_shutdown::Page,
+    du: page_du::Page,
+    dup: page_dup::Page,
+    perf: page_perf::Page,
+    unlock: page_unlock::Page,
+    renamer: page_rename::Page,
+    /// 4.9 设计布局快照 (全部页面控件 + 导航/状态区)
+    layout: Vec<LayoutEntry>,
+    /// 上次重排时的客户区尺寸 (未变化则跳过, 拖动缩放时防重复SetWindowPos风暴)
+    last_client: (i32, i32),
 }
 
 impl App {
     fn new(main: isize) -> Self {
         // 侧边导航 (句柄仅创建时使用, 无需保存)
+        let mut sidebar: Vec<isize> = Vec::new();
         for (i, label) in NAV_LABELS.iter().enumerate() {
             let y = NAV_Y + i as i32 * (NAV_H + NAV_GAP);
-            ctl::button(main, label, (ID_NAV_BASE + i as u32) as i32, NAV_X, y, NAV_W, NAV_H);
+            sidebar.push(ctl::button(main, label, (ID_NAV_BASE + i as u32) as i32, NAV_X, y, NAV_W, NAV_H));
         }
 
         // v0.2 侧栏底部: 状态区 + 取消 + 提权 (常驻, 不随页面隐藏)
@@ -240,9 +349,9 @@ impl App {
             44,
             0,
         );
-        let _ = lbl_status;
-        ctl::button(main, "取消任务", ID_TASK_CANCEL, NAV_X, 628, NAV_W, 26);
-        ctl::button(main, "以管理员运行", ID_ELEV, NAV_X, 658, NAV_W, 26);
+        sidebar.push(lbl_status);
+        sidebar.push(ctl::button(main, "取消任务", ID_TASK_CANCEL, NAV_X, 628, NAV_W, 26));
+        sidebar.push(ctl::button(main, "以管理员运行", ID_ELEV, NAV_X, 658, NAV_W, 26));
 
         // 页面 (控件先全部创建, 随后隐藏非活动页)
         let mut app = Self {
@@ -268,10 +377,18 @@ impl App {
             cliphist: page_cliphist::Page::create(main),
             hosts: page_hosts::Page::create(main),
             shutdown: page_shutdown::Page::create(main),
+            du: page_du::Page::create(main),
+            dup: page_dup::Page::create(main),
+            perf: page_perf::Page::create(main),
+            unlock: page_unlock::Page::create(main),
+            renamer: page_rename::Page::create(main),
+            layout: Vec::new(),
+            last_client: (0, 0),
         };
         app.tasks.bind_status(lbl_status);
         unsafe { ffi::AddClipboardFormatListener(main) }; // 3.9: WM_CLIPBOARDUPDATE
         app.apply_elevation_state(); // 2.2: 非提权时需管理员的按钮置灰
+        app.snapshot_layout(&sidebar); // 4.9: 记录设计坐标 (缩放/ DPI 重排基线)
         app.show_page(0);
         app
     }
@@ -300,6 +417,63 @@ impl App {
     }
 
     /// 3.9: 剪贴板更新 (UI 线程) — 记录/刷新历史页
+    /// 4.9: 快照全部控件设计矩形 (侧栏按钮 + 各页 ctrls, 去重保序)
+    fn snapshot_layout(&mut self, extra: &[isize]) {
+        let mut hs: Vec<isize> = extra.to_vec();
+        for list in self.page_ctrls() {
+            hs.extend(list.iter().copied());
+        }
+        let mut seen = std::collections::HashSet::new();
+        hs.retain(|h| *h != 0 && seen.insert(*h));
+        self.layout = hs
+            .iter()
+            .filter_map(|&h| {
+                design_rect(self.main, h).map(|(x, y, w, hh)| LayoutEntry {
+                    hwnd: h,
+                    x,
+                    y,
+                    w,
+                    h: hh,
+                })
+            })
+            .collect();
+    }
+
+    /// 4.9: 按当前客户区尺寸比例重排全部控件 (从设计快照计算, 幂等)
+    pub fn relayout(&mut self) {
+        let mut rc: ffi::RECT = unsafe { std::mem::zeroed() };
+        unsafe { ffi::GetClientRect(self.main, &mut rc) };
+        let (cw, ch) = (rc.right - rc.left, rc.bottom - rc.top);
+        if cw < 160 || ch < 120 {
+            return; // 最小化等异常尺寸跳过 (恢复时 WM_SIZE 会再触发)
+        }
+        if (cw, ch) == self.last_client {
+            return;
+        }
+        self.last_client = (cw, ch);
+        for e in &self.layout {
+            let nx = scale_round(e.x, cw, CLIENT_W);
+            let ny = scale_round(e.y, ch, CLIENT_H);
+            let nw = scale_round(e.w, cw, CLIENT_W).max(1);
+            let nh = scale_round(e.h, ch, CLIENT_H).max(1);
+            unsafe {
+                ffi::SetWindowPos(
+                    e.hwnd,
+                    0,
+                    nx,
+                    ny,
+                    nw,
+                    nh,
+                    ffi::SWP_NOZORDER | ffi::SWP_NOACTIVATE | ffi::SWP_NOCOPYBITS,
+                );
+            }
+        }
+    }
+
+    fn tick_perf(&mut self) {
+        self.perf.tick(&self.tasks);
+    }
+
     fn on_clipboard_update(&mut self) {
         crate::tools::cliphist::on_update();
         if self.active == 16 {
@@ -307,7 +481,7 @@ impl App {
         }
     }
 
-    fn page_ctrls(&self) -> [&Vec<isize>; 19] {
+    fn page_ctrls(&self) -> [&Vec<isize>; 24] {
         [
             &self.sys.ctrls,
             &self.ps.ctrls,
@@ -328,11 +502,17 @@ impl App {
             &self.cliphist.ctrls,
             &self.hosts.ctrls,
             &self.shutdown.ctrls,
+            &self.du.ctrls,
+            &self.dup.ctrls,
+            &self.perf.ctrls,
+            &self.unlock.ctrls,
+            &self.renamer.ctrls,
         ]
     }
 
     fn show_page(&mut self, idx: usize) {
         // 2.1: 页面切换 → 取消旧任务并丢弃其结果; 2.3: 日志带页面上下文
+        let prev = self.active;
         self.tasks.invalidate();
         crate::tools::log::set_context(NAV_LABELS[idx]);
         let lists = self.page_ctrls();
@@ -343,6 +523,10 @@ impl App {
         }
         // 导航按钮高亮态 (选中项加粗不可行 — 保持平面)
         self.active = idx;
+        // 4.4: 离开性能页停表/关 PDH; 进入性能页开 PDH 并立即采样
+        if prev == 21 && idx != 21 {
+            self.perf.on_hide();
+        }
         match idx {
             0 => self.sys.refresh(),
             1 => self.ps.refresh(),
@@ -352,9 +536,10 @@ impl App {
             7 => self.startup.refresh(),
             8 => self.apps.refresh(),
             11 => self.users.refresh(),
+            21 => self.perf.on_show(&self.tasks),
             16 => self.cliphist.refresh(),
             17 => self.hosts.refresh(),
-            9 | 10 | 12 | 13 | 14 | 15 | 18 => {}
+            9 | 10 | 12 | 13 | 14 | 15 | 18 | 19 | 20 | 22 | 23 => {}
             _ => {}
         }
     }
@@ -375,6 +560,12 @@ impl App {
             }
             task::Outcome::FindBig(res) => self.finder.on_find_big(res),
             task::Outcome::FindName(res) => self.finder.on_find_name(res),
+            task::Outcome::Du(res) => self.du.on_du(res),
+            task::Outcome::Dup(res) => self.dup.on_dup(res),
+            task::Outcome::Perf(rows) => {
+                self.perf.on_perf(rows);
+                None
+            }
         };
         self.tasks.finish();
         if let Some(s) = summary {
@@ -409,6 +600,19 @@ impl App {
             self.show_page((id - ID_NAV_BASE) as usize);
             return;
         }
+        // 4.7: 规则控件变化 → 实时刷新预览 (编辑框 EN_CHANGE / 复选框/下拉任意通知)
+        if matches!(
+            id as i32,
+            ID_RN_PREFIX | ID_RN_SUFFIX | ID_RN_FIND | ID_RN_TO | ID_RN_SEQSTART | ID_RN_SEQLEN
+        ) && code == ffi::EN_CHANGE as i32
+        {
+            self.renamer.refresh_preview();
+            return;
+        }
+        if matches!(id as i32, ID_RN_SEQ | ID_RN_SEQHEAD | ID_RN_CASE) {
+            self.renamer.refresh_preview();
+            return;
+        }
         match id as i32 {
             ID_TASK_CANCEL => self.tasks.cancel(),
             ID_ELEV => self.do_elevate(),
@@ -431,6 +635,30 @@ impl App {
                 self.shutdown.start(running)
             }
             ID_SD_CANCEL => self.shutdown.cancel(),
+
+            ID_DU_RUN => self.du.run(&self.tasks),
+            ID_DU_BROWSE => self.du.browse(),
+            ID_DU_EXPORT => self.du.export(),
+
+            ID_DP_RUN => self.dup.run(&self.tasks),
+            ID_DP_BROWSE => self.dup.browse(),
+            ID_DP_KEEP => self.dup.keep_one(),
+            ID_DP_DEL => self.dup.del_checked(),
+
+            ID_PF_PAUSE => self.perf.toggle_pause(&self.tasks),
+            ID_PF_KILL => self.perf.kill_selected(),
+
+            ID_UL_BROWSE => self.unlock.browse(),
+            ID_UL_RUN => self.unlock.run(),
+            ID_UL_KILL => self.unlock.kill_selected(),
+            ID_UL_KILLALL => self.unlock.kill_all(),
+
+            ID_RN_ADD => self.renamer.add_files(),
+            ID_RN_ADDDIR => self.renamer.add_dir(),
+            ID_RN_REMOVE => self.renamer.remove_selected(),
+            ID_RN_CLEAR => self.renamer.clear_files(),
+            ID_RN_APPLY => self.renamer.apply(),
+            ID_RN_UNDO => self.renamer.undo_last(),
 
             ID_SYS_REFRESH => self.sys.refresh(),
             ID_PS_REFRESH => self.ps.refresh(),
@@ -615,8 +843,15 @@ extern "system" fn main_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize
         }
         ffi::WM_TIMER => {
             let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
-            if !ptr.is_null() && wparam == ID_SD_TIMER as usize {
-                unsafe { &mut *ptr }.shutdown.tick();
+            if !ptr.is_null() {
+                if wparam == ID_SD_TIMER as usize {
+                    unsafe { &mut *ptr }.shutdown.tick();
+                } else if wparam == ID_PF_TIMER as usize {
+                    let app = unsafe { &mut *ptr };
+                    if app.active == 21 {
+                        app.tick_perf();
+                    }
+                }
             }
             0
         }
@@ -633,7 +868,65 @@ extern "system" fn main_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize
             let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
             if !ptr.is_null() && lparam != 0 {
                 let hdr = unsafe { &*(lparam as *const ffi::NMHDR) };
-                unsafe { &mut *ptr }.notify(hdr.idFrom as i32, hdr.code);
+                let app = unsafe { &mut *ptr };
+                // 占用分析 TreeView 自绘 (占比条): 应答直接返回
+                if hdr.code == ffi::NM_CUSTOMDRAW && hdr.idFrom as i32 == ID_DU_TREE {
+                    return app.du.custom_draw(lparam);
+                }
+                app.notify(hdr.idFrom as i32, hdr.code);
+            }
+            0
+        }
+        ffi::WM_SIZE => {
+            // 4.9: 窗口缩放/ DPI 建议尺寸落地后按比例重排 (relayout 自身去重)
+            let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
+            if !ptr.is_null() {
+                let app = unsafe { &mut *ptr };
+                app.relayout();
+            }
+            0
+        }
+        ffi::WM_DPICHANGED => {
+            // 4.9: 跨显示器拖动 — 先接受系统建议窗口矩形, 再重排控件
+            if lparam != 0 {
+                let r = unsafe { &*(lparam as *const ffi::RECT) };
+                unsafe {
+                    ffi::SetWindowPos(
+                        hwnd,
+                        0,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        ffi::SWP_NOZORDER | ffi::SWP_NOACTIVATE,
+                    );
+                }
+                let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
+                if !ptr.is_null() {
+                    let app = unsafe { &mut *ptr };
+                    app.relayout();
+                }
+            }
+            0
+        }
+        ffi::WM_GETMINMAXINFO => {
+            // 4.9: 最小跟踪尺寸 = 最小逻辑客户区按当前 DPI 换算 + 窗口边框差
+            if lparam != 0 {
+                let mm = unsafe { &mut *(lparam as *mut ffi::MINMAXINFO) };
+                let dpi = unsafe { ffi::GetDpiForWindow(hwnd) };
+                let s = if dpi == 0 { 96 } else { dpi } as i64;
+                let min_cw = ((MIN_CLIENT_W as i64 * s + 48) / 96) as i32;
+                let min_ch = ((MIN_CLIENT_H as i64 * s + 48) / 96) as i32;
+                let (mut wr, mut cr): (ffi::RECT, ffi::RECT) =
+                    unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+                unsafe {
+                    ffi::GetWindowRect(hwnd, &mut wr);
+                    ffi::GetClientRect(hwnd, &mut cr);
+                }
+                let dw = (wr.right - wr.left) - (cr.right - cr.left);
+                let dh = (wr.bottom - wr.top) - (cr.bottom - cr.top);
+                mm.ptMinTrackSize.x = min_cw + dw;
+                mm.ptMinTrackSize.y = min_ch + dh;
             }
             0
         }
@@ -643,6 +936,7 @@ extern "system" fn main_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize
                 let app = unsafe { &mut *ptr };
                 app.tasks.shutdown(); // 2.1: 关窗先停工作线程
                 app.shutdown.shutdown_cleanup(); // 3.11: 停掉倒计时, 不触发
+                app.perf.cleanup(); // 4.4: 停表 + 关闭 PDH 查询
                 unsafe { ffi::RemoveClipboardFormatListener(hwnd) };
             }
             unsafe { ffi::PostQuitMessage(0) };
@@ -672,12 +966,21 @@ pub fn run() {
         ffi::RegisterClassExW(&wc);
     }
 
-    let style = ffi::WS_OVERLAPPED | ffi::WS_CAPTION | ffi::WS_SYSMENU | ffi::WS_MINIMIZEBOX;
+    // 4.9: 可缩放窗口 (边框拖动 + 最大化); 最小尺寸见 WM_GETMINMAXINFO
+    let style = ffi::WS_OVERLAPPED
+        | ffi::WS_CAPTION
+        | ffi::WS_SYSMENU
+        | ffi::WS_MINIMIZEBOX
+        | ffi::WS_MAXIMIZEBOX
+        | ffi::WS_THICKFRAME;
+    // 初始客户区按系统 DPI 比例放大 (设计 1040x700 → 物理像素)
+    let dpi0 = unsafe { ffi::GetDpiForSystem() };
+    let dpi0 = if dpi0 == 0 { 96 } else { dpi0 } as i64;
     let mut rc = ffi::RECT {
         left: 0,
         top: 0,
-        right: CLIENT_W,
-        bottom: CLIENT_H,
+        right: ((CLIENT_W as i64 * dpi0 + 48) / 96) as i32,
+        bottom: ((CLIENT_H as i64 * dpi0 + 48) / 96) as i32,
     };
     unsafe { ffi::AdjustWindowRectEx(&mut rc, style, ffi::FALSE, 0) };
     let outer_w = rc.right - rc.left;
@@ -706,7 +1009,8 @@ pub fn run() {
     }
 
     // 初始化应用状态与控件
-    let app = Box::new(App::new(hwnd));
+    let mut app = Box::new(App::new(hwnd));
+    app.relayout(); // 4.9: 显示前按所在显示器 DPI 缩放至设计布局
     let raw = Box::into_raw(app);
     unsafe { ffi::SetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA, raw as isize) };
     let _ = raw; // App::new 已完成初始化
@@ -725,5 +1029,20 @@ pub fn run() {
         }
         // 回收 App (窗口已销毁)
         let _ = Box::from_raw(raw);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scale_round;
+
+    #[test]
+    fn scale_round_cases() {
+        assert_eq!(scale_round(100, 150, 100), 150);
+        assert_eq!(scale_round(904, 1560, 1040), 1356); // 150% 下内容区宽
+        assert_eq!(scale_round(0, 200, 100), 0);
+        assert_eq!(scale_round(3, 50, 100), 2); // 1.5 四舍五入为 2
+        assert_eq!(scale_round(-10, 150, 100), -15);
+        assert_eq!(scale_round(7, 100, 0), 7); // den 非法 → 原值
     }
 }

@@ -1,27 +1,19 @@
-//! find — 文件系统搜索与大文件扫描
+//! find — 文件搜索 (大文件 / 按文件名)
 //!
-//! v0.2 扫描公共约定 (2.5):
-//! - 云占位属性 (`FILE_ATTRIBUTE_OFFLINE` / `RECALL_ON_DATA_ACCESS`) **绝不打开**,
-//!   只按目录枚举结果计数并单独汇总。
-//! - 占用口径 = 目录项记录的**逻辑大小** (页面列名"大小(逻辑)"), 非磁盘实际占用;
-//!   枚举/读取失败计入 `denied`, 不静默丢弃。
-//! - reparse point 跳过 (不跟随联接/挂载, 防环)。
-//! - 展示路径剥 `\\?\` 前缀 (`\\?\UNC\` → `\\`)。
-//! - 条目死上限解除: 由"可取消 + 进度"驱动 (每 4096 项检查取消, 每 16384 项报进度);
-//!   `limit` 是用户在 UI 输入的期望条数上限, 达到即完成。
+//! v0.3 4.1 起为 **统一扫描器 (tools/scan.rs)** 上的薄封装 —
+//! §2.5 全部约定 (云占位/双口径/计数不静默/长路径/reparse/取消+进度) 由 scan 统一落地。
 
-use crate::ffi;
-use crate::util::last_error;
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::tools::scan::{self, Options};
+use std::sync::atomic::AtomicBool;
 
 /// 搜索结果 (计数齐全, UI 直接汇总展示)
 #[derive(Debug, Default, Clone)]
 pub struct FindOut {
-    /// (展示路径, 逻辑字节数)
+    /// (展示路径, 逻辑字节数) — 不含云占位 (绝不打开, 不进结果)
     pub files: Vec<(String, u64)>,
-    /// 已访问的普通文件项 (含未命中)
+    /// 已访问的普通文件项
     pub visited: usize,
-    /// 读取失败计数 (目录不可枚举等 — 不静默)
+    /// 读取失败合计 (独占 + 无权限, 不静默)
     pub denied: usize,
     /// 云占位跳过计数 (绝未打开)
     pub cloud: usize,
@@ -37,135 +29,14 @@ impl FindOut {
     }
 }
 
-const WALK_CHECK_EVERY: usize = 4096;
-const PROGRESS_EVERY: usize = 16_384;
-
-/// 展示用路径: 剥 `\\?\` 前缀 (UNC: `\\?\UNC\server\share` → `\\server\share`)
-pub fn strip_prefix(p: &str) -> String {
-    if let Some(rest) = p.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = p.strip_prefix(r"\\?\") {
-        rest.to_string()
-    } else {
-        p.to_string()
-    }
-}
-
 fn base_of(host: &str) -> String {
     let h = host.trim().trim_end_matches('\\');
-    if h.starts_with(r"\\") {
+    if h.starts_with(r"\\") || h.contains(':') {
+        // UNC 或带盘符路径原样
         h.to_string()
     } else {
         format!(r"\\{h}")
     }
-}
-
-/// 云占位属性判定 (纯函数, 单测): OFFLINE 或 RECALL_ON_DATA_ACCESS
-pub fn is_cloud_placeholder(attrs: u32) -> bool {
-    attrs & ffi::FILE_ATTRIBUTE_OFFLINE != 0
-        || attrs & ffi::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS != 0
-}
-
-fn is_reparse(attrs: u32) -> bool {
-    attrs & ffi::FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-struct Walk<'a> {
-    cancel: &'a AtomicBool,
-    progress: &'a mut dyn FnMut(String),
-    steps: usize,
-    done: bool, // 达到用户 limit
-    out: FindOut,
-}
-
-impl<'a> Walk<'a> {
-    /// 返回 false = 应中止本层 (取消或已达 limit)
-    fn tick(&mut self, root: &str) -> bool {
-        self.steps += 1;
-        if self.steps % PROGRESS_EVERY == 0 {
-            let v = self.out.visited;
-            (self.progress)(format!("已扫描 {v} 项 ({root})"));
-        }
-        if self.steps % WALK_CHECK_EVERY == 0 && self.cancel.load(Ordering::SeqCst) {
-            self.out.cancelled = true;
-            return false;
-        }
-        !self.done && !self.out.cancelled
-    }
-}
-
-struct Opts {
-    min_size: u64,                  // 大文件阈值 (name 搜索 = 0)
-    pattern: Option<String>,        // name 搜索的小写通配模式
-    limit: Option<usize>,           // 用户输入的条数上限
-}
-
-fn walk(dir: &str, w: &mut Walk, o: &Opts) {
-    if w.out.cancelled || w.done {
-        return;
-    }
-    let pattern = format!("{dir}\\*");
-    let pat_w = crate::util::wide(&pattern);
-    let mut fd: ffi::WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
-    let h = unsafe { ffi::FindFirstFileW(pat_w.as_ptr(), &mut fd) };
-    if h == ffi::INVALID_HANDLE_VALUE {
-        w.out.denied += 1; // 目录不可枚举: 计数不静默
-        return;
-    }
-    loop {
-        let name = crate::util::wbuf(&fd.cFileName);
-        if name != "." && name != ".." {
-            let full = format!("{dir}\\{name}");
-            let attrs = fd.dwFileAttributes;
-            let size = ((fd.nFileSizeHigh as u64) << 32) | (fd.nFileSizeLow as u64);
-            if is_reparse(attrs) {
-                w.out.reparse += 1;
-            } else if is_cloud_placeholder(attrs) {
-                w.out.cloud += 1; // 云占位: 绝不打开
-            } else if attrs & ffi::FILE_ATTRIBUTE_DIRECTORY != 0 {
-                walk(&full, w, o);
-                if w.out.cancelled || w.done {
-                    break;
-                }
-            } else {
-                w.out.visited += 1;
-                let hit = if let Some(pat) = &o.pattern {
-                    matches_pattern(&full.to_lowercase(), pat)
-                } else {
-                    size >= o.min_size
-                };
-                if hit {
-                    w.out.files.push((strip_prefix(&full), size));
-                    if let Some(l) = o.limit {
-                        if w.out.files.len() >= l {
-                            w.done = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        if !w.tick(dir) {
-            break;
-        }
-        if unsafe { ffi::FindNextFileW(h, &mut fd) } == 0 {
-            break;
-        }
-    }
-    unsafe { ffi::FindClose(h) };
-}
-
-fn prepare(host: &str) -> Result<String, String> {
-    if host.trim().is_empty() {
-        return Err("请先填写主机".into());
-    }
-    let root = base_of(host);
-    let root_w = crate::util::wide(&root);
-    let attrs = unsafe { ffi::GetFileAttributesW(root_w.as_ptr()) };
-    if attrs == ffi::INVALID_FILE_ATTRIBUTES || attrs & ffi::FILE_ATTRIBUTE_DIRECTORY == 0 {
-        return Err(format!("无法访问 {root} ({})", last_error()));
-    }
-    Ok(root)
 }
 
 /// 扫描大文件: `min_bytes` 阈值 (UI 的 ≥MB), `limit` 用户期望条数上限 (0 = 不限)
@@ -176,22 +47,32 @@ pub fn find_large(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(String),
 ) -> Result<FindOut, String> {
-    let root = prepare(host)?;
-    let mut w = Walk {
-        cancel,
-        progress,
-        steps: 0,
-        done: false,
-        out: FindOut::default(),
-    };
-    let o = Opts {
-        min_size: min_bytes,
-        pattern: None,
-        limit: if limit == 0 { None } else { Some(limit) },
-    };
-    walk(&root, &mut w, &o);
-    w.out.files.sort_by(|a, b| b.1.cmp(&a.1)); // 按大小降序
-    Ok(w.out)
+    let root = base_of(host);
+    let opts = Options::default();
+    let mut out = FindOut::default();
+    let mut over_limit = false;
+    let mut on_dir = |_p: &str, _ok: bool| {};
+    let stats = scan::scan(&root, &opts, cancel, progress, &mut |e| {
+        if e.is_cloud {
+            return true; // 云占位: 绝不打开, 不进结果 (scan 已计数)
+        }
+        if e.size_logical >= min_bytes {
+            out.files.push((e.path.clone(), e.size_logical));
+            if limit > 0 && out.files.len() >= limit {
+                over_limit = true;
+                return false;
+            }
+        }
+        true
+    }, &mut on_dir)?;
+    let _ = over_limit;
+    out.visited = stats.files;
+    out.denied = stats.denied_total();
+    out.cloud = stats.cloud;
+    out.reparse = stats.reparse;
+    out.cancelled = stats.cancelled;
+    out.files.sort_by(|a, b| b.1.cmp(&a.1)); // 按大小降序
+    Ok(out)
 }
 
 /// 按名称模式搜索 (`*`/`?` 通配), 最多 limit 条 (0 = 不限)
@@ -205,21 +86,29 @@ pub fn search_files(
     if pattern.trim().is_empty() {
         return Err("请填写文件名关键字".into());
     }
-    let root = prepare(host)?;
-    let mut w = Walk {
-        cancel,
-        progress,
-        steps: 0,
-        done: false,
-        out: FindOut::default(),
-    };
-    let o = Opts {
-        min_size: 0,
-        pattern: Some(pattern.trim().to_lowercase()),
-        limit: if limit == 0 { None } else { Some(limit) },
-    };
-    walk(&root, &mut w, &o);
-    Ok(w.out)
+    let root = base_of(host);
+    let pat = pattern.trim().to_lowercase();
+    let opts = Options::default();
+    let mut out = FindOut::default();
+    let mut on_dir = |_p: &str, _ok: bool| {};
+    let stats = scan::scan(&root, &opts, cancel, progress, &mut |e| {
+        if e.is_cloud {
+            return true;
+        }
+        if matches_pattern(&e.path.to_lowercase(), &pat) {
+            out.files.push((e.path.clone(), e.size_logical));
+            if limit > 0 && out.files.len() >= limit {
+                return false;
+            }
+        }
+        true
+    }, &mut on_dir)?;
+    out.visited = stats.files;
+    out.denied = stats.denied_total();
+    out.cloud = stats.cloud;
+    out.reparse = stats.reparse;
+    out.cancelled = stats.cancelled;
+    Ok(out)
 }
 
 /// 通配符匹配 (`*` = 任意串, `?` = 单字符), 右向左贪心回溯
@@ -253,6 +142,7 @@ pub fn matches_pattern(name: &str, pat: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::scan::{is_cloud_placeholder, strip_prefix};
 
     #[test]
     fn wildcard_basics() {
@@ -275,12 +165,12 @@ mod tests {
 
     #[test]
     fn cloud_attr_flags() {
-        assert!(is_cloud_placeholder(ffi::FILE_ATTRIBUTE_OFFLINE));
-        assert!(is_cloud_placeholder(ffi::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
+        assert!(is_cloud_placeholder(crate::ffi::FILE_ATTRIBUTE_OFFLINE));
+        assert!(is_cloud_placeholder(crate::ffi::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
         assert!(is_cloud_placeholder(
-            ffi::FILE_ATTRIBUTE_OFFLINE | ffi::FILE_ATTRIBUTE_ARCHIVE
+            crate::ffi::FILE_ATTRIBUTE_OFFLINE | crate::ffi::FILE_ATTRIBUTE_ARCHIVE
         ));
-        assert!(!is_cloud_placeholder(ffi::FILE_ATTRIBUTE_ARCHIVE));
+        assert!(!is_cloud_placeholder(crate::ffi::FILE_ATTRIBUTE_ARCHIVE));
     }
 
     #[test]
@@ -294,7 +184,8 @@ mod tests {
     fn base_host_forms() {
         assert_eq!(base_of(r"\\srv\share"), r"\\srv\share");
         assert_eq!(base_of("srv"), r"\\srv");
-        assert_eq!(base_of(r"C:\"), r"\\C:");
+        assert_eq!(base_of(r"C:\"), r"C:");
+        assert_eq!(base_of(r"C:\data\"), r"C:\data");
     }
 
     #[test]
@@ -303,5 +194,14 @@ mod tests {
         o.files.push((r"C:\a".into(), 1));
         o.files.push((r"C:\b".into(), 2));
         assert_eq!(o.hits(), 2);
+    }
+
+    #[test]
+    fn find_errors_on_empty() {
+        let c = AtomicBool::new(false);
+        let mut p = |_s: String| {};
+        assert!(find_large("", 1, 10, &c, &mut p).is_err());
+        assert!(search_files("", "x", 10, &c, &mut p).is_err());
+        assert!(search_files(r"C:\", "", 10, &c, &mut p).is_err());
     }
 }
