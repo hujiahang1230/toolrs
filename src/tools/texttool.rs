@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(b64_encode(b"foob"), "Zm9vYg==");
         assert_eq!(b64_encode(b"fooba"), "Zm9vYmE=");
         assert_eq!(b64_encode(b"foobar"), "Zm9vYmFy");
-        assert_eq!(b64_encode(&[0xFF, 0xEF, 0xBE]), "//7+");
+        assert_eq!(b64_encode(&[0xFF, 0xEF, 0xBE]), "/+++"); // python base64 对照
     }
 
     #[test]

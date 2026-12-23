@@ -26,6 +26,14 @@ fn hosts_path() -> PathBuf {
     p
 }
 
+/// 首 token 是否形如 IP (IPv4 含 `.` / IPv6 含 `:`; 且字符全在 hex+`.:` 内)
+/// — 用于区分规则行与普通注释 (如 "# Copyright (c) Microsoft Corp.")
+fn is_ip_token(tok: &str) -> bool {
+    !tok.is_empty()
+        && tok.chars().all(|c| c.is_ascii_hexdigit() || c == '.' || c == ':')
+        && (tok.contains('.') || tok.contains(':'))
+}
+
 /// 解析 hosts 文本 (纯函数): 保留 raw, 标注 enabled/group/addr/host
 pub fn parse(text: &str) -> Vec<Entry> {
     let mut group = String::new();
@@ -50,9 +58,11 @@ pub fn parse(text: &str) -> Vec<Entry> {
         }
         let is_rule = {
             let t = trimmed.trim_start_matches('#').trim();
+            let first = t.split_whitespace().next().unwrap_or("");
             !t.is_empty()
                 && t.split_whitespace().count() >= 2
                 && !t.starts_with(';')
+                && is_ip_token(first)
         };
         if is_rule {
             let no_hash = trimmed.trim_start_matches('#').trim();
@@ -155,7 +165,7 @@ mod tests {
     #[test]
     fn parse_preserves_and_classifies() {
         let e = parse(SAMPLE);
-        assert_eq!(e.len(), 6);
+        assert_eq!(e.len(), 5); // 5 行: 版权/分组/localhost/#10/# 192
         assert!(!e[0].is_rule); // 版权注释
         assert!(e[1].raw.contains("[group:开发]"));
         assert_eq!(e[1].group, "开发");

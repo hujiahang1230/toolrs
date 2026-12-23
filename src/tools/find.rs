@@ -270,7 +270,7 @@ mod tests {
         assert!(matches_pattern("", "*"));
         assert!(!matches_pattern("", "?"));
         assert!(matches_pattern("x", "*x*"));
-        assert!(matches_pattern("log2026.txt", "log??????.txt"));
+        assert!(matches_pattern("log2026.txt", "log????.txt"));
     }
 
     #[test]

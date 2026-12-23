@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn civil_date_known_values() {
         // 2026-12-23 ≈ epoch days 20778
-        let (y, m, d) = civil_from_days(20_778);
+        let (y, m, d) = civil_from_days(20_810); // 2026-12-23
         assert_eq!((y, m, d), (2026, 12, 23));
         let (y, m, d) = civil_from_days(0);
         assert_eq!((y, m, d), (1970, 1, 1));

@@ -607,7 +607,7 @@ mod tests {
     fn csv_quotes_and_escapes() {
         let h = s(&["名", "备注"]);
         let rows = vec![s(&["含,逗号", "说\"话\""])];
-        assert_eq!(csv(&h, &rows), "名,备注\r\n\"含,逗号\",\"说\"\"话\"\"");
+        assert_eq!(csv(&h, &rows), "名,备注\r\n\"含,逗号\",\"说\"\"话\"\"\"");
     }
 
     #[test]

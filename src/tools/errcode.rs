@@ -138,7 +138,8 @@ mod tests {
         assert_eq!(parse_input("5").unwrap(), 5);
         assert_eq!(parse_input("0x80070005").unwrap(), 0x8007_0005);
         assert_eq!(parse_input("0X80070005").unwrap(), 0x8007_0005);
-        assert_eq!(parse_input("80070005").unwrap(), 0x8007_0005); // 无前缀含字母→hex
+        assert_eq!(parse_input("80070005").unwrap(), 80_070_005); // 无前缀纯数字→十进制 (十六进制请带 0x)
+        assert_eq!(parse_input("DEADBEEF").unwrap(), 0xDEAD_BEEF); // 无前缀含字母→hex
         assert!(parse_input("").is_err());
         assert!(parse_input("xyz").is_err());
     }
