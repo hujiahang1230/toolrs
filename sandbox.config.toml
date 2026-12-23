@@ -1,0 +1,11 @@
+# 沙箱专用链接配置 (离线 zig 交叉工具链):
+# 由 build.sh 以 `cargo --config sandbox.config.toml` 显式引用,
+# 不影响普通环境的 `cargo build` / `cargo test`。
+
+[build]
+# 禁用自包含链接器: 沙箱内的 rustc 发行包不带 self-contained 组件,
+# 由 Zig 提供完整的 mingw/UCRT 运行时
+rustflags = ["-C", "link-self-contained=no"]
+
+[target.x86_64-pc-windows-gnu]
+linker = "/home/user/toolchain/zig-cc-windows-gnu.sh"
