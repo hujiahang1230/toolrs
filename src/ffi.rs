@@ -962,6 +962,11 @@ pub const LVS_SHOWSELALWAYS: DWORD = 0x0008;
 pub const LVS_NOSORTHEADER: DWORD = 0x8000;
 pub const LVS_EX_GRIDLINES: u32 = 0x0000_0001;
 pub const LVS_EX_FULLROWSELECT: u32 = 0x0000_0020;
+pub const LVIF_STATE: u32 = 0x0008;
+pub const LVS_EX_CHECKBOXES: u32 = 0x0000_0004;
+pub const LVM_SETITEMSTATE: u32 = LVM_FIRST + 43;
+pub const LVM_GETITEMSTATE: u32 = LVM_FIRST + 44;
+pub const LVIS_STATEIMAGEMASK: u32 = 0xF000;
 pub const LVM_FIRST: u32 = 0x1000;
 pub const LVM_GETITEMCOUNT: u32 = LVM_FIRST + 4;
 pub const LVM_DELETEALLITEMS: u32 = LVM_FIRST + 9;
@@ -1330,6 +1335,7 @@ extern "system" {
         nShowCmd: i32,
     ) -> isize;
     pub fn SHBrowseForFolderW(lpbi: *const BROWSEINFOW) -> *mut c_void;
+    pub fn SHFileOperationW(lpFileOp: *mut SHFILEOPSTRUCTW) -> i32;
     pub fn SHGetPathFromIDListW(pidl: *const c_void, pszPath: *mut WCHAR) -> BOOL;
 }
 
@@ -1664,6 +1670,24 @@ pub struct NMTVCUSTOMDRAW {
 const _: () = assert!(std::mem::size_of::<TVITEMW>() == 56);
 const _: () = assert!(std::mem::size_of::<TVINSERTSTRUCTW>() == 72);
 const _: () = assert!(std::mem::size_of::<NMCUSTOMDRAW>() == 80);
+
+// --- SHFileOperationW (4.3: 重复文件移入回收站, 可恢复) ---
+pub const FO_DELETE: u32 = 0x3;
+pub const FOF_NOCONFIRMATION: u16 = 0x0010; // 已有二次确认, 跳过系统再确认
+pub const FOF_ALLOWUNDO: u16 = 0x0040; // 送回收站 (可恢复)
+pub const FOF_NOERRORUI: u16 = 0x0400;
+
+#[repr(C)]
+pub struct SHFILEOPSTRUCTW {
+    pub hwnd: isize,
+    pub wFunc: u32,
+    pub pFrom: *const u16,
+    pub pTo: *const u16,
+    pub fFlags: u16,
+    pub fAnyOperationsAborted: BOOL,
+    pub hNameMappings: *mut core::ffi::c_void,
+    pub lpszProgressTitle: *const u16,
+}
 
 // --- FormatMessage (系统错误 → 文本) ---
 pub const FORMAT_MESSAGE_FROM_HMODULE: DWORD = 0x0000_0800;

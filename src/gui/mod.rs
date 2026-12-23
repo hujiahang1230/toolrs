@@ -21,6 +21,7 @@ mod page_errcode;
 mod page_hosts;
 mod page_shutdown;
 mod page_du;
+mod page_dup;
 mod page_sys;
 mod page_texttool;
 
@@ -44,10 +45,11 @@ const NAV_W: i32 = 112;
 const NAV_H: i32 = 26; // v0.2: 14→19 项, 压缩高度
 const NAV_GAP: i32 = 4;
 
-const NAV_LABELS: [&str; 20] = [
+const NAV_LABELS: [&str; 21] = [
     "系统", "进程", "服务", "网络", "注册表", "截图", "文件", "启动项", "已安装", "网络工具", "文件搜索", "用户账户",
     "隐私清理", "帮助", "错误代码", "文本工具", "剪贴板", "Hosts规则", "定时关机",
     "占用分析",
+    "重复查找",
 ];
 
 const ID_NAV_BASE: u32 = 100;
@@ -184,6 +186,14 @@ const ID_DU_RUN: i32 = 361;
 const ID_DU_BROWSE: i32 = 362;
 const ID_DU_TREE: i32 = 363;
 const ID_DU_EXPORT: i32 = 364;
+
+// 重复查找页 (4.3) — 370 段
+const ID_DP_DIR: i32 = 370;
+const ID_DP_RUN: i32 = 371;
+const ID_DP_BROWSE: i32 = 372;
+const ID_DP_LV: i32 = 373;
+const ID_DP_KEEP: i32 = 374;
+const ID_DP_DEL: i32 = 375;
 const ID_MENU_COPY_TSV: i32 = 350; // 导出菜单: 复制
 const ID_MENU_SAVE_CSV: i32 = 351; // 导出菜单: 另存 CSV
 // 列表视图
@@ -227,6 +237,7 @@ pub struct App {
     hosts: page_hosts::Page,
     shutdown: page_shutdown::Page,
     du: page_du::Page,
+    dup: page_dup::Page,
 }
 
 impl App {
@@ -279,6 +290,7 @@ impl App {
             hosts: page_hosts::Page::create(main),
             shutdown: page_shutdown::Page::create(main),
             du: page_du::Page::create(main),
+            dup: page_dup::Page::create(main),
         };
         app.tasks.bind_status(lbl_status);
         unsafe { ffi::AddClipboardFormatListener(main) }; // 3.9: WM_CLIPBOARDUPDATE
@@ -318,7 +330,7 @@ impl App {
         }
     }
 
-    fn page_ctrls(&self) -> [&Vec<isize>; 20] {
+    fn page_ctrls(&self) -> [&Vec<isize>; 21] {
         [
             &self.sys.ctrls,
             &self.ps.ctrls,
@@ -340,6 +352,7 @@ impl App {
             &self.hosts.ctrls,
             &self.shutdown.ctrls,
             &self.du.ctrls,
+            &self.dup.ctrls,
         ]
     }
 
@@ -366,7 +379,7 @@ impl App {
             11 => self.users.refresh(),
             16 => self.cliphist.refresh(),
             17 => self.hosts.refresh(),
-            9 | 10 | 12 | 13 | 14 | 15 | 18 | 19 => {}
+            9 | 10 | 12 | 13 | 14 | 15 | 18 | 19 | 20 => {}
             _ => {}
         }
     }
@@ -388,6 +401,7 @@ impl App {
             task::Outcome::FindBig(res) => self.finder.on_find_big(res),
             task::Outcome::FindName(res) => self.finder.on_find_name(res),
             task::Outcome::Du(res) => self.du.on_du(res),
+            task::Outcome::Dup(res) => self.dup.on_dup(res),
         };
         self.tasks.finish();
         if let Some(s) = summary {
@@ -448,6 +462,11 @@ impl App {
             ID_DU_RUN => self.du.run(&self.tasks),
             ID_DU_BROWSE => self.du.browse(),
             ID_DU_EXPORT => self.du.export(),
+
+            ID_DP_RUN => self.dup.run(&self.tasks),
+            ID_DP_BROWSE => self.dup.browse(),
+            ID_DP_KEEP => self.dup.keep_one(),
+            ID_DP_DEL => self.dup.del_checked(),
 
             ID_SYS_REFRESH => self.sys.refresh(),
             ID_PS_REFRESH => self.ps.refresh(),
