@@ -36,11 +36,14 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          # 调试: 源文件 EOL 证据 (CRLF 行数)
+          CR=$(grep -c $'\r' src/tools/hosts.rs || true)
+          echo "::notice::hosts.rs 含 CR 的行数 = $CR (0 = 纯 LF)"
           cargo test --release -- --nocapture 2>&1 | tee test-output.txt || {
             echo "::group::失败摘要"
-            grep -E "panicked|FAILED|^error|failures:|test result" test-output.txt | head -60
+            grep -E "panicked|FAILED|^error|failures:|test result|left:|right:|assertion" test-output.txt | head -80
             echo "::endgroup::"
-            grep -E "panicked|FAILED|^error" test-output.txt | head -30 | sed "s/^/::error::/"
+            grep -E "panicked|FAILED|^error|left:|right:|assertion" test-output.txt | head -40 | sed "s/^/::error::/"
             exit 1
           }
 
