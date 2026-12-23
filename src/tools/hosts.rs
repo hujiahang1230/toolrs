@@ -105,10 +105,11 @@ pub fn render(entries: &[Entry]) -> String {
         }
         let body = e.raw.trim_start();
         let body = body.trim_start_matches('#');
-        let body = body.trim_start(); // 原 # 后可能有空格 — 规则行重排为标准形式
-        // 保留原行的注释尾缀 (行内 # 之后)
+        let body = body.trim_start();
         if e.enabled {
             out.push_str(body);
+        } else if e.raw.trim_start().starts_with('#') {
+            out.push_str(&e.raw); // 原样保留 (含 "# " 等原始间距 — 往返一致)
         } else {
             out.push('#');
             out.push_str(body);
