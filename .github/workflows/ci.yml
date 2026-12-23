@@ -33,7 +33,16 @@ jobs:
           rustc -V && cargo -V
 
       - name: 运行单元测试
-        run: cargo test --release
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --release -- --nocapture 2>&1 | tee test-output.txt || {
+            echo "::group::失败摘要"
+            grep -E "panicked|FAILED|^error|failures:|test result" test-output.txt | head -60
+            echo "::endgroup::"
+            grep -E "panicked|FAILED|^error" test-output.txt | head -30 | sed "s/^/::error::/"
+            exit 1
+          }
 
   build:
     name: Release 构建 + PE 校验
