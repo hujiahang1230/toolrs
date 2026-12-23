@@ -3,10 +3,18 @@
 use crate::ffi;
 use crate::util::last_error;
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
-/// Ping 主机 count 次 (超时 timeout_ms 毫秒), 返回逐行结果与统计
-pub fn ping(host: &str, count: u32, timeout_ms: u32) -> Result<Vec<String>, String> {
+/// Ping 主机 count 次 (超时 timeout_ms 毫秒)。
+/// 返回 (逐行结果, 是否被取消); 取消时保留已产生的部分结果。
+pub fn ping(
+    host: &str,
+    count: u32,
+    timeout_ms: u32,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(String),
+) -> Result<(Vec<String>, bool), String> {
     if count == 0 || count > 10 {
         return Err("次数需在 1-10 之间".into());
     }
@@ -37,7 +45,13 @@ pub fn ping(host: &str, count: u32, timeout_ms: u32) -> Result<Vec<String>, Stri
     lines.push(format!("正在 Ping {host} [{ip_dotted}] 具有 32 字节的数据:"));
 
     let mut rtts: Vec<u32> = Vec::new();
+    let mut cancelled = false;
     for i in 0..count {
+        if cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
+        progress(format!("Ping 第 {}/{} 次 ({ip_dotted})", i + 1, count));
         let st = unsafe {
             ffi::IcmpSendEcho(
                 h,
@@ -68,7 +82,19 @@ pub fn ping(host: &str, count: u32, timeout_ms: u32) -> Result<Vec<String>, Stri
             }
         }
         if i + 1 < count {
-            std::thread::sleep(Duration::from_millis(1000));
+            // 1s 间隔拆成 100ms 片, 取消可即时响应
+            let deadline = Instant::now() + Duration::from_millis(1000);
+            while Instant::now() < deadline {
+                if cancel.load(Ordering::SeqCst) {
+                    cancelled = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if cancelled {
+                lines.push("已取消 (保留部分结果)".into());
+                break;
+            }
         }
     }
     unsafe { ffi::IcmpCloseHandle(h) };
@@ -89,5 +115,5 @@ pub fn ping(host: &str, count: u32, timeout_ms: u32) -> Result<Vec<String>, Stri
             "往返行程的估计时间(毫秒): 最短 = {min}, 平均 = {avg}, 最长 = {max}"
         ));
     }
-    Ok(lines)
+    Ok((lines, cancelled))
 }

@@ -1,6 +1,7 @@
 //! 页面11：文件搜索 (大文件 / 按文件名)
 
 use super::ctl;
+use super::task::{Outcome, Runner};
 use crate::ffi;
 use crate::tools::find;
 use crate::util::{human_size, wide, wbuf};
@@ -11,6 +12,8 @@ pub struct Page {
     edit_mb: isize,
     edit_limit: isize,
     edit_pattern: isize,
+    btn_big: isize,
+    btn_name: isize,
     lv_big: isize,
     lv_found: isize,
     main: isize,
@@ -76,6 +79,8 @@ impl Page {
             edit_mb,
             edit_limit,
             edit_pattern,
+            btn_big,
+            btn_name,
             lv_big,
             lv_found,
             main: m,
@@ -121,49 +126,102 @@ impl Page {
         }
     }
 
-    pub fn search_big(&mut self) {
+    /// 搜索大文件 (2.1 迁移: 工作线程 + 可取消 + 进度; 2.5 扫描约定)
+    pub fn search_big(&mut self, tasks: &Runner) {
         let dir = self.dir();
         let mb: u64 = ctl::get_text(&self.edit_mb).trim().parse().unwrap_or(100);
         let limit: usize = ctl::get_text(&self.edit_limit).trim().parse().unwrap_or(500);
         let limit = limit.clamp(1, 5000);
-        match find::find_large(&dir, mb.saturating_mul(1024 * 1024), limit) {
-            Ok(rows) => {
+        let btn = self.btn_big;
+        ctl::lv_clear(self.lv_big);
+        self.big_paths.clear();
+        tasks.start(btn, "正在扫描大文件…", move |cancel, tx| {
+            let r = find::find_large(
+                &dir,
+                mb.saturating_mul(1024 * 1024),
+                limit,
+                &cancel,
+                &mut |s| tx.report(s),
+            );
+            tx.finish(Outcome::FindBig(r));
+        });
+    }
+
+    /// 大文件搜索完成 (UI 线程, 当前代) → 汇总文案给侧栏状态
+    pub fn on_find_big(&mut self, res: Result<find::FindOut, String>) -> Option<String> {
+        match res {
+            Ok(out) => {
                 ctl::lv_clear(self.lv_big);
                 self.big_paths.clear();
-                for (path, size) in rows {
-                    ctl::lv_add_row(self.lv_big, &[path.clone(), human_size(size)]);
-                    self.big_paths.push(path);
+                for (path, size) in &out.files {
+                    ctl::lv_add_row(self.lv_big, &[path.clone(), human_size(*size)]);
+                    self.big_paths.push(path.clone());
                 }
-                if self.big_paths.is_empty() {
-                    ctl::info(self.main, "没有找到符合条件的大文件");
-                }
+                Some(Self::summary("大文件", &out))
             }
-            Err(e) => ctl::error(self.main, &e),
+            Err(e) => {
+                ctl::error(self.main, &e);
+                None
+            }
         }
     }
 
-    pub fn search_name(&mut self) {
+    /// 按文件名搜索 (2.1 迁移)
+    pub fn search_name(&mut self, tasks: &Runner) {
         let dir = self.dir();
         let pat = ctl::get_text(&self.edit_pattern);
-        let pat = pat.trim();
+        let pat = pat.trim().to_string();
         if pat.is_empty() {
             ctl::info(self.main, "请输入文件名关键字");
             return;
         }
-        match find::search_files(&dir, pat, 1000) {
-            Ok(rows) => {
+        let btn = self.btn_name;
+        ctl::lv_clear(self.lv_found);
+        self.found_paths.clear();
+        tasks.start(btn, "正在搜索文件…", move |cancel, tx| {
+            let r = find::search_files(&dir, &pat, 1000, &cancel, &mut |s| tx.report(s));
+            tx.finish(Outcome::FindName(r));
+        });
+    }
+
+    pub fn on_find_name(&mut self, res: Result<find::FindOut, String>) -> Option<String> {
+        match res {
+            Ok(out) => {
                 ctl::lv_clear(self.lv_found);
                 self.found_paths.clear();
-                for (path, size) in rows {
-                    ctl::lv_add_row(self.lv_found, &[path.clone(), human_size(size)]);
-                    self.found_paths.push(path);
+                for (path, size) in &out.files {
+                    ctl::lv_add_row(self.lv_found, &[path.clone(), human_size(*size)]);
+                    self.found_paths.push(path.clone());
                 }
-                if self.found_paths.is_empty() {
-                    ctl::info(self.main, "没有找到匹配的文件");
-                }
+                Some(Self::summary("文件名搜索", &out))
             }
-            Err(e) => ctl::error(self.main, &e),
+            Err(e) => {
+                ctl::error(self.main, &e);
+                None
+            }
         }
+    }
+
+    /// 扫描汇总 (2.5: 计数齐全不静默)
+    fn summary(what: &str, out: &find::FindOut) -> String {
+        let mut s = format!(
+            "{what}: {} 项 (访问 {})",
+            out.hits(),
+            out.visited
+        );
+        if out.cloud > 0 {
+            s.push_str(&format!(", 云占位跳过 {}", out.cloud));
+        }
+        if out.reparse > 0 {
+            s.push_str(&format!(", reparse 跳过 {}", out.reparse));
+        }
+        if out.denied > 0 {
+            s.push_str(&format!(", 不可访问 {}", out.denied));
+        }
+        if out.cancelled {
+            s.push_str(" [已取消, 部分结果]");
+        }
+        s
     }
 
     /// 双击大文件列表 → 打开资源管理器并选中该文件

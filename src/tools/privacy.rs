@@ -278,15 +278,17 @@ fn clipboard_available() -> Result<usize, String> {
 }
 
 fn clean_clipboard() -> Result<(), String> {
+    // 3.9 联动: 清空剪贴板时, ToolRS 的内存历史同清 (隐私红线)
+    crate::tools::cliphist::clear_and_empty();
     if unsafe { ffi::OpenClipboard(0) } == 0 {
-        return Err("剪贴板被其他程序占用".into());
+        return Err("剪贴板被其他程序占用 (历史已清)".into());
     }
     let ok = unsafe { ffi::EmptyClipboard() } != 0;
     unsafe { ffi::CloseClipboard() };
     if ok {
         Ok(())
     } else {
-        Err("清空剪贴板失败".into())
+        Err("清空剪贴板失败 (历史已清)".into())
     }
 }
 

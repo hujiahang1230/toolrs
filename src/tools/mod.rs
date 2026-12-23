@@ -1,3 +1,9 @@
+pub mod cliphist; // 3.9 剪贴板历史 (仅内存)
+pub mod errcode; // 3.7 错误代码查询
+pub mod shutdown; // 3.11 定时关机/重启
+pub mod texttool; // 3.8 文本工具
+pub mod log; // 2.3 运行日志
+pub mod admin; // 2.2/3.5 提权检测与重启
 pub mod apps;
 pub mod browsext;
 pub mod disk;

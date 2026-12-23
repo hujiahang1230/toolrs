@@ -1,7 +1,8 @@
 //! 页面3：网络 (netstat — 适配器 / TCP 表 / 端口探测)
 
 use super::ctl;
-use crate::tools::{net, netstat, port};
+use super::task::{Outcome, Runner};
+use crate::tools::{net, netstat};
 
 pub struct Page {
     pub ctrls: Vec<isize>,
@@ -9,6 +10,7 @@ pub struct Page {
     lv_tcp: isize,
     edit_host: isize,
     edit_port: isize,
+    btn_probe: isize,
     lbl_probe: isize,
     main: isize,
 }
@@ -72,6 +74,7 @@ impl Page {
             lv_tcp,
             edit_host,
             edit_port,
+            btn_probe,
             lbl_probe,
             main: m,
         }
@@ -111,15 +114,16 @@ impl Page {
         }
     }
 
-    pub fn probe(&self) {
+    /// 端口探测 (2.1 首批迁移: 工作线程 + 可取消 + 进度)
+    pub fn probe(&self, tasks: &Runner) {
         let host = ctl::get_text(self.edit_host);
-        let host = host.trim();
+        let host = host.trim().to_string();
         if host.is_empty() {
             ctl::info(self.main, "请输入主机 (IP 或域名)");
             return;
         }
         let port_str = ctl::get_text(self.edit_port);
-        let port_str = port_str.trim();
+        let port_str = port_str.trim().to_string();
         if port_str.is_empty() {
             ctl::info(self.main, "请输入端口号 (1-65535)");
             return;
@@ -131,9 +135,26 @@ impl Page {
                 return;
             }
         };
-        match port::probe(host, p) {
+        let btn = self.btn_probe;
+        ctl::set_text(&self.lbl_probe, "探测中…");
+        tasks.start(btn, "正在探测端口…", move |cancel, tx| {
+            let r = crate::tools::port::probe(&host, p, &cancel, &mut |s| tx.report(s));
+            let out = match r {
+                Ok((lines, c)) => (Ok(lines), c),
+                Err(e) => (Err(e), false),
+            };
+            tx.finish(Outcome::Port(out.0, out.1));
+        });
+    }
+
+    /// 探测完成回调 (UI 线程, 当前代)
+    pub fn on_probe(&self, res: Result<Vec<String>, String>, cancelled: bool) {
+        match res {
             Ok(lines) => {
-                if lines.len() == 1 {
+                if cancelled {
+                    ctl::set_text(&self.lbl_probe, "已取消 (部分结果见详情)");
+                    ctl::info(self.main, &lines.join("\n"));
+                } else if lines.len() == 1 {
                     ctl::set_text(&self.lbl_probe, &lines[0]);
                 } else {
                     ctl::set_text(&self.lbl_probe, "完成 (多地址结果见详情)");

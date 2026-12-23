@@ -1,11 +1,13 @@
 //! 页面10：网络工具 (Ping / DNS 记录查询)
 
 use super::ctl;
-use crate::tools::{dns, ping};
+use super::task::{Outcome, Runner};
+use crate::tools::dns;
 
 pub struct Page {
     pub ctrls: Vec<isize>,
     edit_host: isize,
+    btn_ping: isize,
     edit_pingout: isize,
     edit_domain: isize,
     combo_type: isize,
@@ -61,6 +63,7 @@ impl Page {
         Self {
             ctrls,
             edit_host,
+            btn_ping,
             edit_pingout,
             edit_domain,
             combo_type,
@@ -69,15 +72,38 @@ impl Page {
         }
     }
 
-    pub fn do_ping(&self) {
+    /// 开始 Ping (2.1 首批迁移: 工作线程 + 可取消 + 进度)
+    pub fn do_ping(&self, tasks: &Runner) {
         let host = ctl::get_text(&self.edit_host);
-        let host = host.trim();
+        let host = host.trim().to_string();
         if host.is_empty() {
             ctl::info(self.main, "请输入要 Ping 的主机名或 IP");
             return;
         }
-        match ping::ping(host, 4, 1000) {
-            Ok(lines) => ctl::set_text(&self.edit_pingout, &lines.join("\r\n")),
+        let main = self.main;
+        let btn = self.btn_ping;
+        ctl::set_text(&self.edit_pingout, "正在 Ping… (结果将逐条返回, 可随时取消)");
+        tasks.start(btn, "正在 Ping…", move |cancel, tx| {
+            let r = crate::tools::ping::ping(&host, 4, 1000, &cancel, &mut |s| tx.report(s));
+            let out = match r {
+                Ok((lines, c)) => (Ok(lines), c),
+                Err(e) => (Err(e), false),
+            };
+            tx.finish(Outcome::Ping(out.0, out.1));
+            let _ = main;
+        });
+    }
+
+    /// Ping 完成回调 (UI 线程, 当前代)
+    pub fn on_ping(&self, res: Result<Vec<String>, String>, cancelled: bool) {
+        match res {
+            Ok(lines) => {
+                let mut text = lines.join("\r\n");
+                if cancelled {
+                    text.push_str("\r\n[已取消 — 结果为部分输出]");
+                }
+                ctl::set_text(&self.edit_pingout, &text);
+            }
             Err(e) => ctl::error(self.main, &format!("Ping 失败: {e}")),
         }
     }

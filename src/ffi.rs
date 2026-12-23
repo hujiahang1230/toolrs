@@ -17,6 +17,7 @@ pub type ULONG = u32;
 pub type WORD = u16;
 pub type BYTE = u8;
 pub type WCHAR = u16;
+pub type CHAR = i8;
 pub type HANDLE = isize;
 pub type HKEY = isize;
 pub type SC_HANDLE = isize;
@@ -907,6 +908,8 @@ pub const SW_SHOWNORMAL: i32 = 1;
 // —— 按钮 / 复选 ——
 pub const BS_PUSHBUTTON: DWORD = 0x0000_0000;
 pub const BS_AUTOCHECKBOX: DWORD = 0x0000_0003;
+pub const BS_AUTORADIOBUTTON: DWORD = 0x0000_0009;
+pub const WS_GROUP: DWORD = 0x0002_0000;
 pub const BS_GROUPBOX: DWORD = 0x0000_0007;
 pub const BM_GETCHECK: u32 = 0x00F0;
 pub const BM_SETCHECK: u32 = 0x00F1;
@@ -1511,3 +1514,143 @@ const _: () = {
     assert!(std::mem::size_of::<LOCALGROUP_INFO_1>() == 16);
     assert!(std::mem::size_of::<LOCALGROUP_MEMBERS_INFO_3>() == 8);
 };
+
+// ===========================================================================
+// v0.2 追加绑定: 线程消息 / 提权 / 定时器 / 剪贴板监听 / 弹出菜单 / 格式化错误
+// ===========================================================================
+
+// --- 自定义窗口消息 (WM_APP+N) ---
+pub const WM_APP: u32 = 0x8000;
+pub const WM_APP_TASK_DONE: u32 = WM_APP + 1; // 工作线程结果 (lparam = Box<Done>)
+pub const WM_APP_TASK_PROGRESS: u32 = WM_APP + 2; // 进度 (wparam=gen, lparam = Box<Progress>)
+pub const WM_TIMER: u32 = 0x0113;
+pub const WM_CLIPBOARDUPDATE: u32 = 0x031D;
+
+// --- 定时器 ---
+// --- 进程/令牌 (提权检测) ---
+pub const TOKEN_QUERY: u32 = 0x0008;
+pub const TOKEN_ADJUST_PRIVILEGES: u32 = 0x0020;
+pub const TokenElevation: u32 = 20;
+pub const SE_PRIVILEGE_ENABLED: u32 = 0x0000_0002;
+pub const ERROR_NOT_ALL_ASSIGNED: u32 = 1300;
+pub const ERROR_CANCELLED: u32 = 1223;
+pub const ERROR_ACCESS_DENIED: u32 = 5;
+pub const ERROR_SHARING_VIOLATION: u32 = 32;
+
+#[repr(C)]
+pub struct LUID {
+    pub LowPart: u32,
+    pub HighPart: i32,
+}
+#[repr(C)]
+pub struct LUID_AND_ATTRIBUTES {
+    pub Luid: LUID,
+    pub Attributes: u32,
+}
+#[repr(C)]
+pub struct TOKEN_PRIVILEGES {
+    pub PrivilegeCount: u32,
+    pub Privileges: LUID_AND_ATTRIBUTES,
+}
+#[repr(C)]
+pub struct TOKEN_ELEVATION {
+    pub TokenIsElevated: u32,
+}
+const _: () = assert!(std::mem::size_of::<TOKEN_PRIVILEGES>() == 16);
+const _: () = assert!(std::mem::size_of::<TOKEN_ELEVATION>() == 4);
+
+// --- 关机/重启 (ExitWindowsEx) ---
+pub const EWX_SHUTDOWN: u32 = 0x0000_0001;
+pub const EWX_REBOOT: u32 = 0x0000_0002;
+pub const EWX_FORCE: u32 = 0x0000_0004;
+pub const EWX_FORCEIFHUNG: u32 = 0x0000_0010;
+
+// --- 剪贴板 ---
+pub const CF_UNICODETEXT: u32 = 13;
+
+// --- 弹出菜单 / 消息 (结果导出右键) ---
+pub const MF_STRING: u32 = 0x0000_0000;
+pub const MF_SEPARATOR: u32 = 0x0000_0800;
+pub const MF_DISABLED: u32 = 0x0000_0002;
+pub const MF_GRAYED: u32 = 0x0000_0001;
+pub const TPM_RETURNCMD: u32 = 0x0100;
+pub const TPM_RIGHTBUTTON: u32 = 0x0002;
+pub const NM_RCLICK: i32 = -5;
+pub const IDI_SHIELD_RES: usize = 32517;
+pub const BM_SETIMAGE: u32 = 0x00F7;
+pub const IMAGE_ICON: u32 = 1;
+pub const SS_ICON: u32 = 0x0000_0003;
+
+// --- FormatMessage (系统错误 → 文本) ---
+pub const FORMAT_MESSAGE_FROM_HMODULE: DWORD = 0x0000_0800;
+pub const FORMAT_MESSAGE_ARGUMENT_ARRAY: DWORD = 0x0000_2000;
+
+// --- 文件属性 ---
+pub const INVALID_FILE_ATTRIBUTES: DWORD = 0xFFFF_FFFF;
+
+extern "system" {
+    pub fn GetFileAttributesW(lpFileName: *const WCHAR) -> DWORD;
+}
+
+// --- 文件扫描约定 (云占位属性) ---
+pub const FILE_ATTRIBUTE_OFFLINE: DWORD = 0x0000_1000;
+pub const FILE_ATTRIBUTE_ARCHIVE: DWORD = 0x0000_0020;
+pub const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: DWORD = 0x0400_0000;
+
+pub type BCRYPT_ALG_HANDLE = *mut std::ffi::c_void;
+
+pub const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+
+#[link(name = "bcrypt")]
+extern "system" {
+    pub fn GetProcAddress(hModule: HANDLE, lpProcName: *const CHAR) -> *const std::ffi::c_void;
+    pub fn GetDlgItem(hDlg: isize, nIDDlgItem: i32) -> HANDLE;
+
+    pub fn BCryptOpenAlgorithmProvider(
+        phAlgorithm: *mut BCRYPT_ALG_HANDLE,
+        pszAlgId: *const WCHAR,
+        pszImplementation: *const WCHAR,
+        dwFlags: u32,
+    ) -> i32; // NTSTATUS
+    pub fn BCryptGenRandom(
+        hAlgorithm: BCRYPT_ALG_HANDLE,
+        pbBuffer: *mut u8,
+        cbBuffer: ULONG,
+        dwFlags: u32,
+    ) -> i32;
+    pub fn BCryptCloseAlgorithmProvider(hAlgorithm: BCRYPT_ALG_HANDLE, dwFlags: u32) -> i32;
+}
+
+extern "system" {
+    pub fn PostMessageW(hWnd: isize, Msg: u32, wParam: usize, lParam: isize) -> BOOL;
+    pub fn SetTimer(hWnd: isize, nIDEvent: usize, uElapse: u32, lpTimerFunc: isize) -> usize;
+    pub fn KillTimer(hWnd: isize, nIDEvent: usize) -> BOOL;
+
+    pub fn GetCurrentProcess() -> HANDLE;
+    pub fn OpenProcessToken(ProcessHandle: HANDLE, DesiredAccess: u32, TokenHandle: *mut HANDLE) -> BOOL;
+    pub fn GetTokenInformation(TokenHandle: HANDLE, TokenInformationClass: u32, TokenInformation: *mut c_void, TokenInformationLength: u32, ReturnLength: *mut u32) -> BOOL;
+    pub fn LookupPrivilegeNameW(lpSystemName: *const WCHAR, lpLuid: *const LUID, lpName: *mut WCHAR, cchName: *mut u32) -> BOOL;
+    pub fn LookupPrivilegeValueW(lpSystemName: *const WCHAR, lpName: *const WCHAR, lpLuid: *mut LUID) -> BOOL;
+    pub fn AdjustTokenPrivileges(TokenHandle: HANDLE, DisableAllPrivileges: BOOL, NewState: *const TOKEN_PRIVILEGES, BufferLength: u32, PreviousState: *mut TOKEN_PRIVILEGES, ReturnLength: *mut u32) -> BOOL;
+
+    pub fn ExitWindowsEx(uFlags: u32, dwReason: u32) -> BOOL;
+    pub fn AbortSystemShutdownW(lpMachineName: *const WCHAR) -> BOOL;
+
+    pub fn AddClipboardFormatListener(hwnd: isize) -> BOOL;
+    pub fn RemoveClipboardFormatListener(hwnd: isize) -> BOOL;
+    pub fn GetClipboardData(uFormat: u32) -> HANDLE;
+    pub fn RegisterClipboardFormatW(lpszFormat: *const WCHAR) -> u32;
+    pub fn EnumClipboardFormats(format: u32) -> u32;
+    pub fn GetClipboardFormatNameW(format: u32, lpszFormatName: *mut WCHAR, cchMaxCount: u32) -> i32;
+    pub fn CountClipboardFormats() -> i32;
+
+    pub fn CreatePopupMenu() -> HANDLE;
+    pub fn AppendMenuW(hMenu: HANDLE, uFlags: u32, uIDNewItem: usize, lpNewItem: *const WCHAR) -> BOOL;
+    pub fn DestroyMenu(hMenu: HANDLE) -> BOOL;
+    pub fn TrackPopupMenu(hMenu: HANDLE, uFlags: u32, x: i32, y: i32, nReserved: i32, hWnd: isize, prcRect: *const RECT) -> u32;
+    pub fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
+    pub fn GetDlgCtrlID(hwnd: isize) -> i32;
+
+    pub fn LoadLibraryW(lpLibFileName: *const WCHAR) -> HANDLE;
+    pub fn FreeLibrary(hLibModule: HANDLE) -> BOOL;
+}

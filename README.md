@@ -30,7 +30,7 @@
 
 ## 界面与功能
 
-主窗口客户区固定 **1040×700**（不可缩放）：左侧为 14 个导航按钮，右侧为对应页面；
+主窗口客户区固定 **1040×700**（不可缩放）：左侧为 19 个导航按钮，右侧为对应页面；
 切换页面即隐藏/显示该页控件，进入时自动刷新数据。
 
 | 页面 | 功能 |
@@ -49,8 +49,22 @@
 | **用户账户** | 本地用户列表（账户/状态/描述）；新建用户、禁用/启用、修改密码、删除账户（`NetUser*`，内置账户保护）；本地组成员管理：查询组成员、加入成员（用户名或 `域\用户名`）、移除成员（`NetLocalGroup*`，需管理员） |
 | **隐私清理** | 10 类痕迹勾选清理：最近文档、运行对话框历史、地址栏、文件打开/保存对话框历史、剪贴板、临时 Internet 文件、系统临时文件、回收站（`SHEmptyRecycleBinW`）、任务栏跳转列表、DNS 缓存（`DnsFlushResolverCache`）；可先「扫描所选」估算条目/体积，清理二次确认后逐项报告结果 |
 | **帮助** | 中文功能说明与使用提示 |
+| **错误代码** | 输入十进制 / `0x` 十六进制错误码；`0x8007xxxx` 自动剥低 16 位按 Win32 查询，NTSTATUS 经 `ntdll!RtlNtStatusToDosError` 转换（**待真机实测**）；常见代码中文小表优先 |
+| **文本工具** | 文本 SHA-256（UTF-8）、Base64 编码/解码（手写 RFC 4648，单测覆盖）、UUID v4、密码生成；随机源一律 `BCryptGenRandom` + 拒绝采样（模 256 无偏），密码不落盘、不进日志 |
+| **剪贴板** | 仅内存历史：50 条 × 4KB 文本，进程退出即消失；自动跳过排除格式（`ExcludeClipboardContentFromMonitorProcessing` → `Clipboard Viewer Ignore` → `CanIncludeInClipboardHistory=0`，固定顺序）；双击复制回剪贴板；「清空剪贴板+历史」离开前彻底清除 |
+| **Hosts 规则** | 可视化启停（行首 `#`）、新增/删除、分组 `# [group:名称]`；**保留原始行与注释**；保存需管理员（非提权时按钮置灰），成功后 `DnsFlushResolverCache`；失败提示 Defender `HostsFileHijack` 规则拦截排查 |
+| **定时关机** | 关机/重启倒计时；**自行每秒计时**，取消 = 停自己的计时器（无系统任务残留）；触发前 `AdjustTokenPrivileges(SeShutdownPrivilege)`；有进行中的扫描任务先询问；默认 `EWX_FORCEIFHUNG`，`EWX_FORCE` 需显式勾选 |
 
 通用交互约定：
+
+- **长操作三件套**：Ping / 端口探测 / 文件搜索在工作线程执行（`WM_APP_TASK_DONE`/`PROGRESS`
+  回传、代数 ID 丢弃旧结果、`Arc<AtomicBool>` 取消、进度节流 ≤10 次/秒、关窗先停线程）。
+- **结果导出**：任意列表 **右键** → 复制为 TSV / 另存为 CSV（UTF-8 BOM，Excel 友好）——
+  一次开发，全部列表页受益。
+- **提权按需**：进程保持 `asInvoker`；侧栏「以管理员运行」经 UAC `runas` 重启；
+  需要管理员的按钮（服务启停 / 用户增删改 / Hosts 保存）在非提权状态下置灰。
+- **运行日志**：`%TEMP%\toolrs\log.txt`，1MB 轮转；报错弹窗与 panic 同步写日志；
+  不记录剪贴板内容 / 密码 / hosts 内容，路径中的用户名脱敏为 `C:\Users\*`。
 
 - 所有错误以 **MessageBox 对话框** 提示，不会闪退；panic 也被捕获为错误对话框。
 - 注册表新建值、等输入场景使用**模态对话框**（主窗禁用，直到关闭）。
@@ -211,7 +225,7 @@ cargo test --release --target .cargo/x86_64-pc-windows-gnu.json \
     -Zbuild-std=std,panic_abort -Zjson-target-spec
 ```
 
-单元测试共 **29 个**（`cargo test --no-run` 编译通过），覆盖：
+单元测试共 **66 个**（`cargo test --no-run` 交叉链接通过；CI 在 Windows 真机执行全绿），覆盖：
 
 - **PNG/DEFLATE**（7 个）：CRC-32、Adler-32 已知答案；块结构校验；
   deflate↔自研解码器往返（伪随机 / 重复文本 / 0~65536 字节边界）；
@@ -228,10 +242,41 @@ cargo test --release --target .cargo/x86_64-pc-windows-gnu.json \
 - **浏览器扩展**（2 个）：`manifest.json` 名称/版本提取（含转义）、
   语义化版本排序选最高版。
 - **本地用户**（2 个）：账户 flags→状态文本、NetAPI 错误码中文映射。
+- **v0.2 新增**（37 个）：Base64 RFC4648 已知答案与往返/拒绝、UUID v4 版本位与变体位、
+  拒绝采样无偏性、密码字符集约束；文件通配符匹配、云占位属性判定、`\\?\` 前缀剥离；
+  Hosts 解析/渲染往返与启停、分组继承；排除格式固定顺序（含"存在但读不出→排除"）、
+  历史 50 条上限与去重；日志路径用户名脱敏与 1MB 轮转阈值、日期换算；
+  定时关机标志位（默认 FORCEIFHUNG / FORCE 需明示）、倒计时饱和、`mm:ss`；
+  错误码输入解析、HRESULT 低 16 位剥离、类别判定；TSV/CSV 转义。
 
 本沙箱无法直接运行 Windows exe，测试以等价独立编译在 Linux 侧全部通过；
 PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/UI/噪声/重复/1920×1080
 桌面模拟，解压后像素与源数据逐字节一致）。
+
+## 持续集成（CI）
+
+`.github/workflows/ci.yml`（自拟，零第三方 Action 依赖，仅 `actions/checkout` + `actions/upload-artifact`）：
+
+1. **test**（`windows-latest`，GNU 工具链原生）：`cargo test` 在真机运行全部单元测试——
+   首次获得"CI 测试全绿"的真机验证（沙箱只能交叉链接）。
+2. **build**（依赖 test）：`cargo build --release` → PowerShell 校验 PE 头
+   `e_lfanew → OptionalHeader.Subsystem == 2 (GUI)` → 生成 `SHA256SUMS` → 上传 artifact。
+3. **release**：推送 `v*` tag 时创建 GitHub Release 并附 `toolrs.exe` + `SHA256SUMS`。
+
+普通环境（无沙箱）构建即 `cargo build --release` 即可（零依赖）；沙箱构建走
+`sandbox.config.toml` + `./build.sh`（见上文[构建](#构建)）。
+
+## 未验证标注（诚实清单）
+
+以下项**未在真机执行过**，按"未验证即标注"原则列在此处，由 CI / 首次 Windows 运行补验：
+
+- **NTSTATUS 错误码路径**：`ntdll!RtlNtStatusToDosError` 经 `GetProcAddress` 动态解析，
+  沙箱无法运行 exe → 单测只覆盖参数剥离逻辑，文本输出待 Windows 实测。
+- **`synchronization.dll` 占位**：仅用于链接通过（`thread::park`/`mpsc` 阻塞路径未被
+  本程序使用）；若未来引入上述阻塞原语需替换为真 DLL。
+- **提权/关机/剪贴板监听的运行时行为**：`runas` 重启、`ExitWindowsExW` 触发、
+  `AddClipboardFormatListener` 回调均只能在 Windows 验证。
+- **Defender `HostsFileHijack`**：仅按规则名提示排查路径，未复现拦截场景。
 
 ## 兼容性与权限
 
@@ -240,7 +285,9 @@ PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/
 - **运行形态**：PE 子系统 = Windows，双击直接运行，无控制台窗口；
   内部错误经 panic 钩子转为 MessageBox，不会静默闪退。
 - **需要管理员权限**的操作：启动/停止服务、写入 HKLM 等受保护注册表位置、
-  结束他人拥有的进程。
+  结束他人拥有的进程、写入 Hosts、新增/删除本地用户。
+  程序本身 **不常驻提权**（保持 `asInvoker`，双击不弹 UAC）；上述操作在非提权时
+  按钮置灰，可通过侧栏「以管理员运行」经 UAC 重启后再操作（重启前提示未保存状态将丢失）。
 
 ## 许可证
 
