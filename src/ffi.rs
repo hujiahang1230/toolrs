@@ -390,6 +390,11 @@ extern "system" {
     pub fn GetSystemInfo(lpSystemInfo: *mut SYSTEM_INFO);
     pub fn GetSystemPowerStatus(lpSystemPowerStatus: *mut SYSTEM_POWER_STATUS) -> BOOL;
     pub fn GetCurrentProcessId() -> u32;
+    pub fn MoveFileExW(
+        lpExistingFileName: *const u16,
+        lpNewFileName: *const u16,
+        dwFlags: u32,
+    ) -> BOOL;
     pub fn GetSystemTimes(
         lpIdleTime: *mut FILETIME,
         lpKernelTime: *mut FILETIME,
@@ -651,6 +656,8 @@ extern "system" {
 pub const WM_DESTROY: u32 = 0x0002;
 pub const WM_PAINT: u32 = 0x000F;
 pub const WM_ERASEBKGND: u32 = 0x0014;
+pub const EN_CHANGE: u32 = 0x0300; // 编辑框文本变化通知 (WM_COMMAND code)
+pub const MOVEFILE_COPY_ALLOWED: u32 = 0x0000_0002;
 pub const WM_SIZE: u32 = 0x0005;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_MOUSEMOVE: u32 = 0x0200;

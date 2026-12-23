@@ -24,6 +24,7 @@ mod page_du;
 mod page_dup;
 mod page_perf;
 mod page_unlock;
+mod page_rename;
 mod page_sys;
 mod page_texttool;
 
@@ -44,16 +45,17 @@ pub const CH: i32 = 684; // 内容区高 = 700 - 16
 const NAV_X: i32 = 8;
 const NAV_Y: i32 = 8;
 const NAV_W: i32 = 112;
-const NAV_H: i32 = 23; // v0.3: 22→23 项再压缩 (23 项末底=559px, 状态区 580 起; 4.9 将统一重排)
+const NAV_H: i32 = 22; // v0.3: 23→24 项再压缩 (24 项末底=559px, 状态区 580 起; 4.9 将统一重排)
 const NAV_GAP: i32 = 1;
 
-const NAV_LABELS: [&str; 23] = [
+const NAV_LABELS: [&str; 24] = [
     "系统", "进程", "服务", "网络", "注册表", "截图", "文件", "启动项", "已安装", "网络工具", "文件搜索", "用户账户",
     "隐私清理", "帮助", "错误代码", "文本工具", "剪贴板", "Hosts规则", "定时关机",
     "占用分析",
     "重复查找",
     "性能",
     "解锁器",
+    "批量改名",
 ];
 
 const ID_NAV_BASE: u32 = 100;
@@ -212,6 +214,25 @@ const ID_UL_RUN: i32 = 392;
 const ID_UL_LV: i32 = 393;
 const ID_UL_KILL: i32 = 394;
 const ID_UL_KILLALL: i32 = 395;
+
+// 批量重命名页 (4.7) — 400 段
+const ID_RN_LV: i32 = 400;
+const ID_RN_ADD: i32 = 401;
+const ID_RN_ADDDIR: i32 = 402;
+const ID_RN_REMOVE: i32 = 403;
+const ID_RN_CLEAR: i32 = 404;
+const ID_RN_PREFIX: i32 = 405;
+const ID_RN_SUFFIX: i32 = 406;
+const ID_RN_FIND: i32 = 407;
+const ID_RN_TO: i32 = 408;
+const ID_RN_SEQ: i32 = 409;
+const ID_RN_SEQSTART: i32 = 410;
+const ID_RN_SEQLEN: i32 = 411;
+const ID_RN_SEQHEAD: i32 = 412;
+const ID_RN_CASE: i32 = 413;
+const ID_RN_APPLY: i32 = 414;
+const ID_RN_UNDO: i32 = 415;
+const ID_RN_LOG: i32 = 416;
 const ID_MENU_COPY_TSV: i32 = 350; // 导出菜单: 复制
 const ID_MENU_SAVE_CSV: i32 = 351; // 导出菜单: 另存 CSV
 // 列表视图
@@ -258,6 +279,7 @@ pub struct App {
     dup: page_dup::Page,
     perf: page_perf::Page,
     unlock: page_unlock::Page,
+    renamer: page_rename::Page,
 }
 
 impl App {
@@ -313,6 +335,7 @@ impl App {
             dup: page_dup::Page::create(main),
             perf: page_perf::Page::create(main),
             unlock: page_unlock::Page::create(main),
+            renamer: page_rename::Page::create(main),
         };
         app.tasks.bind_status(lbl_status);
         unsafe { ffi::AddClipboardFormatListener(main) }; // 3.9: WM_CLIPBOARDUPDATE
@@ -356,7 +379,7 @@ impl App {
         }
     }
 
-    fn page_ctrls(&self) -> [&Vec<isize>; 23] {
+    fn page_ctrls(&self) -> [&Vec<isize>; 24] {
         [
             &self.sys.ctrls,
             &self.ps.ctrls,
@@ -381,6 +404,7 @@ impl App {
             &self.dup.ctrls,
             &self.perf.ctrls,
             &self.unlock.ctrls,
+            &self.renamer.ctrls,
         ]
     }
 
@@ -413,7 +437,7 @@ impl App {
             21 => self.perf.on_show(&self.tasks),
             16 => self.cliphist.refresh(),
             17 => self.hosts.refresh(),
-            9 | 10 | 12 | 13 | 14 | 15 | 18 | 19 | 20 | 22 => {}
+            9 | 10 | 12 | 13 | 14 | 15 | 18 | 19 | 20 | 22 | 23 => {}
             _ => {}
         }
     }
@@ -474,6 +498,19 @@ impl App {
             self.show_page((id - ID_NAV_BASE) as usize);
             return;
         }
+        // 4.7: 规则控件变化 → 实时刷新预览 (编辑框 EN_CHANGE / 复选框/下拉任意通知)
+        if matches!(
+            id as i32,
+            ID_RN_PREFIX | ID_RN_SUFFIX | ID_RN_FIND | ID_RN_TO | ID_RN_SEQSTART | ID_RN_SEQLEN
+        ) && code == ffi::EN_CHANGE as i32
+        {
+            self.renamer.refresh_preview();
+            return;
+        }
+        if matches!(id as i32, ID_RN_SEQ | ID_RN_SEQHEAD | ID_RN_CASE) {
+            self.renamer.refresh_preview();
+            return;
+        }
         match id as i32 {
             ID_TASK_CANCEL => self.tasks.cancel(),
             ID_ELEV => self.do_elevate(),
@@ -513,6 +550,13 @@ impl App {
             ID_UL_RUN => self.unlock.run(),
             ID_UL_KILL => self.unlock.kill_selected(),
             ID_UL_KILLALL => self.unlock.kill_all(),
+
+            ID_RN_ADD => self.renamer.add_files(),
+            ID_RN_ADDDIR => self.renamer.add_dir(),
+            ID_RN_REMOVE => self.renamer.remove_selected(),
+            ID_RN_CLEAR => self.renamer.clear_files(),
+            ID_RN_APPLY => self.renamer.apply(),
+            ID_RN_UNDO => self.renamer.undo_last(),
 
             ID_SYS_REFRESH => self.sys.refresh(),
             ID_PS_REFRESH => self.ps.refresh(),
