@@ -36,6 +36,7 @@ pub enum Outcome {
     Port(Result<Vec<String>, String>, bool),
     FindBig(Result<find::FindOut, String>),
     FindName(Result<find::FindOut, String>),
+    Du(Result<crate::tools::du::Analysis, String>),
 }
 
 /// 进度发送端 (工作线程持有): 100ms 节流

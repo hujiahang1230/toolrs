@@ -780,6 +780,7 @@ extern "system" {
     pub fn BeginPaint(hWnd: isize, lpPaint: *mut PAINTSTRUCT) -> isize;
     pub fn EndPaint(hWnd: isize, lpPaint: *const PAINTSTRUCT) -> BOOL;
     pub fn InvalidateRect(hWnd: isize, lpRect: *const RECT, bErase: BOOL) -> BOOL;
+    pub fn GetClientRect(hWnd: isize, lpRect: *mut RECT) -> BOOL;
     pub fn UpdateWindow(hWnd: isize) -> BOOL;
     pub fn SetCapture(hWnd: isize) -> isize;
     pub fn ReleaseCapture() -> BOOL;
@@ -1580,6 +1581,89 @@ pub const IDI_SHIELD_RES: usize = 32517;
 pub const BM_SETIMAGE: u32 = 0x00F7;
 pub const IMAGE_ICON: u32 = 1;
 pub const SS_ICON: u32 = 0x0000_0003;
+
+// --- TreeView (SysTreeView32, v0.3 4.2 占用分析) + 自绘占比条 ---
+pub const TV_FIRST: u32 = 0x1100;
+pub const TVM_INSERTITEMW: u32 = TV_FIRST + 50; // 0x1132
+pub const TVM_DELETEITEM: u32 = TV_FIRST + 1;
+pub const TVM_EXPAND: u32 = TV_FIRST + 2;
+pub const TVM_GETITEMRECT: u32 = TV_FIRST + 4;
+pub const TVM_GETNEXTITEM: u32 = TV_FIRST + 10;
+pub const TVM_SELECTITEM: u32 = TV_FIRST + 11;
+pub const TVM_GETITEMW: u32 = TV_FIRST + 62;
+
+pub const TVIF_TEXT: u32 = 0x1;
+pub const TVIF_PARAM: u32 = 0x4;
+pub const TVIF_CHILDREN: u32 = 0x40;
+pub const TVI_ROOT: isize = -0x10000;
+pub const TVI_LAST: isize = -0xFFFE;
+pub const TVI_FIRST: isize = -0xFFFF;
+pub const TVE_EXPAND: usize = 0x2;
+pub const TVGN_CHILD: u32 = 0x4;
+pub const TVGN_ROOT: u32 = 0x0;
+
+pub const TVS_HASBUTTONS: DWORD = 0x0001;
+pub const TVS_HASLINES: DWORD = 0x0002;
+pub const TVS_LINESATROOT: DWORD = 0x0004;
+pub const TVS_SHOWSELALWAYS: DWORD = 0x0020;
+pub const TVS_FULLROWSELECT: DWORD = 0x1000;
+
+pub const TVN_FIRST: i32 = -400;
+pub const TVN_CUSTOMDRAW: i32 = TVN_FIRST - 12; // -412
+pub const NM_CUSTOMDRAW: i32 = -12;
+
+// 自定义绘制阶段/返回值
+pub const CDRF_DODEFAULT: isize = 0x0;
+pub const CDRF_NEWFONT: isize = 0x2;
+pub const CDRF_NOTIFYPOSTPAINT: isize = 0x10;
+pub const CDRF_NOTIFYITEMDRAW: isize = 0x20;
+pub const CDDS_PREPAINT: u32 = 0x1;
+pub const CDDS_ITEMPREPAINT: u32 = 0x10001;
+pub const CDDS_ITEMPOSTPAINT: u32 = 0x10002;
+
+#[repr(C)]
+pub struct TVITEMW {
+    pub mask: u32,
+    pub hItem: isize,
+    pub state: u32,
+    pub stateMask: u32,
+    pub pszText: *mut u16,
+    pub cchTextMax: i32,
+    pub iImage: i32,
+    pub iSelectedImage: i32,
+    pub cChildren: i32,
+    pub lParam: isize,
+}
+
+#[repr(C)]
+pub struct TVINSERTSTRUCTW {
+    pub hParent: isize,
+    pub hInsertAfter: isize,
+    pub item: TVITEMW,
+}
+
+#[repr(C)]
+pub struct NMCUSTOMDRAW {
+    pub hdr: NMHDR,
+    pub dwDrawStage: u32,
+    pub hdc: isize,
+    pub rc: RECT,
+    pub dwItemSpec: usize,
+    pub uItemState: u32,
+    pub lParam: isize,
+}
+
+#[repr(C)]
+pub struct NMTVCUSTOMDRAW {
+    pub nmcd: NMCUSTOMDRAW,
+    pub clrText: u32,
+    pub clrTextBk: u32,
+    pub iLevel: i32,
+}
+
+const _: () = assert!(std::mem::size_of::<TVITEMW>() == 56);
+const _: () = assert!(std::mem::size_of::<TVINSERTSTRUCTW>() == 72);
+const _: () = assert!(std::mem::size_of::<NMCUSTOMDRAW>() == 80);
 
 // --- FormatMessage (系统错误 → 文本) ---
 pub const FORMAT_MESSAGE_FROM_HMODULE: DWORD = 0x0000_0800;

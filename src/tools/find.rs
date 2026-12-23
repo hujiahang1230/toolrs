@@ -51,6 +51,7 @@ pub fn find_large(
     let opts = Options::default();
     let mut out = FindOut::default();
     let mut over_limit = false;
+    let mut on_dir = |_p: &str, _ok: bool| {};
     let stats = scan::scan(&root, &opts, cancel, progress, &mut |e| {
         if e.is_cloud {
             return true; // 云占位: 绝不打开, 不进结果 (scan 已计数)
@@ -63,7 +64,7 @@ pub fn find_large(
             }
         }
         true
-    })?;
+    }, &mut on_dir)?;
     let _ = over_limit;
     out.visited = stats.files;
     out.denied = stats.denied_total();
@@ -89,6 +90,7 @@ pub fn search_files(
     let pat = pattern.trim().to_lowercase();
     let opts = Options::default();
     let mut out = FindOut::default();
+    let mut on_dir = |_p: &str, _ok: bool| {};
     let stats = scan::scan(&root, &opts, cancel, progress, &mut |e| {
         if e.is_cloud {
             return true;
@@ -100,7 +102,7 @@ pub fn search_files(
             }
         }
         true
-    })?;
+    }, &mut on_dir)?;
     out.visited = stats.files;
     out.denied = stats.denied_total();
     out.cloud = stats.cloud;

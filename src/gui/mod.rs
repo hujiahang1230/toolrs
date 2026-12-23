@@ -20,6 +20,7 @@ mod page_cliphist;
 mod page_errcode;
 mod page_hosts;
 mod page_shutdown;
+mod page_du;
 mod page_sys;
 mod page_texttool;
 
@@ -43,9 +44,10 @@ const NAV_W: i32 = 112;
 const NAV_H: i32 = 26; // v0.2: 14→19 项, 压缩高度
 const NAV_GAP: i32 = 4;
 
-const NAV_LABELS: [&str; 19] = [
+const NAV_LABELS: [&str; 20] = [
     "系统", "进程", "服务", "网络", "注册表", "截图", "文件", "启动项", "已安装", "网络工具", "文件搜索", "用户账户",
     "隐私清理", "帮助", "错误代码", "文本工具", "剪贴板", "Hosts规则", "定时关机",
+    "占用分析",
 ];
 
 const ID_NAV_BASE: u32 = 100;
@@ -175,6 +177,13 @@ const ID_SD_FORCE: i32 = 313;
 const ID_SD_START: i32 = 314;
 const ID_SD_CANCEL: i32 = 315;
 const ID_SD_TIMER: u32 = 325; // 页面级 1s 定时器 id
+
+// 占用分析页 (4.2) — 360 段
+const ID_DU_DIR: i32 = 360;
+const ID_DU_RUN: i32 = 361;
+const ID_DU_BROWSE: i32 = 362;
+const ID_DU_TREE: i32 = 363;
+const ID_DU_EXPORT: i32 = 364;
 const ID_MENU_COPY_TSV: i32 = 350; // 导出菜单: 复制
 const ID_MENU_SAVE_CSV: i32 = 351; // 导出菜单: 另存 CSV
 // 列表视图
@@ -217,6 +226,7 @@ pub struct App {
     cliphist: page_cliphist::Page,
     hosts: page_hosts::Page,
     shutdown: page_shutdown::Page,
+    du: page_du::Page,
 }
 
 impl App {
@@ -268,6 +278,7 @@ impl App {
             cliphist: page_cliphist::Page::create(main),
             hosts: page_hosts::Page::create(main),
             shutdown: page_shutdown::Page::create(main),
+            du: page_du::Page::create(main),
         };
         app.tasks.bind_status(lbl_status);
         unsafe { ffi::AddClipboardFormatListener(main) }; // 3.9: WM_CLIPBOARDUPDATE
@@ -307,7 +318,7 @@ impl App {
         }
     }
 
-    fn page_ctrls(&self) -> [&Vec<isize>; 19] {
+    fn page_ctrls(&self) -> [&Vec<isize>; 20] {
         [
             &self.sys.ctrls,
             &self.ps.ctrls,
@@ -328,6 +339,7 @@ impl App {
             &self.cliphist.ctrls,
             &self.hosts.ctrls,
             &self.shutdown.ctrls,
+            &self.du.ctrls,
         ]
     }
 
@@ -354,7 +366,7 @@ impl App {
             11 => self.users.refresh(),
             16 => self.cliphist.refresh(),
             17 => self.hosts.refresh(),
-            9 | 10 | 12 | 13 | 14 | 15 | 18 => {}
+            9 | 10 | 12 | 13 | 14 | 15 | 18 | 19 => {}
             _ => {}
         }
     }
@@ -375,6 +387,7 @@ impl App {
             }
             task::Outcome::FindBig(res) => self.finder.on_find_big(res),
             task::Outcome::FindName(res) => self.finder.on_find_name(res),
+            task::Outcome::Du(res) => self.du.on_du(res),
         };
         self.tasks.finish();
         if let Some(s) = summary {
@@ -431,6 +444,10 @@ impl App {
                 self.shutdown.start(running)
             }
             ID_SD_CANCEL => self.shutdown.cancel(),
+
+            ID_DU_RUN => self.du.run(&self.tasks),
+            ID_DU_BROWSE => self.du.browse(),
+            ID_DU_EXPORT => self.du.export(),
 
             ID_SYS_REFRESH => self.sys.refresh(),
             ID_PS_REFRESH => self.ps.refresh(),
@@ -633,7 +650,12 @@ extern "system" fn main_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize
             let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
             if !ptr.is_null() && lparam != 0 {
                 let hdr = unsafe { &*(lparam as *const ffi::NMHDR) };
-                unsafe { &mut *ptr }.notify(hdr.idFrom as i32, hdr.code);
+                let app = unsafe { &mut *ptr };
+                // 占用分析 TreeView 自绘 (占比条): 应答直接返回
+                if hdr.code == ffi::NM_CUSTOMDRAW && hdr.idFrom as i32 == ID_DU_TREE {
+                    return app.du.custom_draw(lparam);
+                }
+                app.notify(hdr.idFrom as i32, hdr.code);
             }
             0
         }

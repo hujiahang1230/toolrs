@@ -46,6 +46,7 @@ impl Default for Options {
 
 /// 单个文件条目
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // full/name/attrs/size_alloc 由 4.3 重复文件等后续任务消费
 pub struct FileEntry {
     /// 展示路径 (已剥 `\\?\`)
     pub path: String,
@@ -165,6 +166,7 @@ fn walk(
     depth: usize,
     ctx: &mut Ctx,
     on_file: &mut dyn FnMut(&FileEntry) -> bool,
+    on_dir: &mut dyn FnMut(&str, bool),
 ) -> bool {
     if ctx.stats.cancelled || ctx.stopped() {
         return false;
@@ -182,9 +184,11 @@ fn walk(
             "denied_acl" => ctx.stats.denied_acl += 1,
             _ => ctx.stats.denied_share += 1,
         }
+        on_dir(dir_display, false); // 4.2: 不可读目录也要出现在树里
         return true;
     }
     ctx.stats.dirs += 1;
+    on_dir(dir_display, true);
     loop {
         let name = wbuf(&fd.cFileName);
         if name != "." && name != ".." {
@@ -217,7 +221,7 @@ fn walk(
                     return false;
                 }
             } else if attrs & ffi::FILE_ATTRIBUTE_DIRECTORY != 0 {
-                if !walk(&display, &full, depth + 1, ctx, on_file) {
+                if !walk(&display, &full, depth + 1, ctx, on_file, on_dir) {
                     unsafe { ffi::FindClose(h) };
                     return false;
                 }
@@ -333,6 +337,7 @@ pub fn scan(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(String),
     on_file: &mut dyn FnMut(&FileEntry) -> bool,
+    on_dir: &mut dyn FnMut(&str, bool),
 ) -> Result<Stats, String> {
     if root.trim().is_empty() {
         return Err("请先填写目录".into());
@@ -363,7 +368,7 @@ pub fn scan(
         steps: 0,
     };
     // 每个成功枚举的目录 (含根) 由 walk 计入 stats.dirs
-    walk(&root_display, &root_full, 0, &mut ctx, on_file);
+    walk(&root_display, &root_full, 0, &mut ctx, on_file, on_dir);
     Ok(ctx.stats)
 }
 
@@ -377,7 +382,7 @@ mod tests {
         assert_eq!(strip_prefix(r"\\?\UNC\srv\share\x"), r"\\srv\share\x");
         assert_eq!(strip_prefix(r"C:\plain"), r"C:\plain");
         assert_eq!(add_prefix(r"C:\data"), r"\\?\C:\data");
-        assert_eq!(add_prefix("C:"), r"\\?\\C:\");
+        assert_eq!(add_prefix("C:"), r"\\?\C:\");
         assert_eq!(add_prefix(r"\\srv\share"), r"\\?\UNC\srv\share");
         assert_eq!(add_prefix(r"\\?\C:\x"), r"\\?\C:\x"); // 幂等
         // 往返
@@ -423,14 +428,23 @@ mod tests {
     fn scan_rejects_empty_root() {
         let c = AtomicBool::new(false);
         let mut p = |_s: String| {};
-        assert!(scan("  ", &Options::default(), &c, &mut p, &mut |_| true).is_err());
+        let mut d = |_p: &str, _ok: bool| {};
+        assert!(scan("  ", &Options::default(), &c, &mut p, &mut |_| true, &mut d).is_err());
     }
 
     #[test]
     fn scan_rejects_nonexistent() {
         let c = AtomicBool::new(false);
         let mut p = |_s: String| {};
-        let r = scan(r"Q:\definitely-missing-dir-zz", &Options::default(), &c, &mut p, &mut |_| true);
+        let mut d = |_p: &str, _ok: bool| {};
+        let r = scan(
+            r"Q:\definitely-missing-dir-zz",
+            &Options::default(),
+            &c,
+            &mut p,
+            &mut |_| true,
+            &mut d,
+        );
         assert!(r.is_err());
     }
 }

@@ -32,6 +32,7 @@ fn main() {
     let icc = ffi::INITCOMMONCONTROLSEX {
         dwSize: std::mem::size_of::<ffi::INITCOMMONCONTROLSEX>() as u32,
         dwICC: ffi::ICC_LISTVIEW_CLASSES
+            | ffi::ICC_TREEVIEW_CLASSES
             | ffi::ICC_BAR_CLASSES
             | ffi::ICC_TAB_CLASSES
             | ffi::ICC_STANDARD_CLASSES,
