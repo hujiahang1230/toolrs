@@ -41,6 +41,8 @@ pub const CX: i32 = 128; // 内容区 x (侧边栏8 + 宽112 + 间距8)
 pub const CY: i32 = 8;
 pub const CW: i32 = 904; // 内容区宽 = 1040 - 128 - 8
 pub const CH: i32 = 684; // 内容区高 = 700 - 16
+pub const MIN_CLIENT_W: i32 = 800; // 可缩放最小客户区 (逻辑像素; 导航在该尺寸下仍容纳全部项)
+pub const MIN_CLIENT_H: i32 = 580;
 
 const NAV_X: i32 = 8;
 const NAV_Y: i32 = 8;
@@ -250,6 +252,45 @@ const ID_LV_REG_VAL: i32 = 188;
 // App 状态
 // ---------------------------------------------------------------------------
 
+/// 设计坐标快照 (4.9): 控件在 1040x700 设计空间中的客户区相对矩形,
+/// 重排时按当前客户区尺寸比例缩放 (幂等, 任意次调用结果一致)
+struct LayoutEntry {
+    hwnd: isize,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+/// v * num / den 四舍五入 (坐标/尺寸缩放)
+fn scale_round(v: i32, num: i32, den: i32) -> i32 {
+    if den <= 0 {
+        return v;
+    }
+    let prod = v as i64 * num as i64;
+    let off = if prod >= 0 { (den as i64) / 2 } else { -((den as i64) / 2) };
+    ((prod + off) / den as i64) as i32
+}
+
+/// 取子控件相对主窗口客户区的矩形 (设计快照用)
+fn design_rect(main: isize, h: isize) -> Option<(i32, i32, i32, i32)> {
+    unsafe {
+        let mut wr: ffi::RECT = std::mem::zeroed();
+        if ffi::GetWindowRect(h, &mut wr) == 0 {
+            return None;
+        }
+        let mut pt = ffi::POINT { x: wr.left, y: wr.top };
+        if ffi::ScreenToClient(main, &mut pt) == 0 {
+            return None;
+        }
+        let (w, hh) = (wr.right - wr.left, wr.bottom - wr.top);
+        if w <= 0 || hh <= 0 {
+            return None;
+        }
+        Some((pt.x, pt.y, w, hh))
+    }
+}
+
 pub struct App {
     pub active: usize,
     /// 主窗口句柄
@@ -280,14 +321,19 @@ pub struct App {
     perf: page_perf::Page,
     unlock: page_unlock::Page,
     renamer: page_rename::Page,
+    /// 4.9 设计布局快照 (全部页面控件 + 导航/状态区)
+    layout: Vec<LayoutEntry>,
+    /// 上次重排时的客户区尺寸 (未变化则跳过, 拖动缩放时防重复SetWindowPos风暴)
+    last_client: (i32, i32),
 }
 
 impl App {
     fn new(main: isize) -> Self {
         // 侧边导航 (句柄仅创建时使用, 无需保存)
+        let mut sidebar: Vec<isize> = Vec::new();
         for (i, label) in NAV_LABELS.iter().enumerate() {
             let y = NAV_Y + i as i32 * (NAV_H + NAV_GAP);
-            ctl::button(main, label, (ID_NAV_BASE + i as u32) as i32, NAV_X, y, NAV_W, NAV_H);
+            sidebar.push(ctl::button(main, label, (ID_NAV_BASE + i as u32) as i32, NAV_X, y, NAV_W, NAV_H));
         }
 
         // v0.2 侧栏底部: 状态区 + 取消 + 提权 (常驻, 不随页面隐藏)
@@ -303,9 +349,9 @@ impl App {
             44,
             0,
         );
-        let _ = lbl_status;
-        ctl::button(main, "取消任务", ID_TASK_CANCEL, NAV_X, 628, NAV_W, 26);
-        ctl::button(main, "以管理员运行", ID_ELEV, NAV_X, 658, NAV_W, 26);
+        sidebar.push(lbl_status);
+        sidebar.push(ctl::button(main, "取消任务", ID_TASK_CANCEL, NAV_X, 628, NAV_W, 26));
+        sidebar.push(ctl::button(main, "以管理员运行", ID_ELEV, NAV_X, 658, NAV_W, 26));
 
         // 页面 (控件先全部创建, 随后隐藏非活动页)
         let mut app = Self {
@@ -336,10 +382,13 @@ impl App {
             perf: page_perf::Page::create(main),
             unlock: page_unlock::Page::create(main),
             renamer: page_rename::Page::create(main),
+            layout: Vec::new(),
+            last_client: (0, 0),
         };
         app.tasks.bind_status(lbl_status);
         unsafe { ffi::AddClipboardFormatListener(main) }; // 3.9: WM_CLIPBOARDUPDATE
         app.apply_elevation_state(); // 2.2: 非提权时需管理员的按钮置灰
+        app.snapshot_layout(&sidebar); // 4.9: 记录设计坐标 (缩放/ DPI 重排基线)
         app.show_page(0);
         app
     }
@@ -368,6 +417,59 @@ impl App {
     }
 
     /// 3.9: 剪贴板更新 (UI 线程) — 记录/刷新历史页
+    /// 4.9: 快照全部控件设计矩形 (侧栏按钮 + 各页 ctrls, 去重保序)
+    fn snapshot_layout(&mut self, extra: &[isize]) {
+        let mut hs: Vec<isize> = extra.to_vec();
+        for list in self.page_ctrls() {
+            hs.extend(list.iter().copied());
+        }
+        let mut seen = std::collections::HashSet::new();
+        hs.retain(|h| *h != 0 && seen.insert(*h));
+        self.layout = hs
+            .iter()
+            .filter_map(|&h| {
+                design_rect(self.main, h).map(|(x, y, w, hh)| LayoutEntry {
+                    hwnd: h,
+                    x,
+                    y,
+                    w,
+                    h: hh,
+                })
+            })
+            .collect();
+    }
+
+    /// 4.9: 按当前客户区尺寸比例重排全部控件 (从设计快照计算, 幂等)
+    pub fn relayout(&mut self) {
+        let mut rc: ffi::RECT = unsafe { std::mem::zeroed() };
+        unsafe { ffi::GetClientRect(self.main, &mut rc) };
+        let (cw, ch) = (rc.right - rc.left, rc.bottom - rc.top);
+        if cw < 160 || ch < 120 {
+            return; // 最小化等异常尺寸跳过 (恢复时 WM_SIZE 会再触发)
+        }
+        if (cw, ch) == self.last_client {
+            return;
+        }
+        self.last_client = (cw, ch);
+        for e in &self.layout {
+            let nx = scale_round(e.x, cw, CLIENT_W);
+            let ny = scale_round(e.y, ch, CLIENT_H);
+            let nw = scale_round(e.w, cw, CLIENT_W).max(1);
+            let nh = scale_round(e.h, ch, CLIENT_H).max(1);
+            unsafe {
+                ffi::SetWindowPos(
+                    e.hwnd,
+                    0,
+                    nx,
+                    ny,
+                    nw,
+                    nh,
+                    ffi::SWP_NOZORDER | ffi::SWP_NOACTIVATE | ffi::SWP_NOCOPYBITS,
+                );
+            }
+        }
+    }
+
     fn tick_perf(&mut self) {
         self.perf.tick(&self.tasks);
     }
@@ -775,6 +877,59 @@ extern "system" fn main_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize
             }
             0
         }
+        ffi::WM_SIZE => {
+            // 4.9: 窗口缩放/ DPI 建议尺寸落地后按比例重排 (relayout 自身去重)
+            let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
+            if !ptr.is_null() {
+                let app = unsafe { &mut *ptr };
+                app.relayout();
+            }
+            0
+        }
+        ffi::WM_DPICHANGED => {
+            // 4.9: 跨显示器拖动 — 先接受系统建议窗口矩形, 再重排控件
+            if lparam != 0 {
+                let r = unsafe { &*(lparam as *const ffi::RECT) };
+                unsafe {
+                    ffi::SetWindowPos(
+                        hwnd,
+                        0,
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top,
+                        ffi::SWP_NOZORDER | ffi::SWP_NOACTIVATE,
+                    );
+                }
+                let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
+                if !ptr.is_null() {
+                    let app = unsafe { &mut *ptr };
+                    app.relayout();
+                }
+            }
+            0
+        }
+        ffi::WM_GETMINMAXINFO => {
+            // 4.9: 最小跟踪尺寸 = 最小逻辑客户区按当前 DPI 换算 + 窗口边框差
+            if lparam != 0 {
+                let mm = unsafe { &mut *(lparam as *mut ffi::MINMAXINFO) };
+                let dpi = unsafe { ffi::GetDpiForWindow(hwnd) };
+                let s = if dpi == 0 { 96 } else { dpi } as i64;
+                let min_cw = ((MIN_CLIENT_W as i64 * s + 48) / 96) as i32;
+                let min_ch = ((MIN_CLIENT_H as i64 * s + 48) / 96) as i32;
+                let (mut wr, mut cr): (ffi::RECT, ffi::RECT) =
+                    unsafe { (std::mem::zeroed(), std::mem::zeroed()) };
+                unsafe {
+                    ffi::GetWindowRect(hwnd, &mut wr);
+                    ffi::GetClientRect(hwnd, &mut cr);
+                }
+                let dw = (wr.right - wr.left) - (cr.right - cr.left);
+                let dh = (wr.bottom - wr.top) - (cr.bottom - cr.top);
+                mm.ptMinTrackSize.x = min_cw + dw;
+                mm.ptMinTrackSize.y = min_ch + dh;
+            }
+            0
+        }
         ffi::WM_DESTROY => {
             let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
             if !ptr.is_null() {
@@ -811,12 +966,21 @@ pub fn run() {
         ffi::RegisterClassExW(&wc);
     }
 
-    let style = ffi::WS_OVERLAPPED | ffi::WS_CAPTION | ffi::WS_SYSMENU | ffi::WS_MINIMIZEBOX;
+    // 4.9: 可缩放窗口 (边框拖动 + 最大化); 最小尺寸见 WM_GETMINMAXINFO
+    let style = ffi::WS_OVERLAPPED
+        | ffi::WS_CAPTION
+        | ffi::WS_SYSMENU
+        | ffi::WS_MINIMIZEBOX
+        | ffi::WS_MAXIMIZEBOX
+        | ffi::WS_THICKFRAME;
+    // 初始客户区按系统 DPI 比例放大 (设计 1040x700 → 物理像素)
+    let dpi0 = unsafe { ffi::GetDpiForSystem() };
+    let dpi0 = if dpi0 == 0 { 96 } else { dpi0 } as i64;
     let mut rc = ffi::RECT {
         left: 0,
         top: 0,
-        right: CLIENT_W,
-        bottom: CLIENT_H,
+        right: ((CLIENT_W as i64 * dpi0 + 48) / 96) as i32,
+        bottom: ((CLIENT_H as i64 * dpi0 + 48) / 96) as i32,
     };
     unsafe { ffi::AdjustWindowRectEx(&mut rc, style, ffi::FALSE, 0) };
     let outer_w = rc.right - rc.left;
@@ -845,7 +1009,8 @@ pub fn run() {
     }
 
     // 初始化应用状态与控件
-    let app = Box::new(App::new(hwnd));
+    let mut app = Box::new(App::new(hwnd));
+    app.relayout(); // 4.9: 显示前按所在显示器 DPI 缩放至设计布局
     let raw = Box::into_raw(app);
     unsafe { ffi::SetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA, raw as isize) };
     let _ = raw; // App::new 已完成初始化
@@ -864,5 +1029,20 @@ pub fn run() {
         }
         // 回收 App (窗口已销毁)
         let _ = Box::from_raw(raw);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scale_round;
+
+    #[test]
+    fn scale_round_cases() {
+        assert_eq!(scale_round(100, 150, 100), 150);
+        assert_eq!(scale_round(904, 1560, 1040), 1356); // 150% 下内容区宽
+        assert_eq!(scale_round(0, 200, 100), 0);
+        assert_eq!(scale_round(3, 50, 100), 2); // 1.5 四舍五入为 2
+        assert_eq!(scale_round(-10, 150, 100), -15);
+        assert_eq!(scale_round(7, 100, 0), 7); // den 非法 → 原值
     }
 }

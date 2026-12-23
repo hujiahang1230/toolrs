@@ -449,24 +449,8 @@ fn draw_series<F: Fn(&perf::Sample) -> f64>(
 }
 
 fn paint_chart(hwnd: isize) {
-    // 取数: 父窗口 → App → perf.collector; 索引在自身 GWLP_USERDATA
-    let parent = unsafe { ffi::GetParent(hwnd) };
-    if parent == 0 {
-        return;
-    }
-    let app_ptr = unsafe { ffi::GetWindowLongPtrW(parent, ffi::GWLP_USERDATA) } as *const super::App;
-    if app_ptr.is_null() {
-        return;
-    }
-    let idx = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) };
-    if !(0..=3).contains(&idx) {
-        return;
-    }
-    let (samples, disk_ever_ok): (Vec<perf::Sample>, bool) = unsafe {
-        let c = &(*app_ptr).perf.collector;
-        (c.history.iter().copied().collect(), c.disk_ever_ok)
-    };
-
+    // 先 BeginPaint 再判空读取: 任何路径都必须 EndPaint 配对,
+    // 否则更新区域不清会反复重绘 (含 USERDATA 设置前的早期绘制)
     let mut rc: ffi::RECT = unsafe { std::mem::zeroed() };
     unsafe { ffi::GetClientRect(hwnd, &mut rc) };
     let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
@@ -478,6 +462,23 @@ fn paint_chart(hwnd: isize) {
     if hdc == 0 {
         return;
     }
+    // 取数: 父窗口 → App → perf.collector; 索引在自身 GWLP_USERDATA
+    let parent = unsafe { ffi::GetParent(hwnd) };
+    let app_ptr = if parent == 0 {
+        std::ptr::null()
+    } else {
+        (unsafe { ffi::GetWindowLongPtrW(parent, ffi::GWLP_USERDATA) }) as *const super::App
+    };
+    let idx = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) };
+    if app_ptr.is_null() || !(0..=3).contains(&idx) {
+        unsafe { ffi::EndPaint(hwnd, &ps) };
+        return;
+    }
+    let (samples, disk_ever_ok): (Vec<perf::Sample>, bool) = unsafe {
+        let c = &(*app_ptr).perf.collector;
+        (c.history.iter().copied().collect(), c.disk_ever_ok)
+    };
+
     unsafe {
         // 双缓冲
         let memdc = ffi::CreateCompatibleDC(hdc);

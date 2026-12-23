@@ -390,6 +390,10 @@ extern "system" {
     pub fn GetSystemInfo(lpSystemInfo: *mut SYSTEM_INFO);
     pub fn GetSystemPowerStatus(lpSystemPowerStatus: *mut SYSTEM_POWER_STATUS) -> BOOL;
     pub fn GetCurrentProcessId() -> u32;
+    pub fn CreateActCtxW(pActCtx: *const ACTCTXW) -> HANDLE;
+    pub fn ReleaseActCtx(hActCtx: HANDLE);
+    pub fn ActivateActCtx(hActCtx: HANDLE, lpCookie: *mut usize) -> BOOL;
+    pub fn DeactivateActCtx(dwFlags: u32, ulCookie: usize) -> BOOL;
     pub fn MoveFileExW(
         lpExistingFileName: *const u16,
         lpNewFileName: *const u16,
@@ -658,6 +662,12 @@ pub const WM_PAINT: u32 = 0x000F;
 pub const WM_ERASEBKGND: u32 = 0x0014;
 pub const EN_CHANGE: u32 = 0x0300; // 编辑框文本变化通知 (WM_COMMAND code)
 pub const MOVEFILE_COPY_ALLOWED: u32 = 0x0000_0002;
+pub const WM_DPICHANGED: u32 = 0x02E0;
+pub const WM_GETMINMAXINFO: u32 = 0x0024;
+pub const SWP_NOZORDER: u32 = 0x0004;
+pub const SWP_NOACTIVATE: u32 = 0x0010;
+pub const SWP_NOCOPYBITS: u32 = 0x0100;
+pub const WS_MAXIMIZEBOX: DWORD = 0x0001_0000;
 pub const WM_SIZE: u32 = 0x0005;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
@@ -1166,10 +1176,9 @@ pub struct OPENFILENAMEW {
 }
 
 // —— 函数 ——
-#[link(name = "comctl32")]
-extern "system" {
-    pub fn InitCommonControlsEx(picce: *const INITCOMMONCONTROLSEX) -> BOOL;
-}
+// 4.8: InitCommonControlsEx 不再静态导入 comctl32 (导入表在进程启动时即按
+// 默认上下文预加载系统 v5, 会使运行时激活的 v6 上下文失效);
+// 改由 main 在激活 v6 上下文后 LoadLibraryW + GetProcAddress 动态解析。
 
 #[link(name = "comdlg32")]
 extern "system" {
@@ -1181,6 +1190,19 @@ extern "system" {
 #[link(name = "user32")]
 extern "system" {
     pub fn SendMessageW(hWnd: isize, Msg: u32, wParam: usize, lParam: isize) -> isize;
+    pub fn SetProcessDpiAwarenessContext(value: isize) -> BOOL;
+    pub fn GetDpiForWindow(hWnd: isize) -> u32;
+    pub fn GetDpiForSystem() -> u32;
+    pub fn SetWindowPos(
+        hWnd: isize,
+        hWndInsertAfter: isize,
+        X: i32,
+        Y: i32,
+        cx: i32,
+        cy: i32,
+        uFlags: u32,
+    ) -> BOOL;
+    pub fn ScreenToClient(hWnd: isize, lpPoint: *mut POINT) -> BOOL;
     pub fn SetWindowTextW(hWnd: isize, lpString: *const WCHAR) -> BOOL;
     pub fn EnableWindow(hWnd: isize, bEnable: BOOL) -> BOOL;
     pub fn MoveWindow(
@@ -2095,3 +2117,28 @@ extern "system" {
         lpdwRebootReasons: *mut u32,
     ) -> u32;
 }
+
+// --- 激活上下文与 DPI (v0.3 4.8/4.9; winbase.h/winuser.h 真值) ---
+#[repr(C)]
+pub struct ACTCTXW {
+    pub cbSize: u32,
+    pub dwFlags: u32,
+    pub lpSource: *const u16,
+    pub wProcessorArchitecture: u16,
+    pub wLangId: u16,
+    pub lpAssemblyDirectory: *const u16,
+    pub lpResourceName: *const u16,
+    pub lpApplicationName: *const u16,
+    pub hModule: isize,
+}
+const _: () = assert!(std::mem::size_of::<ACTCTXW>() == 56);
+
+#[repr(C)]
+pub struct MINMAXINFO {
+    pub ptReserved: POINT,
+    pub ptMaxSize: POINT,
+    pub ptMaxPosition: POINT,
+    pub ptMinTrackSize: POINT,
+    pub ptMaxTrackSize: POINT,
+}
+const _: () = assert!(std::mem::size_of::<MINMAXINFO>() == 40);
