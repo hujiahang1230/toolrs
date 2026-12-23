@@ -2042,3 +2042,49 @@ extern "system" {
     ) -> BOOL;
     pub fn SetupDiDestroyDeviceInfoList(DeviceInfoSet: isize) -> BOOL;
 }
+
+// --- Restart Manager (v0.3 4.6 文件解锁; restartmanager.h 真值, zig cc 对照 size=668) ---
+#[repr(C)]
+pub struct RM_UNIQUE_PROCESS {
+    pub dwProcessId: u32,
+    pub ProcessStartTime: FILETIME,
+}
+
+#[repr(C)]
+pub struct RM_PROCESS_INFO {
+    pub Process: RM_UNIQUE_PROCESS,
+    pub strAppName: [u16; 256], // CCH_RM_MAX_APP_NAME(255)+1
+    pub strServiceShortName: [u16; 64], // CCH_RM_MAX_SVC_NAME(63)+1
+    pub ApplicationType: u32, // RM_APP_TYPE
+    pub AppStatus: u32,
+    pub TSSessionId: u32,
+    pub bRestartable: BOOL,
+}
+const _: () = assert!(std::mem::size_of::<RM_UNIQUE_PROCESS>() == 12);
+const _: () = assert!(std::mem::size_of::<RM_PROCESS_INFO>() == 668);
+
+#[link(name = "rstrtmgr")]
+extern "system" {
+    pub fn RmStartSession(
+        pSessionHandle: *mut u32,
+        dwSessionFlags: u32,
+        strSessionKey: *mut u16,
+    ) -> u32;
+    pub fn RmEndSession(dwSessionHandle: u32) -> u32;
+    pub fn RmRegisterResources(
+        dwSessionHandle: u32,
+        nFiles: u32,
+        rgsFileNames: *const *const u16,
+        nApplications: u32,
+        rgApplications: *mut RM_UNIQUE_PROCESS,
+        nServices: u32,
+        rgsServiceNames: *const *const u16,
+    ) -> u32;
+    pub fn RmGetList(
+        dwSessionHandle: u32,
+        pnProcInfoNeeded: *mut u32,
+        pnProcInfo: *mut u32,
+        rgAffectedApps: *mut RM_PROCESS_INFO,
+        lpdwRebootReasons: *mut u32,
+    ) -> u32;
+}

@@ -23,6 +23,7 @@ mod page_shutdown;
 mod page_du;
 mod page_dup;
 mod page_perf;
+mod page_unlock;
 mod page_sys;
 mod page_texttool;
 
@@ -43,15 +44,16 @@ pub const CH: i32 = 684; // 内容区高 = 700 - 16
 const NAV_X: i32 = 8;
 const NAV_Y: i32 = 8;
 const NAV_W: i32 = 112;
-const NAV_H: i32 = 24; // v0.3: 21→22 项再压缩 (22 项末底=578px, 状态区 580 起)
-const NAV_GAP: i32 = 2;
+const NAV_H: i32 = 23; // v0.3: 22→23 项再压缩 (23 项末底=559px, 状态区 580 起; 4.9 将统一重排)
+const NAV_GAP: i32 = 1;
 
-const NAV_LABELS: [&str; 22] = [
+const NAV_LABELS: [&str; 23] = [
     "系统", "进程", "服务", "网络", "注册表", "截图", "文件", "启动项", "已安装", "网络工具", "文件搜索", "用户账户",
     "隐私清理", "帮助", "错误代码", "文本工具", "剪贴板", "Hosts规则", "定时关机",
     "占用分析",
     "重复查找",
     "性能",
+    "解锁器",
 ];
 
 const ID_NAV_BASE: u32 = 100;
@@ -202,6 +204,14 @@ const ID_PF_PAUSE: i32 = 380;
 const ID_PF_KILL: i32 = 381;
 const ID_PF_LV: i32 = 382;
 const ID_PF_TIMER: u32 = 383; // 页面级 1s 定时器 id
+
+// 文件解锁页 (4.6) — 390 段
+const ID_UL_PATH: i32 = 390;
+const ID_UL_BROWSE: i32 = 391;
+const ID_UL_RUN: i32 = 392;
+const ID_UL_LV: i32 = 393;
+const ID_UL_KILL: i32 = 394;
+const ID_UL_KILLALL: i32 = 395;
 const ID_MENU_COPY_TSV: i32 = 350; // 导出菜单: 复制
 const ID_MENU_SAVE_CSV: i32 = 351; // 导出菜单: 另存 CSV
 // 列表视图
@@ -247,6 +257,7 @@ pub struct App {
     du: page_du::Page,
     dup: page_dup::Page,
     perf: page_perf::Page,
+    unlock: page_unlock::Page,
 }
 
 impl App {
@@ -301,6 +312,7 @@ impl App {
             du: page_du::Page::create(main),
             dup: page_dup::Page::create(main),
             perf: page_perf::Page::create(main),
+            unlock: page_unlock::Page::create(main),
         };
         app.tasks.bind_status(lbl_status);
         unsafe { ffi::AddClipboardFormatListener(main) }; // 3.9: WM_CLIPBOARDUPDATE
@@ -344,7 +356,7 @@ impl App {
         }
     }
 
-    fn page_ctrls(&self) -> [&Vec<isize>; 22] {
+    fn page_ctrls(&self) -> [&Vec<isize>; 23] {
         [
             &self.sys.ctrls,
             &self.ps.ctrls,
@@ -368,6 +380,7 @@ impl App {
             &self.du.ctrls,
             &self.dup.ctrls,
             &self.perf.ctrls,
+            &self.unlock.ctrls,
         ]
     }
 
@@ -400,7 +413,7 @@ impl App {
             21 => self.perf.on_show(&self.tasks),
             16 => self.cliphist.refresh(),
             17 => self.hosts.refresh(),
-            9 | 10 | 12 | 13 | 14 | 15 | 18 | 19 | 20 => {}
+            9 | 10 | 12 | 13 | 14 | 15 | 18 | 19 | 20 | 22 => {}
             _ => {}
         }
     }
@@ -495,6 +508,11 @@ impl App {
 
             ID_PF_PAUSE => self.perf.toggle_pause(&self.tasks),
             ID_PF_KILL => self.perf.kill_selected(),
+
+            ID_UL_BROWSE => self.unlock.browse(),
+            ID_UL_RUN => self.unlock.run(),
+            ID_UL_KILL => self.unlock.kill_selected(),
+            ID_UL_KILLALL => self.unlock.kill_all(),
 
             ID_SYS_REFRESH => self.sys.refresh(),
             ID_PS_REFRESH => self.ps.refresh(),
