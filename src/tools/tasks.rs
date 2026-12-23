@@ -113,8 +113,15 @@ pub(crate) fn settings_enabled(xml: &str) -> bool {
 
 /// 登录/启动触发器 → Some(标签); 其他任务 → None
 pub(crate) fn trigger_of(xml: &str) -> Option<String> {
-    let logon = xml.contains("<LogonTrigger>") || xml.contains("<LogonOrBootTrigger>");
-    let boot = xml.contains("<BootTrigger>") || xml.contains("<LogonOrBootTrigger>");
+    // 同时匹配带内容与自闭合两种写法 (真实计划任务 XML 两种都存在 — CI 真机测试抓出)
+    let logon = xml.contains("<LogonTrigger>")
+        || xml.contains("<LogonTrigger/>")
+        || xml.contains("<LogonOrBootTrigger>")
+        || xml.contains("<LogonOrBootTrigger/>");
+    let boot = xml.contains("<BootTrigger>")
+        || xml.contains("<BootTrigger/>")
+        || xml.contains("<LogonOrBootTrigger>")
+        || xml.contains("<LogonOrBootTrigger/>");
     match (logon, boot) {
         (true, true) => Some("登录/启动".into()),
         (true, false) => Some("登录".into()),
