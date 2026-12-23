@@ -1,6 +1,7 @@
 pub mod scan; // v0.3 4.1 统一扫描器 (§2.5 约定唯一实现)
 pub mod du; // v0.3 4.2 文件夹占用分析 (基于 scan)
 pub mod dup; // v0.3 4.3 重复文件查找 (三级漏斗)
+pub mod perf; // v0.3 4.4 实时性能 + 4.5 电池
 pub mod cliphist; // 3.9 剪贴板历史 (仅内存)
 pub mod errcode; // 3.7 错误代码查询
 pub mod shutdown; // 3.11 定时关机/重启

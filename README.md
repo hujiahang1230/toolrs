@@ -277,6 +277,10 @@ PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/
 - **提权/关机/剪贴板监听的运行时行为**：`runas` 重启、`ExitWindowsExW` 触发、
   `AddClipboardFormatListener` 回调均只能在 Windows 验证。
 - **Defender `HostsFileHijack`**：仅按规则名提示排查路径，未复现拦截场景。
+- **v0.3 新页运行时行为**：TreeView 占比条自绘、`SHFileOperationW` 回收站删除、
+  性能页的 `NtQuerySystemInformation(8)` 分核读取、PDH `PhysicalDisk` 磁盘计数器、
+  电池 `IOCTL_BATTERY_QUERY_INFORMATION` 健康度 —— 均只能在 Windows 真机验证；
+  失败时页面降级显示「不可用」，不影响其他指标（纯计算逻辑已单测）。
 
 ## 兼容性与权限
 

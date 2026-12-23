@@ -184,6 +184,36 @@ pub struct MEMORYSTATUSEX {
     pub ullAvailExtendedVirtual: u64,
 }
 
+/// winbase.h SYSTEM_POWER_STATUS (GetSystemPowerStatus)
+#[repr(C)]
+pub struct SYSTEM_POWER_STATUS {
+    pub ACLineStatus: u8, // 0=离线 1=在线 255=未知
+    pub BatteryFlag: u8, // 128=无电池; 8=充电中
+    pub BatteryLifePercent: u8, // 255=未知
+    pub SystemStatusFlag: u8,
+    pub BatteryLifeTime: u32, // 秒; 0xFFFF_FFFF=未知
+    pub BatteryFullLifeTime: u32,
+}
+
+/// psapi.h PERFORMANCE_INFORMATION (K32GetPerformanceInfo)
+#[repr(C)]
+pub struct PERFORMANCE_INFORMATION {
+    pub cb: u32,
+    pub CommitTotal: usize,
+    pub CommitLimit: usize,
+    pub CommitPeak: usize,
+    pub PhysicalTotal: usize,
+    pub PhysicalAvailable: usize,
+    pub SystemCache: usize,
+    pub KernelTotal: usize,
+    pub KernelPaged: usize,
+    pub KernelNonpaged: usize,
+    pub PageSize: usize,
+    pub HandleCount: u32,
+    pub ProcessCount: u32,
+    pub ThreadCount: u32,
+}
+
 #[repr(C)]
 pub struct SYSTEM_INFO {
     pub wProcessorArchitecture: WORD,
@@ -358,6 +388,32 @@ extern "system" {
     pub fn GetTickCount64() -> u64;
     pub fn GlobalMemoryStatusEx(lpBuffer: *mut MEMORYSTATUSEX) -> BOOL;
     pub fn GetSystemInfo(lpSystemInfo: *mut SYSTEM_INFO);
+    pub fn GetSystemPowerStatus(lpSystemPowerStatus: *mut SYSTEM_POWER_STATUS) -> BOOL;
+    pub fn GetCurrentProcessId() -> u32;
+    pub fn GetSystemTimes(
+        lpIdleTime: *mut FILETIME,
+        lpKernelTime: *mut FILETIME,
+        lpUserTime: *mut FILETIME,
+    ) -> BOOL;
+    pub fn GetProcessTimes(
+        hProcess: isize,
+        lpCreationTime: *mut FILETIME,
+        lpExitTime: *mut FILETIME,
+        lpKernelTime: *mut FILETIME,
+        lpUserTime: *mut FILETIME,
+    ) -> BOOL;
+    #[link_name = "K32GetPerformanceInfo"]
+    pub fn GetPerformanceInfo(pPerformanceInformation: *mut PERFORMANCE_INFORMATION, cb: u32) -> BOOL;
+    pub fn DeviceIoControl(
+        hDevice: isize,
+        dwIoControlCode: u32,
+        lpInBuffer: *mut core::ffi::c_void,
+        nInBufferSize: u32,
+        lpOutBuffer: *mut core::ffi::c_void,
+        nOutBufferSize: u32,
+        lpBytesReturned: *mut u32,
+        lpOverlapped: *mut core::ffi::c_void,
+    ) -> BOOL;
     pub fn GetComputerNameExW(
         NameType: DWORD,
         lpBuffer: *mut WCHAR,
@@ -427,8 +483,26 @@ extern "system" {
 
 pub type UINT = u32;
 
+/// winternl.h: 分核时间 (SystemProcessorPerformanceInformation=8)
+/// KernelTime 含 idle (与 GetSystemTimes 同语义)
+#[repr(C)]
+pub struct SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION {
+    pub IdleTime: i64,
+    pub KernelTime: i64,
+    pub UserTime: i64,
+    pub Reserved1: [i64; 2],
+    pub Reserved2: u32,
+}
+
 #[link(name = "ntdll")]
 extern "system" {
+    /// 8 = SystemProcessorPerformanceInformation (待真机实测)
+    pub fn NtQuerySystemInformation(
+        SystemInformationClass: i32,
+        SystemInformation: *mut core::ffi::c_void,
+        SystemInformationLength: u32,
+        ReturnLength: *mut u32,
+    ) -> i32;
     pub fn RtlGetVersion(lpVersionInformation: *mut OSVERSIONINFOEXW) -> NTSTATUS;
 }
 
@@ -576,6 +650,8 @@ extern "system" {
 // —— 消息与常量 ——
 pub const WM_DESTROY: u32 = 0x0002;
 pub const WM_PAINT: u32 = 0x000F;
+pub const WM_ERASEBKGND: u32 = 0x0014;
+pub const WM_SIZE: u32 = 0x0005;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_MOUSEMOVE: u32 = 0x0200;
 pub const WM_LBUTTONDOWN: u32 = 0x0201;
@@ -787,6 +863,7 @@ extern "system" {
     pub fn LoadCursorW(hInstance: isize, lpCursorName: *const usize) -> isize;
     pub fn SetWindowLongPtrW(hWnd: isize, nIndex: i32, dwNewLong: isize) -> isize;
     pub fn GetWindowLongPtrW(hWnd: isize, nIndex: i32) -> isize;
+    pub fn GetParent(hWnd: isize) -> isize;
     pub fn EnumDisplayMonitors(
         hdc: isize,
         lprcClip: *const RECT,
@@ -842,6 +919,8 @@ extern "system" {
     ) -> HANDLE;
     pub fn CreatePen(iStyle: i32, cWidth: i32, color: DWORD) -> isize;
     pub fn Rectangle(hdc: isize, left: i32, top: i32, right: i32, bottom: i32) -> BOOL;
+    pub fn MoveToEx(hdc: isize, x: i32, y: i32, lpPoint: *mut POINT) -> BOOL;
+    pub fn LineTo(hdc: isize, x: i32, y: i32) -> BOOL;
     pub fn SetBkMode(hdc: isize, iBkMode: i32) -> i32;
     pub fn SetTextColor(hdc: isize, color: DWORD) -> DWORD;
     pub fn TextOutW(
@@ -1671,6 +1750,39 @@ const _: () = assert!(std::mem::size_of::<TVITEMW>() == 56);
 const _: () = assert!(std::mem::size_of::<TVINSERTSTRUCTW>() == 72);
 const _: () = assert!(std::mem::size_of::<NMCUSTOMDRAW>() == 80);
 
+// --- PDH (v0.3 4.4 磁盘性能; 生命周期: Open→Collect每秒→Close, 页面负责) ---
+pub const PDH_FMT_DOUBLE: u32 = 0x0000_0200;
+pub const PDH_FMT_COUNTERVALUE_SIZE: usize = 16; // CStatus(4)+pad(4)+union(8)
+
+#[repr(C)]
+pub struct PDH_FMT_COUNTERVALUE {
+    pub CStatus: u32,
+    pub value: f64, // union 首选 double (按 PDH_FMT_DOUBLE 读)
+}
+
+#[link(name = "pdh")]
+extern "system" {
+    pub fn PdhOpenQueryW(
+        szDataSource: *const u16,
+        dwUserData: usize,
+        phQuery: *mut isize,
+    ) -> i32;
+    pub fn PdhAddEnglishCounterW(
+        hQuery: isize,
+        szFullCounterPath: *const u16,
+        dwUserData: usize,
+        phCounter: *mut isize,
+    ) -> i32;
+    pub fn PdhCollectQueryData(hQuery: isize) -> i32;
+    pub fn PdhGetFormattedCounterValue(
+        hCounter: isize,
+        dwFormat: u32,
+        lpdwType: *mut u32,
+        pValue: *mut PDH_FMT_COUNTERVALUE,
+    ) -> i32;
+    pub fn PdhCloseQuery(hQuery: isize) -> i32;
+}
+
 // --- SHFileOperationW (4.3: 重复文件移入回收站, 可恢复) ---
 pub const FO_DELETE: u32 = 0x3;
 pub const FOF_NOCONFIRMATION: u16 = 0x0010; // 已有二次确认, 跳过系统再确认
@@ -1818,4 +1930,115 @@ extern "system" {
 
     pub fn LoadLibraryW(lpLibFileName: *const WCHAR) -> HANDLE;
     pub fn FreeLibrary(hLibModule: HANDLE) -> BOOL;
+}
+
+// --- MIB_IF_ROW2 (netioapi.h 真值, v0.3 4.4 网络差分) ---
+#[repr(C)]
+pub struct MIB_IF_ROW2 {
+    pub InterfaceLuid: u64, // NET_LUID
+    pub InterfaceIndex: u32,
+    pub InterfaceGuid: [u8; 16],
+    pub Alias: [u16; 257], // IF_MAX_STRING_SIZE(256)+1
+    pub Description: [u16; 257],
+    pub PhysicalAddressLength: u32,
+    pub PhysicalAddress: [u8; 32],
+    pub PermanentPhysicalAddress: [u8; 32],
+    pub Mtu: u32,
+    pub Type: u32,
+    pub TunnelType: u32,
+    pub MediaType: u32,
+    pub PhysicalMediumType: u32,
+    pub AccessType: u32,
+    pub DirectionType: u32,
+    pub InterfaceAndOperStatusFlags: u8, // 8 个 1-bit 位域
+    pub OperStatus: u32,
+    pub AdminStatus: u32,
+    pub MediaConnectState: u32,
+    pub NetworkGuid: [u8; 16],
+    pub ConnectionType: u32,
+    pub TransmitLinkSpeed: u64,
+    pub ReceiveLinkSpeed: u64,
+    pub InOctets: u64,
+    pub InUcastPkts: u64,
+    pub InNUcastPkts: u64,
+    pub InDiscards: u64,
+    pub InErrors: u64,
+    pub InUnknownProtos: u64,
+    pub InUcastOctets: u64,
+    pub InMulticastOctets: u64,
+    pub InBroadcastOctets: u64,
+    pub OutOctets: u64,
+    pub OutUcastPkts: u64,
+    pub OutNUcastPkts: u64,
+    pub OutDiscards: u64,
+    pub OutErrors: u64,
+    pub OutUcastOctets: u64,
+    pub OutMulticastOctets: u64,
+    pub OutBroadcastOctets: u64,
+    pub OutQLen: u64, // netioapi.h 尾字段 (漏抄曾致 size 差 8)
+}
+const _: () = assert!(std::mem::size_of::<MIB_IF_ROW2>() == 1352); // zig cc _Static_assert 对照 C sizeof=1352, 关键偏移逐一对齐
+
+#[repr(C)]
+pub struct MIB_IF_TABLE2 {
+    pub NumEntries: u32,
+    pub Table: [MIB_IF_ROW2; 1], // 尾部柔性数组 — 按长度读取
+}
+
+#[link(name = "iphlpapi")]
+extern "system" {
+    pub fn GetIfEntry2(Row: *mut MIB_IF_ROW2) -> u32;
+    pub fn GetIfTable2(Table: *mut *mut MIB_IF_TABLE2) -> u32;
+    pub fn FreeMibTable(Table: *mut core::ffi::c_void);
+}
+
+// --- SetupAPI (v0.3 4.5 电池设备枚举; GUID 真值见 devguid.h) ---
+#[repr(C)]
+pub struct GUID {
+    pub Data1: u32,
+    pub Data2: u16,
+    pub Data3: u16,
+    pub Data4: [u8; 8],
+}
+
+#[repr(C)]
+pub struct SP_DEVINFO_DATA {
+    pub cbSize: u32,
+    pub ClassGuid: GUID,
+    pub DevInst: u32,
+    pub Reserved: usize,
+}
+
+#[repr(C)]
+pub struct SP_DEVICE_INTERFACE_DATA {
+    pub cbSize: u32,
+    pub InterfaceClassGuid: GUID,
+    pub Flags: u32,
+    pub Reserved: usize,
+}
+
+#[link(name = "setupapi")]
+extern "system" {
+    pub fn SetupDiGetClassDevsW(
+        ClassGuid: *const GUID,
+        Enumerator: *const u16,
+        hwndParent: isize,
+        Flags: u32,
+    ) -> isize;
+    pub fn SetupDiEnumDeviceInterfaces(
+        DeviceInfoSet: isize,
+        DeviceInfoData: *mut SP_DEVINFO_DATA,
+        InterfaceClassGuid: *const GUID,
+        MemberIndex: u32,
+        DeviceInterfaceData: *mut SP_DEVICE_INTERFACE_DATA,
+    ) -> BOOL;
+    pub fn SetupDiGetDeviceInterfaceDetailW(
+        DeviceInfoSet: isize,
+        DeviceInterfaceData: *const SP_DEVICE_INTERFACE_DATA,
+        DeviceInterfaceDetailData: *mut core::ffi::c_void,
+        DeviceInterfaceDetailDataSize: u32,
+        RequiredSize: *mut u32,
+        DeviceInfoData: *mut SP_DEVINFO_DATA,
+    ) -> BOOL;
+    pub fn SetupDiDestroyDeviceInfoList(DeviceInfoSet: isize) -> BOOL;
 }

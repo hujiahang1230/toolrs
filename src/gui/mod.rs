@@ -22,6 +22,7 @@ mod page_hosts;
 mod page_shutdown;
 mod page_du;
 mod page_dup;
+mod page_perf;
 mod page_sys;
 mod page_texttool;
 
@@ -42,14 +43,15 @@ pub const CH: i32 = 684; // 内容区高 = 700 - 16
 const NAV_X: i32 = 8;
 const NAV_Y: i32 = 8;
 const NAV_W: i32 = 112;
-const NAV_H: i32 = 26; // v0.2: 14→19 项, 压缩高度
-const NAV_GAP: i32 = 4;
+const NAV_H: i32 = 24; // v0.3: 21→22 项再压缩 (22 项末底=578px, 状态区 580 起)
+const NAV_GAP: i32 = 2;
 
-const NAV_LABELS: [&str; 21] = [
+const NAV_LABELS: [&str; 22] = [
     "系统", "进程", "服务", "网络", "注册表", "截图", "文件", "启动项", "已安装", "网络工具", "文件搜索", "用户账户",
     "隐私清理", "帮助", "错误代码", "文本工具", "剪贴板", "Hosts规则", "定时关机",
     "占用分析",
     "重复查找",
+    "性能",
 ];
 
 const ID_NAV_BASE: u32 = 100;
@@ -194,6 +196,12 @@ const ID_DP_BROWSE: i32 = 372;
 const ID_DP_LV: i32 = 373;
 const ID_DP_KEEP: i32 = 374;
 const ID_DP_DEL: i32 = 375;
+
+// 性能页 (4.4/4.5) — 380 段
+const ID_PF_PAUSE: i32 = 380;
+const ID_PF_KILL: i32 = 381;
+const ID_PF_LV: i32 = 382;
+const ID_PF_TIMER: u32 = 383; // 页面级 1s 定时器 id
 const ID_MENU_COPY_TSV: i32 = 350; // 导出菜单: 复制
 const ID_MENU_SAVE_CSV: i32 = 351; // 导出菜单: 另存 CSV
 // 列表视图
@@ -238,6 +246,7 @@ pub struct App {
     shutdown: page_shutdown::Page,
     du: page_du::Page,
     dup: page_dup::Page,
+    perf: page_perf::Page,
 }
 
 impl App {
@@ -291,6 +300,7 @@ impl App {
             shutdown: page_shutdown::Page::create(main),
             du: page_du::Page::create(main),
             dup: page_dup::Page::create(main),
+            perf: page_perf::Page::create(main),
         };
         app.tasks.bind_status(lbl_status);
         unsafe { ffi::AddClipboardFormatListener(main) }; // 3.9: WM_CLIPBOARDUPDATE
@@ -323,6 +333,10 @@ impl App {
     }
 
     /// 3.9: 剪贴板更新 (UI 线程) — 记录/刷新历史页
+    fn tick_perf(&mut self) {
+        self.perf.tick(&self.tasks);
+    }
+
     fn on_clipboard_update(&mut self) {
         crate::tools::cliphist::on_update();
         if self.active == 16 {
@@ -330,7 +344,7 @@ impl App {
         }
     }
 
-    fn page_ctrls(&self) -> [&Vec<isize>; 21] {
+    fn page_ctrls(&self) -> [&Vec<isize>; 22] {
         [
             &self.sys.ctrls,
             &self.ps.ctrls,
@@ -353,11 +367,13 @@ impl App {
             &self.shutdown.ctrls,
             &self.du.ctrls,
             &self.dup.ctrls,
+            &self.perf.ctrls,
         ]
     }
 
     fn show_page(&mut self, idx: usize) {
         // 2.1: 页面切换 → 取消旧任务并丢弃其结果; 2.3: 日志带页面上下文
+        let prev = self.active;
         self.tasks.invalidate();
         crate::tools::log::set_context(NAV_LABELS[idx]);
         let lists = self.page_ctrls();
@@ -368,6 +384,10 @@ impl App {
         }
         // 导航按钮高亮态 (选中项加粗不可行 — 保持平面)
         self.active = idx;
+        // 4.4: 离开性能页停表/关 PDH; 进入性能页开 PDH 并立即采样
+        if prev == 21 && idx != 21 {
+            self.perf.on_hide();
+        }
         match idx {
             0 => self.sys.refresh(),
             1 => self.ps.refresh(),
@@ -377,6 +397,7 @@ impl App {
             7 => self.startup.refresh(),
             8 => self.apps.refresh(),
             11 => self.users.refresh(),
+            21 => self.perf.on_show(&self.tasks),
             16 => self.cliphist.refresh(),
             17 => self.hosts.refresh(),
             9 | 10 | 12 | 13 | 14 | 15 | 18 | 19 | 20 => {}
@@ -402,6 +423,10 @@ impl App {
             task::Outcome::FindName(res) => self.finder.on_find_name(res),
             task::Outcome::Du(res) => self.du.on_du(res),
             task::Outcome::Dup(res) => self.dup.on_dup(res),
+            task::Outcome::Perf(rows) => {
+                self.perf.on_perf(rows);
+                None
+            }
         };
         self.tasks.finish();
         if let Some(s) = summary {
@@ -467,6 +492,9 @@ impl App {
             ID_DP_BROWSE => self.dup.browse(),
             ID_DP_KEEP => self.dup.keep_one(),
             ID_DP_DEL => self.dup.del_checked(),
+
+            ID_PF_PAUSE => self.perf.toggle_pause(&self.tasks),
+            ID_PF_KILL => self.perf.kill_selected(),
 
             ID_SYS_REFRESH => self.sys.refresh(),
             ID_PS_REFRESH => self.ps.refresh(),
@@ -651,8 +679,15 @@ extern "system" fn main_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize
         }
         ffi::WM_TIMER => {
             let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
-            if !ptr.is_null() && wparam == ID_SD_TIMER as usize {
-                unsafe { &mut *ptr }.shutdown.tick();
+            if !ptr.is_null() {
+                if wparam == ID_SD_TIMER as usize {
+                    unsafe { &mut *ptr }.shutdown.tick();
+                } else if wparam == ID_PF_TIMER as usize {
+                    let app = unsafe { &mut *ptr };
+                    if app.active == 21 {
+                        app.tick_perf();
+                    }
+                }
             }
             0
         }
@@ -684,6 +719,7 @@ extern "system" fn main_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize
                 let app = unsafe { &mut *ptr };
                 app.tasks.shutdown(); // 2.1: 关窗先停工作线程
                 app.shutdown.shutdown_cleanup(); // 3.11: 停掉倒计时, 不触发
+                app.perf.cleanup(); // 4.4: 停表 + 关闭 PDH 查询
                 unsafe { ffi::RemoveClipboardFormatListener(hwnd) };
             }
             unsafe { ffi::PostQuitMessage(0) };
