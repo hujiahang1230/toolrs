@@ -1,0 +1,5 @@
+# 统一 LF: Windows runner 默认 autocrlf 会把多行 raw-string 测试常量转成 CRLF 导致断言失败
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.exe binary

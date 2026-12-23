@@ -1,0 +1,130 @@
+# ToolRS CI — Windows 真机测试 + Release 构建/PE 校验/SHA256SUMS/tag 发版
+#
+# 设计原则 (v0.2 §3.3):
+#   1. test: windows-latest + GNU 工具链原生 `cargo test` — 单元测试首次真机跑通
+#   2. build: 依赖 test; release 构建 → PE Subsystem=2 校验 → SHA256SUMS → 产物上传
+#   3. release: 仅 v* tag 触发, 创建 GitHub Release 附 exe + SHA256SUMS
+# 零第三方 Action (仅 checkout / upload-artifact); 本仓库零 crates 依赖 (无 Cargo.lock 网络需求)。
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write # tag 时创建 Release 需要
+
+jobs:
+  test:
+    name: 单元测试 (Windows 真机)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 GNU 工具链
+        shell: bash
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+          rustc -V && cargo -V
+
+      - name: 运行单元测试
+        shell: bash
+        run: |
+          set -o pipefail
+          # 调试: 源文件 EOL 证据 (CRLF 行数)
+          CR=$(tr -cd '\r' < src/tools/hosts.rs | wc -c)
+          echo "::notice::hosts.rs 中 CR 字节数 = $CR (0 = 纯 LF)"
+          cargo test --release -- --nocapture 2>&1 | tee test-output.txt || {
+            echo "::group::失败摘要"
+            grep -E "panicked|FAILED|^error|failures:|test result|left:|right:|assertion" test-output.txt | head -80
+            echo "::endgroup::"
+            grep -E "panicked|FAILED|^error|left:|right:|assertion" test-output.txt | head -40 | sed "s/^/::error::/"
+            exit 1
+          }
+
+      - name: 上传测试输出 (调试)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output
+          path: test-output.txt
+          if-no-files-found: ignore
+
+  build:
+    name: Release 构建 + PE 校验
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 GNU 工具链
+        shell: bash
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+
+      - name: 构建 Release
+        run: cargo build --release
+
+      - name: 校验 PE Subsystem=2 (GUI) 与导出信息
+        shell: pwsh
+        run: |
+          $exe = "target/release/toolrs.exe"
+          if (!(Test-Path $exe)) { throw "缺少 $exe" }
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          $e_lfanew = [BitConverter]::ToInt32($bytes, 0x3C)
+          # PE 签名 "PE\0\0"
+          $sig = [BitConverter]::ToUInt32($bytes, $e_lfanew)
+          if ($sig -ne 0x00004550) { throw "PE 签名错误: $sig" }
+          # OptionalHeader.Subsystem: PE32+ 在 e_lfanew + 4(COFF) + 20(FileHeader) + 68
+          $opt = $e_lfanew + 24
+          $magic = [BitConverter]::ToUInt16($bytes, $opt)
+          if ($magic -ne 0x20B) { throw "期望 PE32+ (0x20B), 实得 0x$($magic.ToString('X'))" }
+          $subsystem = [BitConverter]::ToUInt16($bytes, $opt + 68)
+          if ($subsystem -ne 2) { throw "Subsystem=$subsystem, 期望 2 (GUI)" }
+          $size = (Get-Item $exe).Length
+          Write-Host "OK: $exe  size=$size  Subsystem=2 (GUI)  PE32+"
+
+      - name: 生成 SHA256SUMS
+        shell: bash
+        run: |
+          cd target/release
+          sha256sum toolrs.exe > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: toolrs-windows-x64
+          path: |
+            target/release/toolrs.exe
+            target/release/SHA256SUMS
+
+  release:
+    name: 创建 GitHub Release (tag)
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: toolrs-windows-x64
+          path: dist
+
+      - name: 创建 Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            dist/toolrs.exe dist/SHA256SUMS \
+            --title "ToolRS ${GITHUB_REF_NAME}" \
+            --generate-notes

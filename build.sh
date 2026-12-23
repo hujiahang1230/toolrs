@@ -21,6 +21,7 @@ source "$TOOLCHAIN_ENV"
 cd "$(dirname "$0")"
 
 cargo build --release \
+    --config sandbox.config.toml \
     --target .cargo/x86_64-pc-windows-gnu.json \
     -Zbuild-std=std,panic_abort \
     -Zjson-target-spec \

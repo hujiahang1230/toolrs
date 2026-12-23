@@ -2,6 +2,7 @@
 
 pub mod ctl;
 pub mod dialog;
+pub mod task;
 mod page_apps;
 mod page_files;
 mod page_finder;
@@ -15,7 +16,12 @@ mod page_svc;
 mod page_shot;
 mod page_startup;
 mod page_users;
+mod page_cliphist;
+mod page_errcode;
+mod page_hosts;
+mod page_shutdown;
 mod page_sys;
+mod page_texttool;
 
 use crate::ffi;
 use crate::util::wide;
@@ -34,12 +40,12 @@ pub const CH: i32 = 684; // 内容区高 = 700 - 16
 const NAV_X: i32 = 8;
 const NAV_Y: i32 = 8;
 const NAV_W: i32 = 112;
-const NAV_H: i32 = 34;
-const NAV_GAP: i32 = 6;
+const NAV_H: i32 = 26; // v0.2: 14→19 项, 压缩高度
+const NAV_GAP: i32 = 4;
 
-const NAV_LABELS: [&str; 14] = [
+const NAV_LABELS: [&str; 19] = [
     "系统", "进程", "服务", "网络", "注册表", "截图", "文件", "启动项", "已安装", "网络工具", "文件搜索", "用户账户",
-    "隐私清理", "帮助",
+    "隐私清理", "帮助", "错误代码", "文本工具", "剪贴板", "Hosts规则", "定时关机",
 ];
 
 const ID_NAV_BASE: u32 = 100;
@@ -134,6 +140,43 @@ const ID_FIND_NAME: i32 = 225;
 const ID_FIND_PATTERN: i32 = 226;
 const ID_LV_BIG: i32 = 228;
 const ID_LV_FOUND: i32 = 229;
+// v0.2: 侧栏底部 / 提权 / 导出菜单
+const ID_TASK_CANCEL: i32 = 340; // 侧栏取消按钮
+const ID_ELEV: i32 = 341; // 侧栏提权按钮
+// 错误代码页
+const ID_EC_QUERY: i32 = 280;
+const ID_EC_EDIT: i32 = 281;
+// 文本工具页
+const ID_TT_SHA: i32 = 285;
+const ID_TT_B64E: i32 = 286;
+const ID_TT_B64D: i32 = 287;
+const ID_TT_UUID: i32 = 288;
+const ID_TT_PW: i32 = 289;
+const ID_TT_IN: i32 = 290;
+const ID_TT_OUT: i32 = 291;
+const ID_TT_FULL: i32 = 292;
+// 剪贴板历史页
+const ID_CH_CLEAR: i32 = 293;
+const ID_CH_LV: i32 = 294;
+const ID_CH_REFRESH: i32 = 295;
+const ID_CH_EMPTY: i32 = 296;
+// Hosts 规则页
+const ID_HS_LV: i32 = 300;
+const ID_HS_REFRESH: i32 = 301;
+const ID_HS_TOGGLE: i32 = 302;
+const ID_HS_ADD: i32 = 303;
+const ID_HS_DEL: i32 = 304;
+const ID_HS_SAVE: i32 = 305;
+// 定时关机页
+const ID_SD_SHUTDOWN: i32 = 310;
+const ID_SD_REBOOT: i32 = 311;
+const ID_SD_MIN: i32 = 312;
+const ID_SD_FORCE: i32 = 313;
+const ID_SD_START: i32 = 314;
+const ID_SD_CANCEL: i32 = 315;
+const ID_SD_TIMER: u32 = 325; // 页面级 1s 定时器 id
+const ID_MENU_COPY_TSV: i32 = 350; // 导出菜单: 复制
+const ID_MENU_SAVE_CSV: i32 = 351; // 导出菜单: 另存 CSV
 // 列表视图
 const ID_LV_SYS: i32 = 180;
 const ID_LV_DISK: i32 = 181;
@@ -151,6 +194,10 @@ const ID_LV_REG_VAL: i32 = 188;
 
 pub struct App {
     pub active: usize,
+    /// 主窗口句柄
+    main: isize,
+    /// 长操作运行器 (2.1 线程框架)
+    tasks: task::Runner,
     sys: page_sys::Page,
     ps: page_proc::Page,
     svc: page_svc::Page,
@@ -165,6 +212,11 @@ pub struct App {
     users: page_users::Page,
     privacy: page_privacy::Page,
     help: page_help::Page,
+    errcode: page_errcode::Page,
+    texttool: page_texttool::Page,
+    cliphist: page_cliphist::Page,
+    hosts: page_hosts::Page,
+    shutdown: page_shutdown::Page,
 }
 
 impl App {
@@ -175,9 +227,28 @@ impl App {
             ctl::button(main, label, (ID_NAV_BASE + i as u32) as i32, NAV_X, y, NAV_W, NAV_H);
         }
 
+        // v0.2 侧栏底部: 状态区 + 取消 + 提权 (常驻, 不随页面隐藏)
+        let lbl_status = ctl::create(
+            main,
+            "EDIT",
+            "",
+            ffi::WS_CHILD | ffi::WS_VISIBLE | ffi::ES_MULTILINE | ffi::ES_READONLY | ffi::WS_VSCROLL,
+            0,
+            NAV_X,
+            580,
+            NAV_W,
+            44,
+            0,
+        );
+        let _ = lbl_status;
+        ctl::button(main, "取消任务", ID_TASK_CANCEL, NAV_X, 628, NAV_W, 26);
+        ctl::button(main, "以管理员运行", ID_ELEV, NAV_X, 658, NAV_W, 26);
+
         // 页面 (控件先全部创建, 随后隐藏非活动页)
         let mut app = Self {
             active: 0,
+            main,
+            tasks: task::Runner::new(main),
             sys: page_sys::Page::create(main),
             ps: page_proc::Page::create(main),
             svc: page_svc::Page::create(main),
@@ -192,12 +263,51 @@ impl App {
             users: page_users::Page::create(main),
             privacy: page_privacy::Page::create(main),
             help: page_help::Page::create(main),
+            errcode: page_errcode::Page::create(main),
+            texttool: page_texttool::Page::create(main),
+            cliphist: page_cliphist::Page::create(main),
+            hosts: page_hosts::Page::create(main),
+            shutdown: page_shutdown::Page::create(main),
         };
+        app.tasks.bind_status(lbl_status);
+        unsafe { ffi::AddClipboardFormatListener(main) }; // 3.9: WM_CLIPBOARDUPDATE
+        app.apply_elevation_state(); // 2.2: 非提权时需管理员的按钮置灰
         app.show_page(0);
         app
     }
 
-    fn page_ctrls(&self) -> [&Vec<isize>; 14] {
+    /// 2.2: 需提权操作在非提权状态下置灰 (进程内状态不变, 只需一次)
+    fn apply_elevation_state(&self) {
+        if crate::tools::admin::is_elevated() {
+            return;
+        }
+        // 明确需要管理员的按钮: 服务启停 / 用户增删改 / Hosts 保存
+        for id in [
+            ID_SVC_START,
+            ID_SVC_STOP,
+            ID_SU_DELETE,
+            ID_U_NEW,
+            ID_U_TOGGLE,
+            ID_U_PASS,
+            ID_U_DELETE,
+            ID_HS_SAVE,
+        ] {
+            let h = unsafe { ffi::GetDlgItem(self.main, id) };
+            if h != 0 {
+                ctl::enable(h, false);
+            }
+        }
+    }
+
+    /// 3.9: 剪贴板更新 (UI 线程) — 记录/刷新历史页
+    fn on_clipboard_update(&mut self) {
+        crate::tools::cliphist::on_update();
+        if self.active == 16 {
+            self.cliphist.refresh();
+        }
+    }
+
+    fn page_ctrls(&self) -> [&Vec<isize>; 19] {
         [
             &self.sys.ctrls,
             &self.ps.ctrls,
@@ -213,10 +323,18 @@ impl App {
             &self.users.ctrls,
             &self.privacy.ctrls,
             &self.help.ctrls,
+            &self.errcode.ctrls,
+            &self.texttool.ctrls,
+            &self.cliphist.ctrls,
+            &self.hosts.ctrls,
+            &self.shutdown.ctrls,
         ]
     }
 
     fn show_page(&mut self, idx: usize) {
+        // 2.1: 页面切换 → 取消旧任务并丢弃其结果; 2.3: 日志带页面上下文
+        self.tasks.invalidate();
+        crate::tools::log::set_context(NAV_LABELS[idx]);
         let lists = self.page_ctrls();
         for (i, list) in lists.iter().enumerate() {
             for &h in list.iter() {
@@ -234,17 +352,86 @@ impl App {
             7 => self.startup.refresh(),
             8 => self.apps.refresh(),
             11 => self.users.refresh(),
-            9 | 10 | 12 | 13 => {}
+            16 => self.cliphist.refresh(),
+            17 => self.hosts.refresh(),
+            9 | 10 | 12 | 13 | 14 | 15 | 18 => {}
             _ => {}
         }
     }
 
+    /// 任务结果到达 (UI 线程): 分发到当前页面, 当前代之外直接丢弃
+    fn on_task_done(&mut self, done: task::Done) {
+        if !self.tasks.claim(done.gen) {
+            return; // 旧代结果 (页面已切换/新任务已启动)
+        }
+        let summary = match done.outcome {
+            task::Outcome::Ping(res, cancelled) => {
+                self.netkit.on_ping(res, cancelled);
+                None
+            }
+            task::Outcome::Port(res, cancelled) => {
+                self.net.on_probe(res, cancelled);
+                None
+            }
+            task::Outcome::FindBig(res) => self.finder.on_find_big(res),
+            task::Outcome::FindName(res) => self.finder.on_find_name(res),
+        };
+        self.tasks.finish();
+        if let Some(s) = summary {
+            self.tasks.set_status(&s); // 页面汇总文案留在侧栏状态区
+        }
+    }
+
+    /// 2.2: 以管理员身份重启 (ShellExecuteW runas; 提示状态将丢失)
+    fn do_elevate(&mut self) {
+        if crate::tools::admin::is_elevated() {
+            ctl::info(self.main, "当前已是管理员权限");
+            return;
+        }
+        if !ctl::confirm(
+            self.main,
+            "将以管理员身份重启 ToolRS。\n\n未保存的设置/筛选状态将丢失, 重启后自动恢复默认视图。\n继续?",
+        ) {
+            return;
+        }
+        match crate::tools::admin::restart_elevated() {
+            Ok(()) => {
+                crate::tools::log::info("用户请求提权重启, 关闭当前进程");
+                unsafe { ffi::PostMessageW(self.main, ffi::WM_CLOSE, 0, 0) };
+            }
+            Err(e) if e == "CANCELLED" => {} // UAC 选了"否": 静默
+            Err(e) => ctl::error(self.main, &format!("提权重启失败: {e}")),
+        }
+    }
+
     fn command(&mut self, id: u32, code: i32) {
-        if (ID_NAV_BASE..ID_NAV_BASE + 14).contains(&id) {
+        if (ID_NAV_BASE..ID_NAV_BASE + NAV_LABELS.len() as u32).contains(&id) {
             self.show_page((id - ID_NAV_BASE) as usize);
             return;
         }
         match id as i32 {
+            ID_TASK_CANCEL => self.tasks.cancel(),
+            ID_ELEV => self.do_elevate(),
+            ID_EC_QUERY => self.errcode.query(),
+            ID_TT_SHA => self.texttool.sha256(),
+            ID_TT_B64E => self.texttool.b64_encode(),
+            ID_TT_B64D => self.texttool.b64_decode(),
+            ID_TT_UUID => self.texttool.uuid(),
+            ID_TT_PW => self.texttool.password(),
+            ID_CH_REFRESH => self.cliphist.refresh(),
+            ID_CH_CLEAR => self.cliphist.clear(),
+            ID_CH_EMPTY => self.cliphist.clear_all(),
+            ID_HS_REFRESH => self.hosts.refresh(),
+            ID_HS_TOGGLE => self.hosts.toggle(),
+            ID_HS_ADD => self.hosts.add(),
+            ID_HS_DEL => self.hosts.del(),
+            ID_HS_SAVE => self.hosts.save(),
+            ID_SD_START => {
+                let running = self.tasks.is_running();
+                self.shutdown.start(running)
+            }
+            ID_SD_CANCEL => self.shutdown.cancel(),
+
             ID_SYS_REFRESH => self.sys.refresh(),
             ID_PS_REFRESH => self.ps.refresh(),
             ID_PS_KILL => self.ps.kill(),
@@ -253,7 +440,7 @@ impl App {
             ID_SVC_START => self.svc.start(),
             ID_SVC_STOP => self.svc.stop(),
             ID_NET_REFRESH => self.net.refresh(),
-            ID_NET_PROBE => self.net.probe(),
+            ID_NET_PROBE => self.net.probe(&self.tasks),
             ID_REG_OPEN => self.reg.open_from_edit(),
             ID_REG_UP => self.reg.go_up(),
             ID_REG_REFRESH => self.reg.refresh(),
@@ -288,11 +475,11 @@ impl App {
             ID_PV_CLEAN => self.privacy.clean(),
             ID_APPS_REFRESH => self.apps.refresh(),
             ID_APPS_UNINSTALL => self.apps.uninstall(),
-            ID_NETKIT_PING => self.netkit.do_ping(),
+            ID_NETKIT_PING => self.netkit.do_ping(&self.tasks),
             ID_NETKIT_DNS => self.netkit.do_dns(),
             ID_FIND_BROWSE => self.finder.browse_dir(),
-            ID_FIND_BIG => self.finder.search_big(),
-            ID_FIND_NAME => self.finder.search_name(),
+            ID_FIND_BIG => self.finder.search_big(&self.tasks),
+            ID_FIND_NAME => self.finder.search_name(&self.tasks),
             _ => {
                 let _ = code;
             }
@@ -308,6 +495,92 @@ impl App {
         if id == ID_LV_BIG && (code == ffi::NM_DBLCLK || code == ffi::LVN_ITEMACTIVATE) {
             self.finder.reveal_selected();
         }
+        // 剪贴板历史: 双击一条 → 复制回剪贴板
+        if id == ID_CH_LV && (code == ffi::NM_DBLCLK || code == ffi::LVN_ITEMACTIVATE) {
+            self.cliphist.copy_back();
+        }
+        // 2.4: 所有已注册 ListView 的右键 → 导出菜单 (复制 TSV / 另存 CSV)
+        if code == ffi::NM_RCLICK && ctl::lv_by_id(id).is_some() {
+            self.export_menu(id);
+        }
+    }
+
+    /// 结果导出右键菜单 (2.4): 一次开发, 全列表页受益
+    fn export_menu(&mut self, lv_id: i32) {
+        let Some((lv, _headers)) = ctl::lv_by_id(lv_id) else {
+            return;
+        };
+        if ctl::lv_count(lv) == 0 {
+            ctl::info(self.main, "列表为空, 没有可导出的内容");
+            return;
+        }
+        unsafe {
+            let menu = ffi::CreatePopupMenu();
+            if menu == 0 {
+                return;
+            }
+            let t1 = wide("复制为 TSV (可粘贴到 Excel)");
+            let t2 = wide("另存为 CSV (UTF-8 BOM)…");
+            ffi::AppendMenuW(menu, ffi::MF_STRING, ID_MENU_COPY_TSV as usize, t1.as_ptr());
+            ffi::AppendMenuW(menu, ffi::MF_SEPARATOR, 0, std::ptr::null());
+            ffi::AppendMenuW(menu, ffi::MF_STRING, ID_MENU_SAVE_CSV as usize, t2.as_ptr());
+            let mut pt: ffi::POINT = std::mem::zeroed();
+            ffi::GetCursorPos(&mut pt);
+            // 弹出前激活窗口, 否则菜单立即失去焦点
+            ffi::SetForegroundWindow(self.main);
+            let cmd = ffi::TrackPopupMenu(
+                menu,
+                ffi::TPM_RETURNCMD | ffi::TPM_RIGHTBUTTON,
+                pt.x,
+                pt.y,
+                0,
+                self.main,
+                std::ptr::null(),
+            ) as i32;
+            ffi::DestroyMenu(menu);
+            match cmd {
+                ID_MENU_COPY_TSV => self.export_copy_tsv(lv_id),
+                ID_MENU_SAVE_CSV => self.export_save_csv(lv_id),
+                _ => {}
+            }
+        }
+    }
+
+    fn export_copy_tsv(&self, lv_id: i32) {
+        let Some((lv, headers)) = ctl::lv_by_id(lv_id) else {
+            return;
+        };
+        let cols = headers.len();
+        let rows = ctl::lv_all_rows(lv, cols);
+        let text = ctl::tsv(&headers, &rows);
+        match ctl::clipboard_set_text(self.main, &text) {
+            Ok(()) => ctl::info(self.main, &format!("已复制 {} 行 (TSV) 到剪贴板", rows.len())),
+            Err(e) => ctl::error(self.main, &format!("复制失败: {e}")),
+        }
+    }
+
+    fn export_save_csv(&self, lv_id: i32) {
+        let Some((lv, headers)) = ctl::lv_by_id(lv_id) else {
+            return;
+        };
+        let cols = headers.len();
+        let rows = ctl::lv_all_rows(lv, cols);
+        let Some(path) = ctl::file_dialog(
+            self.main,
+            "另存结果为 CSV",
+            &[("CSV 文件", "*.csv")],
+            Some("toolrs-export.csv"),
+            true,
+        ) else {
+            return;
+        };
+        let body = ctl::csv(&headers, &rows);
+        let mut bytes = vec![0xEF, 0xBB, 0xBF]; // UTF-8 BOM (Excel 中文兼容)
+        bytes.extend_from_slice(body.as_bytes());
+        match std::fs::write(&path, &bytes) {
+            Ok(()) => crate::tools::log::info("导出 CSV 完成"),
+            Err(e) => ctl::error(self.main, &format!("写入失败: {e}")),
+        }
     }
 }
 
@@ -317,6 +590,36 @@ impl App {
 
 extern "system" fn main_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize {
     match msg {
+        ffi::WM_APP_TASK_DONE => {
+            let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
+            if !ptr.is_null() {
+                let d = unsafe { Box::from_raw(lparam as *mut task::Done) };
+                unsafe { &mut *ptr }.on_task_done(*d);
+            }
+            0
+        }
+        ffi::WM_APP_TASK_PROGRESS => {
+            let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
+            if !ptr.is_null() {
+                let p = unsafe { Box::from_raw(lparam as *mut task::Progress) };
+                unsafe { &mut *ptr }.tasks.on_progress(p);
+            }
+            0
+        }
+        ffi::WM_CLIPBOARDUPDATE => {
+            let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
+            if !ptr.is_null() {
+                unsafe { &mut *ptr }.on_clipboard_update();
+            }
+            0
+        }
+        ffi::WM_TIMER => {
+            let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
+            if !ptr.is_null() && wparam == ID_SD_TIMER as usize {
+                unsafe { &mut *ptr }.shutdown.tick();
+            }
+            0
+        }
         ffi::WM_COMMAND => {
             let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
             if !ptr.is_null() {
@@ -335,6 +638,13 @@ extern "system" fn main_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize
             0
         }
         ffi::WM_DESTROY => {
+            let ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut App;
+            if !ptr.is_null() {
+                let app = unsafe { &mut *ptr };
+                app.tasks.shutdown(); // 2.1: 关窗先停工作线程
+                app.shutdown.shutdown_cleanup(); // 3.11: 停掉倒计时, 不触发
+                unsafe { ffi::RemoveClipboardFormatListener(hwnd) };
+            }
             unsafe { ffi::PostQuitMessage(0) };
             0
         }

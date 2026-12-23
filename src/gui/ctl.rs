@@ -74,6 +74,19 @@ pub fn checkbox(parent: isize, text: &str, id: i32, x: i32, y: i32, w: i32, h: i
 }
 
 /// 静态文本标签
+/// 单选按钮 (BS_AUTORADIOBUTTON; 同组需紧邻创建, first=组首)
+pub fn radio(parent: isize, text: &str, id: i32, x: i32, y: i32, w: i32, h: i32, first: bool) -> isize {
+    let style = ffi::BS_AUTORADIOBUTTON | if first { ffi::WS_GROUP } else { 0 };
+    create(parent, "BUTTON", text, style, 0, id, x, y, w, h)
+}
+
+/// 复选/单选是否勾选
+pub fn is_checked(h: impl std::borrow::Borrow<isize>) -> bool {
+    unsafe {
+        ffi::SendMessageW(*h.borrow(), ffi::BM_GETCHECK, 0, 0) as isize == ffi::BST_CHECKED
+    }
+}
+
 pub fn label(parent: isize, text: &str, x: i32, y: i32, w: i32, h: i32) -> isize {
     create(parent, "STATIC", text, ffi::SS_LEFT, 0, 0, x, y, w, h)
 }
@@ -204,6 +217,7 @@ pub fn info(parent: isize, text: &str) {
 }
 
 pub fn error(parent: isize, text: &str) {
+    crate::tools::log::error(text); // 2.3: 报错弹窗同步写日志 (内容在 log 内脱敏)
     msgbox(
         parent,
         text,
@@ -252,6 +266,12 @@ pub fn listview(parent: isize, id: i32, x: i32, y: i32, w: i32, h: i32) -> isize
 
 /// 添加列: (标题, 宽度, 右对齐?)
 pub fn lv_columns(lv: isize, cols: &[(&str, i32, bool)]) {
+    // 2.4: 按控件 id 自动注册 (导出右键菜单用)
+    let ctrl_id = unsafe { ffi::GetDlgCtrlID(lv) };
+    if ctrl_id > 0 {
+        let titles: Vec<&str> = cols.iter().map(|c| c.0).collect();
+        register_lv(ctrl_id, lv, &titles);
+    }
     for (i, (title, width, right)) in cols.iter().enumerate() {
         let mut col: ffi::LVCOLUMNW = unsafe { std::mem::zeroed() };
         col.mask = ffi::LVCF_FMT | ffi::LVCF_WIDTH | ffi::LVCF_TEXT | ffi::LVCF_SUBITEM;
@@ -455,4 +475,145 @@ pub fn file_dialog(
         return None;
     }
     Some(wbuf(&buf))
+}
+
+// ---------------------------------------------------------------------------
+// v0.2: ListView 注册表 (NM_RCLICK 导出右键) / 行收集 / 剪贴板文本 / CSV
+// ---------------------------------------------------------------------------
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::OnceLock;
+
+/// 注册 ListView: 页面创建后调用, 导出右键按控件 id 查回表头
+pub fn register_lv(id: i32, hwnd: isize, headers: &[&str]) {
+    let map = lv_registry();
+    if let Ok(mut g) = map.lock() {
+        g.insert(id, (hwnd, headers.iter().map(|s| s.to_string()).collect()));
+    }
+}
+
+fn lv_registry() -> &'static Mutex<HashMap<i32, (isize, Vec<String>)>> {
+    static M: OnceLock<Mutex<HashMap<i32, (isize, Vec<String>)>>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 按控件 id 查注册的 ListView (None = 未注册)
+pub fn lv_by_id(id: i32) -> Option<(isize, Vec<String>)> {
+    lv_registry().lock().ok().and_then(|g| g.get(&id).cloned())
+}
+
+pub fn lv_count(lv: isize) -> usize {
+    unsafe { ffi::SendMessageW(lv, ffi::LVM_GETITEMCOUNT, 0, 0) as usize }
+}
+
+/// 收集全部行 (导出用)
+pub fn lv_all_rows(lv: isize, cols: usize) -> Vec<Vec<String>> {
+    let n = lv_count(lv);
+    (0..n as i32).map(|r| lv_row(lv, r, cols)).collect()
+}
+
+/// 写文本到剪贴板 (CF_UNICODETEXT; 覆盖旧内容)
+pub fn clipboard_set_text(parent: isize, text: &str) -> Result<(), String> {
+    crate::tools::cliphist::mark_own_write(); // 2.1/3.9: 自己的写入不进历史 (防循环)
+    let w = wide(text);
+    unsafe {
+        if ffi::OpenClipboard(parent) == 0 {
+            return Err(format!("OpenClipboard 失败 ({})", crate::util::last_error()));
+        }
+        let _ = ffi::EmptyClipboard();
+        let bytes = w.len() * 2; // 含结尾 NUL (wide() 自带)
+        let mem = ffi::GlobalAlloc(ffi::GMEM_MOVEABLE, bytes);
+        if mem == 0 {
+            let e = crate::util::last_error();
+            ffi::CloseClipboard();
+            return Err(format!("GlobalAlloc 失败 ({e})"));
+        }
+        let p = ffi::GlobalLock(mem);
+        if p.is_null() {
+            ffi::CloseClipboard();
+            return Err("GlobalLock 失败".into());
+        }
+        std::ptr::copy_nonoverlapping(w.as_ptr(), p as *mut u16, w.len());
+        ffi::GlobalUnlock(mem);
+        if ffi::SetClipboardData(ffi::CF_UNICODETEXT, mem) == 0 {
+            let e = crate::util::last_error();
+            ffi::CloseClipboard();
+            return Err(format!("SetClipboardData 失败 ({e})"));
+        }
+        ffi::CloseClipboard();
+        Ok(())
+    }
+}
+
+/// TSV 序列化 (复制用): 表头 + 行, 单元格内 tab/换行替换为空格
+pub fn tsv(headers: &[String], rows: &[Vec<String>]) -> String {
+    let mut out = String::new();
+    out.push_str(&join_tsv(headers));
+    for r in rows {
+        out.push('\n');
+        out.push_str(&join_tsv(r));
+    }
+    out
+}
+
+fn join_tsv(cells: &[String]) -> String {
+    cells
+        .iter()
+        .map(|c| c.replace(['\t', '\r', '\n'], " "))
+        .collect::<Vec<_>>()
+        .join("\t")
+}
+
+/// CSV 序列化 (UTF-8 BOM 由写入方添加): RFC4180 引号转义
+pub fn csv(headers: &[String], rows: &[Vec<String>]) -> String {
+    let mut out = String::new();
+    out.push_str(&join_csv(headers));
+    for r in rows {
+        out.push_str("\r\n");
+        out.push_str(&join_csv(r));
+    }
+    out
+}
+
+fn join_csv(cells: &[String]) -> String {
+    cells.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(",")
+}
+
+fn csv_field(c: &str) -> String {
+    if c.contains(',') || c.contains('"') || c.contains('\n') || c.contains('\r') {
+        format!("\"{}\"", c.replace('"', "\"\""))
+    } else {
+        c.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn tsv_replaces_specials() {
+        let h = s(&["名称", "路径"]);
+        let rows = vec![s(&["a\tb", "c\nd"])];
+        assert_eq!(tsv(&h, &rows), "名称\t路径\na b\tc d");
+    }
+
+    #[test]
+    fn csv_quotes_and_escapes() {
+        let h = s(&["名", "备注"]);
+        let rows = vec![s(&["含,逗号", "说\"话\""])];
+        assert_eq!(csv(&h, &rows), "名,备注\r\n\"含,逗号\",\"说\"\"话\"\"\"");
+    }
+
+    #[test]
+    fn csv_plain_no_quotes() {
+        let h = s(&["a"]);
+        let rows = vec![s(&["b"])];
+        assert_eq!(csv(&h, &rows), "a\r\nb");
+    }
 }
