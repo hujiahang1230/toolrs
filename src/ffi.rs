@@ -1588,8 +1588,65 @@ pub const FORMAT_MESSAGE_ARGUMENT_ARRAY: DWORD = 0x0000_2000;
 // --- 文件属性 ---
 pub const INVALID_FILE_ATTRIBUTES: DWORD = 0xFFFF_FFFF;
 
+// --- 文件 I/O (v0.3 4.1 扫描器 / 4.3 重复文件流式哈希) ---
+pub const FILE_READ_DATA: DWORD = 0x0001;
+pub const FILE_READ_ATTRIBUTES: DWORD = 0x0080;
+pub const FILE_SHARE_READ: DWORD = 0x0000_0001;
+pub const FILE_SHARE_WRITE: DWORD = 0x0000_0002;
+pub const FILE_SHARE_DELETE: DWORD = 0x0000_0004;
+pub const OPEN_EXISTING: DWORD = 3;
+pub const FILE_FLAG_NO_RECALL: DWORD = 0x0040_0000; // 云端占位: 只取元数据, 绝不触发下载
+pub const FILE_FLAG_SEQUENTIAL_SCAN: DWORD = 0x0800_0000;
+pub const GENERIC_READ: DWORD = 0x8000_0000;
+
+/// FILE_INFO_BY_HANDLE_CLASS
+pub const FileStandardInfo: u32 = 1;
+pub const FileIdInfo: u32 = 18;
+
+#[repr(C)]
+pub struct FILE_STANDARD_INFO {
+    pub AllocationSize: u64,
+    pub EndOfFile: u64,
+    pub NumberOfLinks: u32,
+    pub DeletePending: i8,
+    pub Directory: i8,
+}
+
+#[repr(C)]
+pub struct FILE_ID_128 {
+    pub Identifier: [u8; 16],
+}
+
+#[repr(C)]
+pub struct FILE_ID_INFO {
+    pub VolumeSerialNumber: u64,
+    pub FileId: FILE_ID_128,
+}
+
 extern "system" {
     pub fn GetFileAttributesW(lpFileName: *const WCHAR) -> DWORD;
+    pub fn CreateFileW(
+        lpFileName: *const WCHAR,
+        dwDesiredAccess: DWORD,
+        dwShareMode: DWORD,
+        lpSecurityAttributes: *mut c_void,
+        dwCreationDisposition: DWORD,
+        dwFlagsAndAttributes: DWORD,
+        hTemplateFile: HANDLE,
+    ) -> HANDLE;
+    pub fn ReadFile(
+        hFile: HANDLE,
+        lpBuffer: *mut c_void,
+        nNumberOfBytesToRead: DWORD,
+        lpNumberOfBytesRead: *mut DWORD,
+        lpOverlapped: *mut c_void,
+    ) -> BOOL;
+    pub fn GetFileInformationByHandleEx(
+        hFile: HANDLE,
+        FileInformationClass: u32,
+        lpFileInformation: *mut c_void,
+        dwBufferSize: u32,
+    ) -> BOOL;
 }
 
 // --- 文件扫描约定 (云占位属性) ---

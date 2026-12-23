@@ -1,3 +1,4 @@
+pub mod scan; // v0.3 4.1 统一扫描器 (§2.5 约定唯一实现)
 pub mod cliphist; // 3.9 剪贴板历史 (仅内存)
 pub mod errcode; // 3.7 错误代码查询
 pub mod shutdown; // 3.11 定时关机/重启
