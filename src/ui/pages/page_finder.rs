@@ -2,7 +2,9 @@
 
 use crate::app_state::AppState;
 use crate::ui::components::{
-    card::card, data_table::{data_table_rows, ColSpec}, page_scaffold::page_scaffold,
+    card::card,
+    data_table::{data_table_rows, ColSpec},
+    page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
 use eframe::egui::{RichText, TextEdit, Ui};
@@ -93,6 +95,13 @@ fn find_table(
         .map(|(p, sz)| vec![p.clone(), crate::util::human_size(*sz)])
         .collect();
     let mut sel = selected;
-    data_table_rows(ui, id, &["路径", "大小"], &[ColSpec::Remainder(1.0), ColSpec::Exact(110.0)], &rows, &mut sel);
+    data_table_rows(
+        ui,
+        id,
+        &["路径", "大小"],
+        &[ColSpec::Remainder(1.0), ColSpec::Exact(110.0)],
+        &rows,
+        &mut sel,
+    );
     set(sel);
 }

@@ -8,11 +8,7 @@ pub fn collect() -> Vec<(String, String)> {
     let mut size: ffi::DWORD = 256;
     let mut buf = vec![0u16; size as usize];
     let user_ok = unsafe { ffi::GetUserNameW(buf.as_mut_ptr(), &mut size) } != 0;
-    let user = if user_ok {
-        wbuf(&buf)
-    } else {
-        "-".into()
-    };
+    let user = if user_ok { wbuf(&buf) } else { "-".into() };
 
     let mut size2: ffi::DWORD = 512;
     let mut buf2 = vec![0u16; size2 as usize];
@@ -56,11 +52,7 @@ pub fn collect() -> Vec<(String, String)> {
         let mut n: ffi::DWORD = 256;
         let mut b = vec![0u16; n as usize];
         if unsafe {
-            ffi::GetComputerNameExW(
-                ffi::COMPUTER_NAME_PHYSICAL_DNS_HOST,
-                b.as_mut_ptr(),
-                &mut n,
-            )
+            ffi::GetComputerNameExW(ffi::COMPUTER_NAME_PHYSICAL_DNS_HOST, b.as_mut_ptr(), &mut n)
         } != 0
         {
             wbuf(&b)

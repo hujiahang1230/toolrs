@@ -74,14 +74,7 @@ impl Capture {
             }
             let mut bits: *mut c_void = std::ptr::null_mut();
             let info = dib_info(w, h);
-            let dib = ffi::CreateDIBSection(
-                screen_dc,
-                &info,
-                ffi::DIB_RGB_COLORS,
-                &mut bits,
-                0,
-                0,
-            );
+            let dib = ffi::CreateDIBSection(screen_dc, &info, ffi::DIB_RGB_COLORS, &mut bits, 0, 0);
             if dib == 0 || bits.is_null() {
                 ffi::ReleaseDC(0, screen_dc);
                 return Err("创建 DIB Section 失败".into());
@@ -115,7 +108,17 @@ impl Capture {
     /// 用屏幕内容覆盖当前位图 (PrintWindow 失败时的回退)
     fn refill_from_screen(&self, x: i32, y: i32) {
         unsafe {
-            ffi::BitBlt(self.mem_dc, 0, 0, self.w, self.h, self.screen_dc, x, y, ffi::SRCCOPY);
+            ffi::BitBlt(
+                self.mem_dc,
+                0,
+                0,
+                self.w,
+                self.h,
+                self.screen_dc,
+                x,
+                y,
+                ffi::SRCCOPY,
+            );
         }
     }
 
@@ -146,17 +149,7 @@ impl Capture {
             }
             let x = ci.ptScreenPos.x - origin_x - ii.xHotspot as i32;
             let y = ci.ptScreenPos.y - origin_y - ii.yHotspot as i32;
-            ffi::DrawIconEx(
-                self.mem_dc,
-                x,
-                y,
-                ci.hCursor,
-                0,
-                0,
-                0,
-                0,
-                ffi::DI_NORMAL,
-            );
+            ffi::DrawIconEx(self.mem_dc, x, y, ci.hCursor, 0, 0, 0, 0, ffi::DI_NORMAL);
             if ii.hbmColor != 0 {
                 ffi::DeleteObject(ii.hbmColor);
             }
@@ -417,12 +410,7 @@ fn paint_overlay(hwnd: isize, st: &mut OverlayState) {
     }
 }
 
-extern "system" fn overlay_proc(
-    hwnd: isize,
-    msg: u32,
-    wparam: usize,
-    lparam: isize,
-) -> isize {
+extern "system" fn overlay_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize {
     if msg == ffi::WM_NCCREATE {
         // CREATESTRUCTW.lpCreateParams 位于首字段
         let state = unsafe { *(lparam as *const *mut OverlayState) };
@@ -432,7 +420,8 @@ extern "system" fn overlay_proc(
         return unsafe { ffi::DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
 
-    let state_ptr = unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut OverlayState;
+    let state_ptr =
+        unsafe { ffi::GetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA) } as *mut OverlayState;
     if state_ptr.is_null() {
         return unsafe { ffi::DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
@@ -712,4 +701,3 @@ pub fn default_filename(bmp: bool) -> String {
         format!("{name}.png")
     }
 }
-

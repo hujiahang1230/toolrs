@@ -41,7 +41,9 @@ fn fmt_ids() -> &'static [u32; 3] {
     static IDS: OnceLock<[u32; 3]> = OnceLock::new();
     IDS.get_or_init(|| unsafe {
         [
-            ffi::RegisterClipboardFormatW(wide("ExcludeClipboardContentFromMonitorProcessing").as_ptr()),
+            ffi::RegisterClipboardFormatW(
+                wide("ExcludeClipboardContentFromMonitorProcessing").as_ptr(),
+            ),
             ffi::RegisterClipboardFormatW(wide("Clipboard Viewer Ignore").as_ptr()),
             ffi::RegisterClipboardFormatW(wide("CanIncludeInClipboardHistory").as_ptr()),
         ]
@@ -102,8 +104,16 @@ pub fn capture() -> Result<Option<String>, String> {
             None
         } else {
             // 读 CanInclude 的 DWORD: 读不出 → Some(None) (视为排除)
-            let h = if f_ci != 0 { ffi::GetClipboardData(f_ci) } else { 0 };
-            let p = if h != 0 { ffi::GlobalLock(h) } else { std::ptr::null_mut() };
+            let h = if f_ci != 0 {
+                ffi::GetClipboardData(f_ci)
+            } else {
+                0
+            };
+            let p = if h != 0 {
+                ffi::GlobalLock(h)
+            } else {
+                std::ptr::null_mut()
+            };
             let v = if p.is_null() {
                 None
             } else {
@@ -170,7 +180,10 @@ pub fn on_update() {
 
 /// 历史快照 (UI 展示用)
 pub fn items() -> Vec<String> {
-    store().lock().map(|g| g.iter().cloned().collect()).unwrap_or_default()
+    store()
+        .lock()
+        .map(|g| g.iter().cloned().collect())
+        .unwrap_or_default()
 }
 
 pub fn clear() {

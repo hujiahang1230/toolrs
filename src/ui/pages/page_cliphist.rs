@@ -2,7 +2,9 @@
 
 use crate::app_state::AppState;
 use crate::ui::components::{
-    card::card, data_table::{data_table_rows, ColSpec}, empty_state::empty_state,
+    card::card,
+    data_table::{data_table_rows, ColSpec},
+    empty_state::empty_state,
     page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
@@ -69,7 +71,9 @@ fn copy_selected(state: &mut AppState) {
         state.notify_info("先选中一条历史");
         return;
     };
-    let Some(text) = state.clip_items.get(idx).cloned() else { return };
+    let Some(text) = state.clip_items.get(idx).cloned() else {
+        return;
+    };
     match crate::platform::windows::clipboard::set_text(&text) {
         Ok(()) => state.notify_success("已复制到系统剪贴板"),
         Err(e) => state.notify_error(e),

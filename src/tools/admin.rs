@@ -43,7 +43,9 @@ pub fn enable_shutdown_privilege() -> Result<(), String> {
         if ffi::LookupPrivilegeValueW(std::ptr::null(), name.as_ptr(), &mut luid) == 0 {
             let e = last_error();
             ffi::CloseHandle(token);
-            return Err(format!("LookupPrivilegeValue(SeShutdownPrivilege) 失败: {e}"));
+            return Err(format!(
+                "LookupPrivilegeValue(SeShutdownPrivilege) 失败: {e}"
+            ));
         }
         let tp = ffi::TOKEN_PRIVILEGES {
             PrivilegeCount: 1,
@@ -52,7 +54,14 @@ pub fn enable_shutdown_privilege() -> Result<(), String> {
                 Attributes: ffi::SE_PRIVILEGE_ENABLED,
             },
         };
-        let ok = ffi::AdjustTokenPrivileges(token, 0, &tp, 0, std::ptr::null_mut(), std::ptr::null_mut());
+        let ok = ffi::AdjustTokenPrivileges(
+            token,
+            0,
+            &tp,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
         // AdjustTokenPrivileges 返回 TRUE 仍可能部分失败 → 检查 GetLastError
         let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
         ffi::CloseHandle(token);
@@ -86,8 +95,16 @@ pub fn restart_elevated() -> Result<(), String> {
             0,
             verb.as_ptr(),
             file.as_ptr(),
-            if cwd.is_empty() { std::ptr::null() } else { params.as_ptr() },
-            if cwd.is_empty() { std::ptr::null() } else { dir.as_ptr() },
+            if cwd.is_empty() {
+                std::ptr::null()
+            } else {
+                params.as_ptr()
+            },
+            if cwd.is_empty() {
+                std::ptr::null()
+            } else {
+                dir.as_ptr()
+            },
             ffi::SW_SHOWNORMAL,
         ) as usize;
         if ret > 32 {

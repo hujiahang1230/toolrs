@@ -56,7 +56,11 @@ fn open_scm() -> Result<ffi::SC_HANDLE, String> {
     Ok(h)
 }
 
-fn open_service(scm: ffi::SC_HANDLE, name: &str, access: ffi::DWORD) -> Result<ffi::SC_HANDLE, String> {
+fn open_service(
+    scm: ffi::SC_HANDLE,
+    name: &str,
+    access: ffi::DWORD,
+) -> Result<ffi::SC_HANDLE, String> {
     let n = wide(name);
     let h = unsafe { ffi::OpenServiceW(scm, n.as_ptr(), access) };
     if h == 0 {
@@ -108,7 +112,8 @@ pub fn collect_services(filter: Option<&str>) -> Result<Vec<SvcRow>, String> {
         };
         if probe_ok == 0 {
             let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
-            if needed == 0 || (code != ffi::ERROR_MORE_DATA && code != ffi::ERROR_INSUFFICIENT_BUFFER)
+            if needed == 0
+                || (code != ffi::ERROR_MORE_DATA && code != ffi::ERROR_INSUFFICIENT_BUFFER)
             {
                 unsafe { ffi::CloseServiceHandle(scm) };
                 return Err(format!("枚举服务失败: {}", os_error(code)));
@@ -145,8 +150,7 @@ pub fn collect_services(filter: Option<&str>) -> Result<Vec<SvcRow>, String> {
                 None => true,
                 Some(f) => {
                     let f = f.to_lowercase();
-                    svc_name.to_lowercase().contains(&f)
-                        || display.to_lowercase().contains(&f)
+                    svc_name.to_lowercase().contains(&f) || display.to_lowercase().contains(&f)
                 }
             };
             if include {
@@ -178,15 +182,15 @@ pub fn query(name: &str) -> Result<Vec<(String, String)>, String> {
         ffi::CloseServiceHandle(scm);
     }
     let mut out = vec![
-        ("状态".to_string(), state_name(ssp.dwCurrentState).to_string()),
+        (
+            "状态".to_string(),
+            state_name(ssp.dwCurrentState).to_string(),
+        ),
         ("类型".to_string(), type_name(ssp.dwServiceType).to_string()),
         ("进程 PID".to_string(), ssp.dwProcessId.to_string()),
     ];
     if ssp.dwWin32ExitCode != 0 {
-        out.push((
-            "退出码".to_string(),
-            os_error(ssp.dwWin32ExitCode),
-        ));
+        out.push(("退出码".to_string(), os_error(ssp.dwWin32ExitCode)));
     }
     Ok(out)
 }
@@ -279,7 +283,13 @@ fn read_dword(hive: ffi::HKEY, sub: &str, name: &str) -> Option<u32> {
     let s = wide(sub);
     let mut key: ffi::HKEY = 0;
     let st = unsafe {
-        ffi::RegOpenKeyExW(hive, s.as_ptr(), 0, ffi::KEY_READ | ffi::KEY_WOW64_64KEY, &mut key)
+        ffi::RegOpenKeyExW(
+            hive,
+            s.as_ptr(),
+            0,
+            ffi::KEY_READ | ffi::KEY_WOW64_64KEY,
+            &mut key,
+        )
     };
     if st != 0 {
         return None;
@@ -309,7 +319,13 @@ fn read_sz(hive: ffi::HKEY, sub: &str, name: &str) -> Option<String> {
     let s = wide(sub);
     let mut key: ffi::HKEY = 0;
     let st = unsafe {
-        ffi::RegOpenKeyExW(hive, s.as_ptr(), 0, ffi::KEY_READ | ffi::KEY_WOW64_64KEY, &mut key)
+        ffi::RegOpenKeyExW(
+            hive,
+            s.as_ptr(),
+            0,
+            ffi::KEY_READ | ffi::KEY_WOW64_64KEY,
+            &mut key,
+        )
     };
     if st != 0 {
         return None;

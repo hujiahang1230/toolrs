@@ -12,7 +12,11 @@ pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
             }
             if ui
                 .small_button(if collapsed { "»" } else { "«" })
-                .on_hover_text(if collapsed { "展开侧栏" } else { "收起侧栏" })
+                .on_hover_text(if collapsed {
+                    "展开侧栏"
+                } else {
+                    "收起侧栏"
+                })
                 .clicked()
             {
                 state.sidebar_collapsed = !state.sidebar_collapsed;
@@ -42,7 +46,11 @@ pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
                     } else {
                         format!("{}  {}", page.icon(), page.label())
                     };
-                    let mut btn = Button::new(RichText::new(label).strong().size(if collapsed { 17.0 } else { 14.0 }));
+                    let mut btn = Button::new(RichText::new(label).strong().size(if collapsed {
+                        17.0
+                    } else {
+                        14.0
+                    }));
                     if selected {
                         btn = btn.fill(ui.visuals().selection.bg_fill);
                     }

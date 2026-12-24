@@ -137,12 +137,18 @@ fn enum_uninstall_root(hive: ffi::HKEY, sub: &str, out: &mut Vec<AppRow>) {
 pub fn collect() -> Result<Vec<AppRow>, String> {
     let mut rows = Vec::new();
     const ROOTS: [(&str, &str); 3] = [
-        ("HKLM", "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        (
+            "HKLM",
+            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        ),
         (
             "HKLM",
             "SOFTWARE\\Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
         ),
-        ("HKCU", "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        (
+            "HKCU",
+            "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+        ),
     ];
     for (hive_name, sub) in ROOTS {
         let hive = if hive_name == "HKLM" {

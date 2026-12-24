@@ -3,7 +3,9 @@
 use crate::app_state::{AppState, InputContext, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::ui::components::{
-    card::card, data_table::{data_table_rows, ColSpec}, page_scaffold::page_scaffold,
+    card::card,
+    data_table::{data_table_rows, ColSpec},
+    page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
 use eframe::egui::{TextEdit, Ui};
@@ -69,7 +71,11 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     ui,
                     "reg_values",
                     &["名称", "类型", "数据"],
-                    &[ColSpec::Exact(260.0), ColSpec::Exact(110.0), ColSpec::Remainder(1.0)],
+                    &[
+                        ColSpec::Exact(260.0),
+                        ColSpec::Exact(110.0),
+                        ColSpec::Remainder(1.0),
+                    ],
                     &rows,
                     &mut sel,
                 );
@@ -130,8 +136,14 @@ fn delete_selected_value(state: &mut AppState) {
         state.notify_info("请先在值列表中选中一项");
         return;
     };
-    let Some((display, _, _)) = state.reg_values.get(idx).cloned() else { return };
-    let name = if display == "(默认)" { String::new() } else { display.clone() };
+    let Some((display, _, _)) = state.reg_values.get(idx).cloned() else {
+        return;
+    };
+    let name = if display == "(默认)" {
+        String::new()
+    } else {
+        display.clone()
+    };
     state.request_confirm(
         OperationRequest::new(
             "删除注册表值",

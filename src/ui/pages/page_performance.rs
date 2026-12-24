@@ -4,7 +4,9 @@ use crate::app_state::{AppState, PageId, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::perf;
 use crate::ui::components::{
-    card::card, data_table::{data_table_rows, ColSpec}, page_scaffold::page_scaffold,
+    card::card,
+    data_table::{data_table_rows, ColSpec},
+    page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
 use eframe::egui::{Color32, Ui};
@@ -21,7 +23,14 @@ where
         .collect()
 }
 
-fn chart(ui: &mut Ui, id: &str, samples: &[perf::Sample], series: &[(&str, Vec<PlotPoint>, Color32)], y_label: &str, percent: bool) {
+fn chart(
+    ui: &mut Ui,
+    id: &str,
+    samples: &[perf::Sample],
+    series: &[(&str, Vec<PlotPoint>, Color32)],
+    y_label: &str,
+    percent: bool,
+) {
     let mut plot = Plot::new(id)
         .height(150.0)
         .allow_drag(true)
@@ -32,7 +41,8 @@ fn chart(ui: &mut Ui, id: &str, samples: &[perf::Sample], series: &[(&str, Vec<P
     }
     plot.show(ui, |plot_ui| {
         for (name, pts, color) in series {
-            plot_ui.line(Line::new(name.clone(), PlotPoints::Borrowed(pts.as_slice())).color(*color));
+            plot_ui
+                .line(Line::new(name.clone(), PlotPoints::Borrowed(pts.as_slice())).color(*color));
         }
     });
     let _ = samples;
@@ -237,7 +247,9 @@ fn kill_selected(state: &mut AppState) {
         state.notify_info("先选中一行进程");
         return;
     };
-    let Some(r) = state.perf_top_rows.get(idx).cloned() else { return };
+    let Some(r) = state.perf_top_rows.get(idx).cloned() else {
+        return;
+    };
     if r.pid == std::process::id() {
         state.notify_error("不能结束自身进程");
         return;
@@ -245,7 +257,10 @@ fn kill_selected(state: &mut AppState) {
     state.request_confirm(
         OperationRequest::new(
             "结束进程",
-            format!("结束进程 {}（PID {}）？未保存的工作将丢失，此操作不可恢复。", r.name, r.pid),
+            format!(
+                "结束进程 {}（PID {}）？未保存的工作将丢失，此操作不可恢复。",
+                r.name, r.pid
+            ),
             OperationRisk::Destructive,
             false,
         ),
@@ -265,8 +280,24 @@ mod tests {
     #[test]
     fn points_keep_order() {
         let samples = vec![
-            perf::Sample { cpu: 1.0, mem: 2.0, down_bps: 3.0, up_bps: 4.0, disk_read_bps: 5.0, disk_write_bps: 6.0, disk_ok: true },
-            perf::Sample { cpu: 7.0, mem: 8.0, down_bps: 9.0, up_bps: 10.0, disk_read_bps: 11.0, disk_write_bps: 12.0, disk_ok: true },
+            perf::Sample {
+                cpu: 1.0,
+                mem: 2.0,
+                down_bps: 3.0,
+                up_bps: 4.0,
+                disk_read_bps: 5.0,
+                disk_write_bps: 6.0,
+                disk_ok: true,
+            },
+            perf::Sample {
+                cpu: 7.0,
+                mem: 8.0,
+                down_bps: 9.0,
+                up_bps: 10.0,
+                disk_read_bps: 11.0,
+                disk_write_bps: 12.0,
+                disk_ok: true,
+            },
         ];
         let pts = points(&samples, |s| s.cpu);
         assert_eq!(pts.len(), 2);

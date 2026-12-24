@@ -3,7 +3,9 @@
 use crate::app_state::AppState;
 use crate::tools::du;
 use crate::ui::components::{
-    card::card, data_table::{data_table_rows, ColSpec}, empty_state::empty_state,
+    card::card,
+    data_table::{data_table_rows, ColSpec},
+    empty_state::empty_state,
     page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;

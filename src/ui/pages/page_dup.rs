@@ -3,7 +3,9 @@
 use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::ui::components::{
-    card::card, data_table::{data_table_rows, ColSpec}, empty_state::empty_state,
+    card::card,
+    data_table::{data_table_rows, ColSpec},
+    empty_state::empty_state,
     page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
@@ -90,7 +92,9 @@ fn toggle_selected_group(state: &mut AppState) {
         state.notify_info("请先选中一行");
         return;
     };
-    let Some(row) = state.dup_rows.get(idx).cloned() else { return };
+    let Some(row) = state.dup_rows.get(idx).cloned() else {
+        return;
+    };
     if state.dup_delete.contains(&row.group) {
         state.dup_delete.remove(&row.group);
     } else {
@@ -105,7 +109,8 @@ fn delete_checked(state: &mut AppState) {
     }
     // 安全核对：同一组若全部文件都被勾选，按组勾选模型该组所有文件都会进删除列表；
     // 逐组保留第一条不删，其余进删除列表。
-    let mut groups: std::collections::HashMap<usize, Vec<String>> = std::collections::HashMap::new();
+    let mut groups: std::collections::HashMap<usize, Vec<String>> =
+        std::collections::HashMap::new();
     for r in &state.dup_rows {
         groups.entry(r.group).or_default().push(r.path.clone());
     }
@@ -125,7 +130,11 @@ fn delete_checked(state: &mut AppState) {
     state.request_confirm(
         OperationRequest::new(
             "删除重复文件（回收站）",
-            format!("将 {} 个文件移入回收站（可恢复）：\n\n{}", paths.len(), preview.join("\n")),
+            format!(
+                "将 {} 个文件移入回收站（可恢复）：\n\n{}",
+                paths.len(),
+                preview.join("\n")
+            ),
             OperationRisk::Destructive,
             false,
         ),

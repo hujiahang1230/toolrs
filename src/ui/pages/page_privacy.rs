@@ -98,7 +98,11 @@ fn clean_picked(state: &mut AppState) {
     state.request_confirm(
         OperationRequest::new(
             "清理隐私痕迹",
-            format!("确定清理以下 {} 项吗？\n\n{}\n\n清理后无法恢复。", picked.len(), names.join("、")),
+            format!(
+                "确定清理以下 {} 项吗？\n\n{}\n\n清理后无法恢复。",
+                picked.len(),
+                names.join("、")
+            ),
             OperationRisk::Destructive,
             false,
         ),

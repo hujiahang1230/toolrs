@@ -109,7 +109,9 @@ fn file_id_of(path: &str) -> Option<(u64, [u8; 16])> {
         let h = crate::platform::windows::ffi::CreateFileW(
             wide.as_ptr(),
             crate::platform::windows::ffi::FILE_READ_ATTRIBUTES,
-            crate::platform::windows::ffi::FILE_SHARE_READ | crate::platform::windows::ffi::FILE_SHARE_WRITE | crate::platform::windows::ffi::FILE_SHARE_DELETE,
+            crate::platform::windows::ffi::FILE_SHARE_READ
+                | crate::platform::windows::ffi::FILE_SHARE_WRITE
+                | crate::platform::windows::ffi::FILE_SHARE_DELETE,
             std::ptr::null_mut(),
             crate::platform::windows::ffi::OPEN_EXISTING,
             0,
@@ -232,14 +234,22 @@ pub fn find(
             .into_iter()
             .map(|p| {
                 let id = file_id_of(&p);
-                DupFile { path: p, size, file_id: id }
+                DupFile {
+                    path: p,
+                    size,
+                    file_id: id,
+                }
             })
             .collect();
         let (kept, collapsed) = collapse_links(files);
         stats.links_collapsed += collapsed;
         if kept.len() >= 2 {
             stats.dup_groups += 1;
-            groups.push(DupGroup { size, sha256, files: kept });
+            groups.push(DupGroup {
+                size,
+                sha256,
+                files: kept,
+            });
         }
     }
     groups.sort_by(|a, b| b.size.cmp(&a.size));

@@ -1,15 +1,17 @@
 //! 应用状态：页面导航、通知、确认/输入请求、后台任务句柄，以及各页面
 //! 临时 UI 状态（与可持久化 `UserPreferences` 分离，页面状态不落盘）。
 
-use crate::core::events::{ClipboardEvent, OperationRequest, OperationRisk, Outcome, TaskEvent, TaskKind};
+use crate::core::events::{
+    ClipboardEvent, OperationRequest, OperationRisk, Outcome, TaskEvent, TaskKind,
+};
 use crate::core::notification::NotificationCenter;
 use crate::core::settings::UserPreferences;
 use crate::core::task_manager::TaskManager;
 use crate::platform::windows::{clipboard::ClipboardWatcher, elevation};
 use crate::tools::{
-    batchrename, cliphist, disk, dns, du, dup, env, errcode, find, hash, hosts, net, netstat,
-    perf, ping, port, privacy::Pv, ps, reg, shutdown, shot, startup, svc, sysinfo, texttool,
-    unlock, users, whoami,
+    batchrename, cliphist, disk, dns, du, dup, env, errcode, find, hash, hosts, net, netstat, perf,
+    ping, port, privacy::Pv, ps, reg, shot, shutdown, startup, svc, sysinfo, texttool, unlock,
+    users, whoami,
 };
 use crate::ui::components::{
     confirm_dialog::ConfirmRequest, input_dialog::InputDialogState, toast::ToastState,
@@ -105,34 +107,174 @@ impl PageId {
 
     pub fn meta(self) -> PageMeta {
         match self {
-            PageId::Dashboard => PageMeta { id: self, label: "总览", icon: "⌂", group: "总览" },
-            PageId::System => PageMeta { id: self, label: "系统信息", icon: "▦", group: "系统" },
-            PageId::Hardware => PageMeta { id: self, label: "硬件信息", icon: "⬢", group: "系统" },
-            PageId::Diagnostics => PageMeta { id: self, label: "系统诊断", icon: "✚", group: "系统" },
-            PageId::Performance => PageMeta { id: self, label: "实时性能", icon: "↗", group: "系统" },
-            PageId::Processes => PageMeta { id: self, label: "进程", icon: "≣", group: "进程与服务" },
-            PageId::Services => PageMeta { id: self, label: "服务", icon: "⚙", group: "进程与服务" },
-            PageId::Network => PageMeta { id: self, label: "网络", icon: "◎", group: "网络" },
-            PageId::NetworkTools => PageMeta { id: self, label: "网络工具", icon: "⌁", group: "网络" },
-            PageId::Files => PageMeta { id: self, label: "文件", icon: "▤", group: "文件" },
-            PageId::FileSearch => PageMeta { id: self, label: "文件搜索", icon: "⌕", group: "文件" },
-            PageId::DiskUsage => PageMeta { id: self, label: "占用分析", icon: "▥", group: "文件" },
-            PageId::Duplicates => PageMeta { id: self, label: "重复查找", icon: "⧉", group: "文件" },
-            PageId::FileUnlock => PageMeta { id: self, label: "文件解锁", icon: "⚿", group: "文件" },
-            PageId::BatchRename => PageMeta { id: self, label: "批量改名", icon: "✎", group: "文件" },
-            PageId::Screenshot => PageMeta { id: self, label: "截图", icon: "▣", group: "文件" },
-            PageId::Registry => PageMeta { id: self, label: "注册表", icon: "▤", group: "系统配置" },
-            PageId::Startup => PageMeta { id: self, label: "启动项", icon: "➤", group: "系统配置" },
-            PageId::InstalledApps => PageMeta { id: self, label: "已安装程序", icon: "▦", group: "系统配置" },
-            PageId::Users => PageMeta { id: self, label: "用户账户", icon: "☺", group: "系统配置" },
-            PageId::HostsRules => PageMeta { id: self, label: "Hosts 规则", icon: "≡", group: "系统配置" },
-            PageId::Privacy => PageMeta { id: self, label: "隐私清理", icon: "⌫", group: "工具" },
-            PageId::Clipboard => PageMeta { id: self, label: "剪贴板历史", icon: "⎘", group: "工具" },
-            PageId::Shutdown => PageMeta { id: self, label: "定时开关机", icon: "◷", group: "工具" },
-            PageId::ErrorCode => PageMeta { id: self, label: "错误代码", icon: "?", group: "工具" },
-            PageId::TextTool => PageMeta { id: self, label: "文本工具", icon: "T", group: "工具" },
-            PageId::Help => PageMeta { id: self, label: "帮助", icon: "?", group: "帮助与设置" },
-            PageId::Settings => PageMeta { id: self, label: "设置", icon: "⚙", group: "帮助与设置" },
+            PageId::Dashboard => PageMeta {
+                id: self,
+                label: "总览",
+                icon: "⌂",
+                group: "总览",
+            },
+            PageId::System => PageMeta {
+                id: self,
+                label: "系统信息",
+                icon: "▦",
+                group: "系统",
+            },
+            PageId::Hardware => PageMeta {
+                id: self,
+                label: "硬件信息",
+                icon: "⬢",
+                group: "系统",
+            },
+            PageId::Diagnostics => PageMeta {
+                id: self,
+                label: "系统诊断",
+                icon: "✚",
+                group: "系统",
+            },
+            PageId::Performance => PageMeta {
+                id: self,
+                label: "实时性能",
+                icon: "↗",
+                group: "系统",
+            },
+            PageId::Processes => PageMeta {
+                id: self,
+                label: "进程",
+                icon: "≣",
+                group: "进程与服务",
+            },
+            PageId::Services => PageMeta {
+                id: self,
+                label: "服务",
+                icon: "⚙",
+                group: "进程与服务",
+            },
+            PageId::Network => PageMeta {
+                id: self,
+                label: "网络",
+                icon: "◎",
+                group: "网络",
+            },
+            PageId::NetworkTools => PageMeta {
+                id: self,
+                label: "网络工具",
+                icon: "⌁",
+                group: "网络",
+            },
+            PageId::Files => PageMeta {
+                id: self,
+                label: "文件",
+                icon: "▤",
+                group: "文件",
+            },
+            PageId::FileSearch => PageMeta {
+                id: self,
+                label: "文件搜索",
+                icon: "⌕",
+                group: "文件",
+            },
+            PageId::DiskUsage => PageMeta {
+                id: self,
+                label: "占用分析",
+                icon: "▥",
+                group: "文件",
+            },
+            PageId::Duplicates => PageMeta {
+                id: self,
+                label: "重复查找",
+                icon: "⧉",
+                group: "文件",
+            },
+            PageId::FileUnlock => PageMeta {
+                id: self,
+                label: "文件解锁",
+                icon: "⚿",
+                group: "文件",
+            },
+            PageId::BatchRename => PageMeta {
+                id: self,
+                label: "批量改名",
+                icon: "✎",
+                group: "文件",
+            },
+            PageId::Screenshot => PageMeta {
+                id: self,
+                label: "截图",
+                icon: "▣",
+                group: "文件",
+            },
+            PageId::Registry => PageMeta {
+                id: self,
+                label: "注册表",
+                icon: "▤",
+                group: "系统配置",
+            },
+            PageId::Startup => PageMeta {
+                id: self,
+                label: "启动项",
+                icon: "➤",
+                group: "系统配置",
+            },
+            PageId::InstalledApps => PageMeta {
+                id: self,
+                label: "已安装程序",
+                icon: "▦",
+                group: "系统配置",
+            },
+            PageId::Users => PageMeta {
+                id: self,
+                label: "用户账户",
+                icon: "☺",
+                group: "系统配置",
+            },
+            PageId::HostsRules => PageMeta {
+                id: self,
+                label: "Hosts 规则",
+                icon: "≡",
+                group: "系统配置",
+            },
+            PageId::Privacy => PageMeta {
+                id: self,
+                label: "隐私清理",
+                icon: "⌫",
+                group: "工具",
+            },
+            PageId::Clipboard => PageMeta {
+                id: self,
+                label: "剪贴板历史",
+                icon: "⎘",
+                group: "工具",
+            },
+            PageId::Shutdown => PageMeta {
+                id: self,
+                label: "定时开关机",
+                icon: "◷",
+                group: "工具",
+            },
+            PageId::ErrorCode => PageMeta {
+                id: self,
+                label: "错误代码",
+                icon: "?",
+                group: "工具",
+            },
+            PageId::TextTool => PageMeta {
+                id: self,
+                label: "文本工具",
+                icon: "T",
+                group: "工具",
+            },
+            PageId::Help => PageMeta {
+                id: self,
+                label: "帮助",
+                icon: "?",
+                group: "帮助与设置",
+            },
+            PageId::Settings => PageMeta {
+                id: self,
+                label: "设置",
+                icon: "⚙",
+                group: "帮助与设置",
+            },
         }
     }
 }
@@ -158,24 +300,63 @@ pub enum InputContext {
 
 #[derive(Debug, Clone)]
 pub enum PendingAction {
-    KillProcess { pid: u32, name: String, source: PageId },
-    StopService { name: String },
-    DeleteStartup { item: startup::Item },
-    UninstallApp { name: String, uninstall: String },
-    ToggleUserDisabled { name: String, flags: u32, disable: bool },
-    DeleteUser { name: String },
-    RemoveGroupMember { group: String, account: String },
-    DeleteRegistryValue { path: String, name: String },
-    DeleteHostRule { entry_index: usize },
-    CleanPrivacy { picked: Vec<Pv> },
-    KillLocker { info: unlock::LockerInfo },
-    KillAllLockers { targets: Vec<unlock::LockerInfo> },
-    ExecuteRename { items: Vec<batchrename::PlanItem> },
-    UndoRename { entry: batchrename::UndoEntry },
-    DeleteDuplicates { paths: Vec<String> },
+    KillProcess {
+        pid: u32,
+        name: String,
+        source: PageId,
+    },
+    StopService {
+        name: String,
+    },
+    DeleteStartup {
+        item: startup::Item,
+    },
+    UninstallApp {
+        name: String,
+        uninstall: String,
+    },
+    ToggleUserDisabled {
+        name: String,
+        flags: u32,
+        disable: bool,
+    },
+    DeleteUser {
+        name: String,
+    },
+    RemoveGroupMember {
+        group: String,
+        account: String,
+    },
+    DeleteRegistryValue {
+        path: String,
+        name: String,
+    },
+    DeleteHostRule {
+        entry_index: usize,
+    },
+    CleanPrivacy {
+        picked: Vec<Pv>,
+    },
+    KillLocker {
+        info: unlock::LockerInfo,
+    },
+    KillAllLockers {
+        targets: Vec<unlock::LockerInfo>,
+    },
+    ExecuteRename {
+        items: Vec<batchrename::PlanItem>,
+    },
+    UndoRename {
+        entry: batchrename::UndoEntry,
+    },
+    DeleteDuplicates {
+        paths: Vec<String>,
+    },
     RestartElevated,
     ResetPreferences,
-    StartShutdownWithCancel { plan: shutdown::Plan },
+    StartShutdownWithCancel {
+        plan: shutdown::Plan,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -848,7 +1029,8 @@ impl AppState {
         }
         match reg::browse(path) {
             Ok(view) => {
-                self.reg_current_path = reg::normalize_path(path).unwrap_or_else(|_| path.to_string());
+                self.reg_current_path =
+                    reg::normalize_path(path).unwrap_or_else(|_| path.to_string());
                 self.reg_path_text = self.reg_current_path.clone();
                 self.reg_subkeys = view.subkeys;
                 self.reg_values = view.values;
@@ -874,8 +1056,12 @@ impl AppState {
     }
 
     pub fn registry_enter_subkey(&mut self) {
-        let Some(idx) = self.reg_sub_selected else { return };
-        let Some(name) = self.reg_subkeys.get(idx).cloned() else { return };
+        let Some(idx) = self.reg_sub_selected else {
+            return;
+        };
+        let Some(name) = self.reg_subkeys.get(idx).cloned() else {
+            return;
+        };
         let p = if self.reg_current_path.is_empty() {
             name
         } else {
@@ -963,7 +1149,11 @@ impl AppState {
                     .count();
                 self.hosts_status = format!(
                     "规则 {rules} 条（停用 {off}）— 写入需管理员{}",
-                    if hosts::can_write() { " [当前已提权]" } else { "" }
+                    if hosts::can_write() {
+                        " [当前已提权]"
+                    } else {
+                        ""
+                    }
                 );
                 self.hosts_loaded = true;
             }
@@ -1034,7 +1224,11 @@ impl AppState {
 
     pub fn start_finder_big(&mut self) {
         let dir = self.find_dir.trim().to_string();
-        let dir = if dir.is_empty() { r"C:\".to_string() } else { dir };
+        let dir = if dir.is_empty() {
+            r"C:\".to_string()
+        } else {
+            dir
+        };
         let mb: u64 = self.find_mb.trim().parse().unwrap_or(100);
         let limit: usize = self.find_limit.trim().parse().unwrap_or(500);
         let limit = limit.clamp(1, 5000);
@@ -1043,9 +1237,13 @@ impl AppState {
         self.find_status = "正在扫描大文件…".into();
         let tasks = self.tasks.clone();
         let id = tasks.start("搜索大文件", TaskKind::FindBig, move |cancel, tx| {
-            let r = find::find_large(&dir, mb.saturating_mul(1024 * 1024), limit, &cancel, &mut |s| {
-                tx.report(s, None)
-            });
+            let r = find::find_large(
+                &dir,
+                mb.saturating_mul(1024 * 1024),
+                limit,
+                &cancel,
+                &mut |s| tx.report(s, None),
+            );
             tx.finish(Outcome::FindBig(r));
         });
         if self.begin_task(id, "大文件搜索") {
@@ -1055,7 +1253,11 @@ impl AppState {
 
     pub fn start_finder_name(&mut self) {
         let dir = self.find_dir.trim().to_string();
-        let dir = if dir.is_empty() { r"C:\".to_string() } else { dir };
+        let dir = if dir.is_empty() {
+            r"C:\".to_string()
+        } else {
+            dir
+        };
         let pat = self.find_pattern.trim().to_string();
         if pat.is_empty() {
             self.notify_info("请输入文件名关键字");
@@ -1084,10 +1286,14 @@ impl AppState {
         self.du_selected = None;
         self.du_summary = "正在分析目录占用…".into();
         let tasks = self.tasks.clone();
-        let id = tasks.start("磁盘占用分析", TaskKind::DiskUsage, move |cancel, tx| {
-            let r = du::analyze(&dir, &cancel, &mut |s| tx.report(s, None));
-            tx.finish(Outcome::Du(r));
-        });
+        let id = tasks.start(
+            "磁盘占用分析",
+            TaskKind::DiskUsage,
+            move |cancel, tx| {
+                let r = du::analyze(&dir, &cancel, &mut |s| tx.report(s, None));
+                tx.finish(Outcome::Du(r));
+            },
+        );
         if self.begin_task(id, "占用分析") {
             self.du_task = id;
         }
@@ -1105,10 +1311,14 @@ impl AppState {
         self.dup_selected = None;
         self.dup_status = "正在扫描查找重复文件…".into();
         let tasks = self.tasks.clone();
-        let id = tasks.start("重复文件查找", TaskKind::Duplicate, move |cancel, tx| {
-            let r = dup::find(&dir, &cancel, &mut |s| tx.report(s, None));
-            tx.finish(Outcome::Dup(r));
-        });
+        let id = tasks.start(
+            "重复文件查找",
+            TaskKind::Duplicate,
+            move |cancel, tx| {
+                let r = dup::find(&dir, &cancel, &mut |s| tx.report(s, None));
+                tx.finish(Outcome::Dup(r));
+            },
+        );
         if self.begin_task(id, "重复查找") {
             self.dup_task = id;
         }
@@ -1161,11 +1371,15 @@ impl AppState {
 
     pub fn start_hardware(&mut self) {
         let tasks = self.tasks.clone();
-        let id = tasks.start("硬件信息采集", TaskKind::Hardware, move |_cancel, tx| {
-            tx.report("采集硬件信息…", None);
-            let rows = crate::services::diagnostics_service::hardware_info();
-            tx.finish(Outcome::Hardware(rows));
-        });
+        let id = tasks.start(
+            "硬件信息采集",
+            TaskKind::Hardware,
+            move |_cancel, tx| {
+                tx.report("采集硬件信息…", None);
+                let rows = crate::services::diagnostics_service::hardware_info();
+                tx.finish(Outcome::Hardware(rows));
+            },
+        );
         if self.begin_task(id, "硬件信息采集") {
             self.hardware_task = id;
             self.hardware_loaded = false;
@@ -1177,7 +1391,11 @@ impl AppState {
         let tasks = self.tasks.clone();
         let id = tasks.start("系统诊断", TaskKind::Diagnostics, move |cancel, tx| {
             let mut progress = |s: String| tx.report(s, None);
-            let items = crate::services::diagnostics_service::run_diagnostics(&cancel, &mut progress, &prefs);
+            let items = crate::services::diagnostics_service::run_diagnostics(
+                &cancel,
+                &mut progress,
+                &prefs,
+            );
             tx.finish(Outcome::Diagnostics(items));
         });
         if self.begin_task(id, "系统诊断") {
@@ -1218,7 +1436,9 @@ impl AppState {
             self.perf_last_sample = Some(s);
             self.perf_battery = Some(b);
         }
-        if !self.perf_top_busy && now.duration_since(self.perf_last_top_start) >= Duration::from_secs(3) {
+        if !self.perf_top_busy
+            && now.duration_since(self.perf_last_top_start) >= Duration::from_secs(3)
+        {
             self.start_perf_top();
         }
     }
@@ -1438,7 +1658,10 @@ impl AppState {
                     Ok(s) => {
                         let (w, h) = (s.w, s.h);
                         let title = s.title.clone();
-                        self.shot_info = format!("已捕获 {w}×{h}（{}）", crate::util::human_size((w.max(0) * h.max(0) * 4) as u64));
+                        self.shot_info = format!(
+                            "已捕获 {w}×{h}（{}）",
+                            crate::util::human_size((w.max(0) * h.max(0) * 4) as u64)
+                        );
                         if let Some(t) = title {
                             if !t.is_empty() {
                                 self.shot_info.push_str(&format!(" — {t}"));
@@ -1484,10 +1707,17 @@ impl AppState {
     // ———————————————————————— 输入对话框提交 ————————————————————————
 
     pub fn handle_input_submit(&mut self, values: Vec<String>) {
-        let Some(ctx) = self.input_context.take() else { return };
+        let Some(ctx) = self.input_context.take() else {
+            return;
+        };
         match ctx {
             InputContext::NewRegistrySz => {
-                let name = values.first().cloned().unwrap_or_default().trim().to_string();
+                let name = values
+                    .first()
+                    .cloned()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
                 let data = values.get(1).cloned().unwrap_or_default();
                 match reg::set_value(&self.reg_current_path, &name, &data, Some("sz")) {
                     Ok(()) => {
@@ -1498,7 +1728,12 @@ impl AppState {
                 }
             }
             InputContext::NewRegistryDword => {
-                let name = values.first().cloned().unwrap_or_default().trim().to_string();
+                let name = values
+                    .first()
+                    .cloned()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
                 let data = values.get(1).cloned().unwrap_or_default();
                 if name.is_empty() {
                     self.notify_error("DWORD 值必须有名称");
@@ -1513,7 +1748,12 @@ impl AppState {
                 }
             }
             InputContext::NewUser => {
-                let name = values.first().cloned().unwrap_or_default().trim().to_string();
+                let name = values
+                    .first()
+                    .cloned()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
                 let password = values.get(1).cloned().unwrap_or_default();
                 if name.is_empty() {
                     self.notify_error("账户名不能为空");
@@ -1535,7 +1775,12 @@ impl AppState {
                 }
             }
             InputContext::AddGroupMember { group } => {
-                let account = values.first().cloned().unwrap_or_default().trim().to_string();
+                let account = values
+                    .first()
+                    .cloned()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
                 if account.is_empty() {
                     return;
                 }
@@ -1588,7 +1833,9 @@ impl AppState {
     // ———————————————————————— 确认后执行 ————————————————————————
 
     pub fn execute_pending(&mut self) {
-        let Some(action) = self.pending_action.take() else { return };
+        let Some(action) = self.pending_action.take() else {
+            return;
+        };
         match action {
             PendingAction::KillProcess { pid, name, source } => {
                 if pid == 0 {
@@ -1633,15 +1880,20 @@ impl AppState {
                     Err(e) => self.notify_error(format!("启动卸载失败：{e}")),
                 }
             }
-            PendingAction::ToggleUserDisabled { name, flags, disable } => {
-                match users::set_disabled(&name, flags, disable) {
-                    Ok(()) => {
-                        self.notify_success(format!("用户“{name}”已{}", if disable { "禁用" } else { "启用" }));
-                        self.refresh_users();
-                    }
-                    Err(e) => self.notify_error(e),
+            PendingAction::ToggleUserDisabled {
+                name,
+                flags,
+                disable,
+            } => match users::set_disabled(&name, flags, disable) {
+                Ok(()) => {
+                    self.notify_success(format!(
+                        "用户“{name}”已{}",
+                        if disable { "禁用" } else { "启用" }
+                    ));
+                    self.refresh_users();
                 }
-            }
+                Err(e) => self.notify_error(e),
+            },
             PendingAction::DeleteUser { name } => match users::delete_user(&name) {
                 Ok(()) => {
                     self.notify_success("账户已删除");
@@ -1689,7 +1941,10 @@ impl AppState {
                 }
                 self.privacy_output = lines.join("\n");
                 if any_fail {
-                    self.notify_warning("部分清理失败", "请查看页面输出中的逐项结果（被占用文件会自动跳过）。");
+                    self.notify_warning(
+                        "部分清理失败",
+                        "请查看页面输出中的逐项结果（被占用文件会自动跳过）。",
+                    );
                 } else {
                     self.notify_success("隐私清理完成");
                 }
@@ -1705,10 +1960,16 @@ impl AppState {
                 }
                 match ps::kill(info.pid) {
                     Ok(()) => {
-                        self.notify_success(format!("已结束 {}（PID {}）", info.app_name, info.pid));
+                        self.notify_success(format!(
+                            "已结束 {}（PID {}）",
+                            info.app_name, info.pid
+                        ));
                         self.run_unlock_query();
                     }
-                    Err(e) => self.notify_error(format!("结束 {}（PID {}）失败：{e}", info.app_name, info.pid)),
+                    Err(e) => self.notify_error(format!(
+                        "结束 {}（PID {}）失败：{e}",
+                        info.app_name, info.pid
+                    )),
                 }
             }
             PendingAction::KillAllLockers { targets } => {
@@ -1726,7 +1987,11 @@ impl AppState {
                 } else {
                     self.notify_warning(
                         "部分进程结束失败",
-                        format!("已结束 {done} 个；{} 个失败：{}", failures.len(), failures.join("\n")),
+                        format!(
+                            "已结束 {done} 个；{} 个失败：{}",
+                            failures.len(),
+                            failures.join("\n")
+                        ),
                     );
                 }
             }
@@ -1836,7 +2101,10 @@ impl AppState {
             .collect();
         if !missing.is_empty() {
             let shown: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
-            self.notify_error(format!("以下路径不存在，请检查后重试：\n{}", shown.join("\n")));
+            self.notify_error(format!(
+                "以下路径不存在，请检查后重试：\n{}",
+                shown.join("\n")
+            ));
             return;
         }
         match unlock::query_lockers(&paths) {
@@ -1947,7 +2215,9 @@ impl AppState {
         }
         if !done.is_empty() {
             crate::core::logging::info(&format!("批量重命名 {} 项", done.len()));
-            self.rename_undo_stack.push(batchrename::UndoEntry { pairs: done.clone() });
+            self.rename_undo_stack.push(batchrename::UndoEntry {
+                pairs: done.clone(),
+            });
         }
         self.rebuild_rename_plan();
         if failures.is_empty() {
@@ -1986,7 +2256,8 @@ impl AppState {
                 }
             }
             if !remain.is_empty() {
-                self.rename_undo_stack.push(batchrename::UndoEntry { pairs: remain });
+                self.rename_undo_stack
+                    .push(batchrename::UndoEntry { pairs: remain });
             }
         }
         self.rebuild_rename_plan();
@@ -2044,9 +2315,19 @@ impl AppState {
         }
         self.shutdown_plan = Some(plan);
         self.shutdown_last_tick = Instant::now();
-        let what = if mode == shutdown::Mode::Shutdown { "关机" } else { "重启" };
-        crate::core::logging::info(&format!("安排定时{what}，{mins} 分钟，force={}", self.shutdown_force));
-        self.set_status(format!("已安排定时{what}（{}）", shutdown::format_left(mins * 60)));
+        let what = if mode == shutdown::Mode::Shutdown {
+            "关机"
+        } else {
+            "重启"
+        };
+        crate::core::logging::info(&format!(
+            "安排定时{what}，{mins} 分钟，force={}",
+            self.shutdown_force
+        ));
+        self.set_status(format!(
+            "已安排定时{what}（{}）",
+            shutdown::format_left(mins * 60)
+        ));
     }
 
     pub fn cancel_shutdown_plan(&mut self) {
@@ -2057,7 +2338,9 @@ impl AppState {
     }
 
     pub fn tick_shutdown_if_due(&mut self) {
-        let Some(plan) = self.shutdown_plan.as_mut() else { return };
+        let Some(plan) = self.shutdown_plan.as_mut() else {
+            return;
+        };
         if self.shutdown_last_tick.elapsed() < Duration::from_secs(1) {
             return;
         }
@@ -2081,7 +2364,11 @@ impl AppState {
     pub fn shutdown_countdown_text(&self) -> String {
         match &self.shutdown_plan {
             Some(p) => {
-                let what = if p.mode == shutdown::Mode::Shutdown { "关机" } else { "重启" };
+                let what = if p.mode == shutdown::Mode::Shutdown {
+                    "关机"
+                } else {
+                    "重启"
+                };
                 format!(
                     "已安排{what}，剩余 {}{}",
                     shutdown::format_left(p.secs),
@@ -2112,7 +2399,11 @@ impl AppState {
         } else {
             crate::ui::components::export_tsv(headers, rows)
         };
-        let mut bytes = if is_csv { vec![0xEF, 0xBB, 0xBF] } else { Vec::new() };
+        let mut bytes = if is_csv {
+            vec![0xEF, 0xBB, 0xBF]
+        } else {
+            Vec::new()
+        };
         bytes.extend_from_slice(body.as_bytes());
         match std::fs::write(&path, &bytes) {
             Ok(()) => {

@@ -7,53 +7,59 @@ use crate::ui::theme::Palette;
 use eframe::egui::{TextEdit, Ui};
 
 pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
-    page_scaffold(ui, "文本工具", "文本哈希、Base64、UUID 与密码生成；随机源为 BCryptGenRandom（拒绝采样，无偏）。", |ui| {
-        card(ui, palette, |ui| {
-            ui.strong("输入文本（UTF-8）");
-            ui.add(
-                TextEdit::multiline(&mut state.text_input)
-                    .desired_rows(6)
-                    .desired_width(f32::INFINITY),
-            );
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui.button("文本 SHA-256").clicked() {
-                    sha256(state);
-                }
-                if ui.button("Base64 编码").clicked() {
-                    state.text_output = texttool::b64_encode(state.text_input.as_bytes());
-                }
-                if ui.button("Base64 解码").clicked() {
-                    b64_decode(state);
-                }
-                if ui.button("UUID v4").clicked() {
-                    match texttool::uuid_v4() {
-                        Ok(u) => state.text_output = u,
+    page_scaffold(
+        ui,
+        "文本工具",
+        "文本哈希、Base64、UUID 与密码生成；随机源为 BCryptGenRandom（拒绝采样，无偏）。",
+        |ui| {
+            card(ui, palette, |ui| {
+                ui.strong("输入文本（UTF-8）");
+                ui.add(
+                    TextEdit::multiline(&mut state.text_input)
+                        .desired_rows(6)
+                        .desired_width(f32::INFINITY),
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("文本 SHA-256").clicked() {
+                        sha256(state);
+                    }
+                    if ui.button("Base64 编码").clicked() {
+                        state.text_output = texttool::b64_encode(state.text_input.as_bytes());
+                    }
+                    if ui.button("Base64 解码").clicked() {
+                        b64_decode(state);
+                    }
+                    if ui.button("UUID v4").clicked() {
+                        match texttool::uuid_v4() {
+                            Ok(u) => state.text_output = u,
+                            Err(e) => state.notify_error(e),
+                        }
+                    }
+                    if ui.button("生成密码").clicked() {
+                        gen_password(state);
+                    }
+                    ui.checkbox(&mut state.text_full_password, "密码含特殊符号");
+                });
+                ui.add_space(6.0);
+                ui.strong("结果");
+                ui.add(
+                    TextEdit::multiline(&mut state.text_output)
+                        .desired_rows(7)
+                        .desired_width(f32::INFINITY)
+                        .interactive(false)
+                        .font(egui::TextStyle::Monospace),
+                );
+                if ui.button("复制结果到剪贴板").clicked() && !state.text_output.is_empty()
+                {
+                    match crate::platform::windows::clipboard::set_text(&state.text_output) {
+                        Ok(()) => state.notify_success("已复制结果到剪贴板"),
                         Err(e) => state.notify_error(e),
                     }
                 }
-                if ui.button("生成密码").clicked() {
-                    gen_password(state);
-                }
-                ui.checkbox(&mut state.text_full_password, "密码含特殊符号");
             });
-            ui.add_space(6.0);
-            ui.strong("结果");
-            ui.add(
-                TextEdit::multiline(&mut state.text_output)
-                    .desired_rows(7)
-                    .desired_width(f32::INFINITY)
-                    .interactive(false)
-                    .font(egui::TextStyle::Monospace),
-            );
-            if ui.button("复制结果到剪贴板").clicked() && !state.text_output.is_empty() {
-                match crate::platform::windows::clipboard::set_text(&state.text_output) {
-                    Ok(()) => state.notify_success("已复制结果到剪贴板"),
-                    Err(e) => state.notify_error(e),
-                }
-            }
-        });
-    });
+        },
+    );
 }
 
 fn sha256(state: &mut AppState) {

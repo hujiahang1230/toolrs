@@ -26,7 +26,10 @@ pub fn check_permission(op: &OperationRequest) -> Result<(), String> {
 
 /// 是否应要求二次确认：破坏性与系统级操作必须确认；只读与可逆操作免确认
 pub fn requires_confirmation(risk: OperationRisk) -> bool {
-    matches!(risk, OperationRisk::Destructive | OperationRisk::SystemCritical)
+    matches!(
+        risk,
+        OperationRisk::Destructive | OperationRisk::SystemCritical
+    )
 }
 
 /// 启用关机特权（定时关机触发前调用）

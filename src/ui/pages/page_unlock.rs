@@ -4,7 +4,9 @@ use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::unlock::{self, LockerInfo};
 use crate::ui::components::{
-    card::card, data_table::{data_table_rows, ColSpec}, empty_state::empty_state,
+    card::card,
+    data_table::{data_table_rows, ColSpec},
+    empty_state::empty_state,
     page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
@@ -112,7 +114,9 @@ fn kill_selected(state: &mut AppState) {
         state.notify_info("请先选中一个进程");
         return;
     };
-    let Some(l) = state.lockers.get(idx).cloned() else { return };
+    let Some(l) = state.lockers.get(idx).cloned() else {
+        return;
+    };
     if let Some(r) = locker_refusal(&l) {
         state.notify_error(r);
         return;
@@ -120,7 +124,10 @@ fn kill_selected(state: &mut AppState) {
     state.request_confirm(
         OperationRequest::new(
             "结束占用进程",
-            format!("结束进程 {}（PID {}）？\n\n未保存的数据可能丢失，此操作不可恢复。", l.app_name, l.pid),
+            format!(
+                "结束进程 {}（PID {}）？\n\n未保存的数据可能丢失，此操作不可恢复。",
+                l.app_name, l.pid
+            ),
             OperationRisk::Destructive,
             false,
         ),
@@ -140,11 +147,18 @@ fn kill_all(state: &mut AppState) {
         state.notify_error("没有可结束的进程（自身/系统关键进程/PID 0 已排除）");
         return;
     }
-    let names: Vec<String> = targets.iter().map(|l| format!("{}（PID {}）", l.app_name, l.pid)).collect();
+    let names: Vec<String> = targets
+        .iter()
+        .map(|l| format!("{}（PID {}）", l.app_name, l.pid))
+        .collect();
     state.request_confirm(
         OperationRequest::new(
             "结束全部占用进程",
-            format!("确定结束以下 {} 个进程吗？\n\n{}\n\n未保存的数据可能丢失。", targets.len(), names.join("\n")),
+            format!(
+                "确定结束以下 {} 个进程吗？\n\n{}\n\n未保存的数据可能丢失。",
+                targets.len(),
+                names.join("\n")
+            ),
             OperationRisk::Destructive,
             false,
         ),

@@ -6,7 +6,7 @@
 //! - 小表补常见代码的中文说明 (FormatMessage 本身已带系统语言文本)
 
 use crate::platform::windows::ffi;
-use crate::util::{wide, wbuf};
+use crate::util::{wbuf, wide};
 
 /// 常见代码中文小表 (优先于 FormatMessage — 更口语化)
 const TABLE: &[(u32, &str)] = &[

@@ -43,7 +43,11 @@ pub fn sanitize(msg: &str) -> String {
             .get(..5)
             .map(|s| s.eq_ignore_ascii_case("users"))
             .unwrap_or(false)
-            && rest.as_bytes().get(5).map(|&c| c == b'\\' || c == b'/').unwrap_or(false);
+            && rest
+                .as_bytes()
+                .get(5)
+                .map(|&c| c == b'\\' || c == b'/')
+                .unwrap_or(false);
         if lower_hit {
             out.push_str(&rest[..6]); // "Users\" 原样保留
             let mut j = i + 6;
@@ -77,7 +81,12 @@ fn now_stamp() -> String {
     let days = d / 86_400;
     let secs = d % 86_400;
     let (y, m, dd) = civil_from_days(days as i64);
-    format!("{y:04}-{m:02}-{dd:02} {:02}:{:02}:{:02}Z", secs / 3600, (secs % 3600) / 60, secs % 60)
+    format!(
+        "{y:04}-{m:02}-{dd:02} {:02}:{:02}:{:02}Z",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
 }
 
 /// days since epoch → (y, m, d) — Howard Hinnant 的 civil_from_days 算法
@@ -112,13 +121,14 @@ pub fn write_line(level: &str, msg: &str) {
         let _ = std::fs::create_dir_all(dir);
     }
     rotate_if_needed(&path);
-    let ctx = context()
-        .lock()
-        .map(|g| g.clone())
-        .unwrap_or_default();
+    let ctx = context().lock().map(|g| g.clone()).unwrap_or_default();
     let ctx = if ctx.is_empty() { "-".to_string() } else { ctx };
     let line = format!("{} [{level}] [{}] {}\n", now_stamp(), ctx, sanitize(msg));
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         let _ = f.write_all(line.as_bytes());
     }
 }

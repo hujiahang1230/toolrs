@@ -52,7 +52,14 @@ impl ToolApp {
             ThemeMode::Dark => (ThemeMode::Dark, true),
             ThemeMode::System => {
                 let dark = matches!(ctx.system_theme(), Some(egui::Theme::Dark));
-                (if dark { ThemeMode::Dark } else { ThemeMode::Light }, dark)
+                (
+                    if dark {
+                        ThemeMode::Dark
+                    } else {
+                        ThemeMode::Light
+                    },
+                    dark,
+                )
             }
         }
     }

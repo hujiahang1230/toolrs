@@ -27,7 +27,11 @@ pub fn show_footer(ui: &mut Ui, state: &mut AppState) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(format!("v{}", env!("CARGO_PKG_VERSION")));
             ui.separator();
-            ui.label(if state.is_elevated() { "管理员" } else { "标准权限" });
+            ui.label(if state.is_elevated() {
+                "管理员"
+            } else {
+                "标准权限"
+            });
         });
     });
 }

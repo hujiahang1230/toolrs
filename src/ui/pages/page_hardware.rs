@@ -3,8 +3,11 @@
 use crate::app_state::AppState;
 use crate::core::events::TaskKind;
 use crate::ui::components::{
-    card::card, data_table::{data_table_rows, ColSpec}, empty_state::empty_state,
-    page_scaffold::page_scaffold, search_box::search_box,
+    card::card,
+    data_table::{data_table_rows, ColSpec},
+    empty_state::empty_state,
+    page_scaffold::page_scaffold,
+    search_box::search_box,
 };
 use crate::ui::theme::Palette;
 use eframe::egui::Ui;

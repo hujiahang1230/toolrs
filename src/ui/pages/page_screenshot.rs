@@ -28,80 +28,101 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     }
 
     let monitors = shot::monitors();
-    page_scaffold(ui, "截图", "全屏 / 活动窗口 / 鼠标框选 / 指定显示器；框选为原生覆盖层（ Esc 取消）。", |ui| {
-        card(ui, palette, |ui| {
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut state.shot_cursor, "含鼠标指针");
-                ui.label("延迟（秒）：");
-                ui.add(TextEdit::singleline(&mut state.shot_delay).desired_width(60.0));
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let running = state.task_running(state.shot_task);
-                if ui.add_enabled(!running, egui::Button::new("截全屏")).clicked() {
-                    state.start_shot(ShotKind::Full);
-                }
-                if ui.add_enabled(!running, egui::Button::new("活动窗口")).clicked() {
-                    state.start_shot(ShotKind::Active);
-                }
-                if ui.add_enabled(!running, egui::Button::new("框选区域…")).clicked() {
-                    state.start_shot(ShotKind::Region);
-                }
-                if running && ui.button("取消").clicked() {
-                    state.cancel_task(state.shot_task);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("显示器：");
-                let label = monitor_label(&monitors, state.shot_mon_idx);
-                ComboBox::from_id_salt("shot_monitor")
-                    .selected_text(label)
-                    .width(260.0)
-                    .show_ui(ui, |ui| {
-                        for (i, m) in monitors.iter().enumerate() {
-                            ui.selectable_value(&mut state.shot_mon_idx, i, monitor_label_of(m));
-                        }
-                    });
-                if ui.add_enabled(!monitors.is_empty(), egui::Button::new("截该显示器")).clicked() {
-                    if let Some(m) = monitors.get(state.shot_mon_idx) {
-                        state.start_shot(ShotKind::Monitor(
-                            m.rect.left,
-                            m.rect.top,
-                            m.rect.right - m.rect.left,
-                            m.rect.bottom - m.rect.top,
-                        ));
+    page_scaffold(
+        ui,
+        "截图",
+        "全屏 / 活动窗口 / 鼠标框选 / 指定显示器；框选为原生覆盖层（ Esc 取消）。",
+        |ui| {
+            card(ui, palette, |ui| {
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut state.shot_cursor, "含鼠标指针");
+                    ui.label("延迟（秒）：");
+                    ui.add(TextEdit::singleline(&mut state.shot_delay).desired_width(60.0));
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let running = state.task_running(state.shot_task);
+                    if ui
+                        .add_enabled(!running, egui::Button::new("截全屏"))
+                        .clicked()
+                    {
+                        state.start_shot(ShotKind::Full);
                     }
+                    if ui
+                        .add_enabled(!running, egui::Button::new("活动窗口"))
+                        .clicked()
+                    {
+                        state.start_shot(ShotKind::Active);
+                    }
+                    if ui
+                        .add_enabled(!running, egui::Button::new("框选区域…"))
+                        .clicked()
+                    {
+                        state.start_shot(ShotKind::Region);
+                    }
+                    if running && ui.button("取消").clicked() {
+                        state.cancel_task(state.shot_task);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("显示器：");
+                    let label = monitor_label(&monitors, state.shot_mon_idx);
+                    ComboBox::from_id_salt("shot_monitor")
+                        .selected_text(label)
+                        .width(260.0)
+                        .show_ui(ui, |ui| {
+                            for (i, m) in monitors.iter().enumerate() {
+                                ui.selectable_value(
+                                    &mut state.shot_mon_idx,
+                                    i,
+                                    monitor_label_of(m),
+                                );
+                            }
+                        });
+                    if ui
+                        .add_enabled(!monitors.is_empty(), egui::Button::new("截该显示器"))
+                        .clicked()
+                    {
+                        if let Some(m) = monitors.get(state.shot_mon_idx) {
+                            state.start_shot(ShotKind::Monitor(
+                                m.rect.left,
+                                m.rect.top,
+                                m.rect.right - m.rect.left,
+                                m.rect.bottom - m.rect.top,
+                            ));
+                        }
+                    }
+                });
+                ui.label(&state.shot_info);
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button("另存 PNG…").clicked() {
+                        save_shot(state, true);
+                    }
+                    if ui.button("另存 BMP…").clicked() {
+                        save_shot(state, false);
+                    }
+                    if ui.button("复制到剪贴板").clicked() {
+                        copy_shot(state);
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            card(ui, palette, |ui| {
+                if let Some(tex) = state.shot_texture.as_ref() {
+                    let avail_w = ui.available_width().max(200.0);
+                    let tsize = tex.size();
+                    let img = egui::Image::new(egui::load::SizedTexture::new(
+                        tex.id(),
+                        egui::Vec2::new(tsize[0] as f32, tsize[1] as f32),
+                    ));
+                    ui.add(img.max_width(avail_w));
+                } else {
+                    empty_state(ui, "▦", "尚未截图 — 选择上方方式开始捕获（框选时先最小化本窗口遮挡？覆盖层为全屏半透明，请直接拖动鼠标）。");
                 }
             });
-            ui.label(&state.shot_info);
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if ui.button("另存 PNG…").clicked() {
-                    save_shot(state, true);
-                }
-                if ui.button("另存 BMP…").clicked() {
-                    save_shot(state, false);
-                }
-                if ui.button("复制到剪贴板").clicked() {
-                    copy_shot(state);
-                }
-            });
-        });
-        ui.add_space(8.0);
-        card(ui, palette, |ui| {
-            if let Some(tex) = state.shot_texture.as_ref() {
-                let avail_w = ui.available_width().max(200.0);
-                let tsize = tex.size();
-                let img = egui::Image::new(egui::load::SizedTexture::new(
-                    tex.id(),
-                    egui::Vec2::new(tsize[0] as f32, tsize[1] as f32),
-                ));
-                ui.add(img.max_width(avail_w));
-            } else {
-                empty_state(ui, "▦", "尚未截图 — 选择上方方式开始捕获（框选时先最小化本窗口遮挡？覆盖层为全屏半透明，请直接拖动鼠标）。");
-            }
-        });
-    });
+        },
+    );
 }
 
 fn monitor_label_of(m: &shot::Monitor) -> String {
@@ -130,11 +151,22 @@ fn save_shot(state: &mut AppState, png: bool) {
         return;
     };
     let (title, filter, def, bytes): (&str, &[(&str, &str)], &str, Vec<u8>) = if png {
-        ("保存截图为 PNG", &[("PNG 图片", "*.png")], "screenshot.png", shot::shot_to_png(&s))
+        (
+            "保存截图为 PNG",
+            &[("PNG 图片", "*.png")],
+            "screenshot.png",
+            shot::shot_to_png(&s),
+        )
     } else {
-        ("保存截图为 BMP", &[("BMP 图片", "*.bmp")], "screenshot.bmp", shot::shot_to_bmp(&s))
+        (
+            "保存截图为 BMP",
+            &[("BMP 图片", "*.bmp")],
+            "screenshot.bmp",
+            shot::shot_to_bmp(&s),
+        )
     };
-    let Some(path) = crate::platform::windows::dialogs::pick_save_file(title, filter, Some(def)) else {
+    let Some(path) = crate::platform::windows::dialogs::pick_save_file(title, filter, Some(def))
+    else {
         return;
     };
     match std::fs::write(&path, &bytes) {

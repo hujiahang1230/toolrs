@@ -58,12 +58,7 @@ pub fn collect() -> Vec<Vec<String>> {
         };
         let (mut total, mut free) = (0u64, 0u64);
         let space_ok = unsafe {
-            ffi::GetDiskFreeSpaceExW(
-                root_w.as_ptr(),
-                std::ptr::null_mut(),
-                &mut total,
-                &mut free,
-            )
+            ffi::GetDiskFreeSpaceExW(root_w.as_ptr(), std::ptr::null_mut(), &mut total, &mut free)
         };
         let (total_s, free_s, pct) = if space_ok != 0 && total > 0 {
             let used_pct = ((total - free) as f64 / total as f64) * 100.0;

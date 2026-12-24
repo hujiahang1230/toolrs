@@ -4,7 +4,12 @@
 //! 校验其在 x86_64-pc-windows-gnu 目标下的内存布局。
 
 // Win32 常量/结构体按微软命名惯例 (camelCase)，此处不做风格转换
-#![allow(non_snake_case, non_camel_case_types, non_upper_case_globals, dead_code)]
+#![allow(
+    non_snake_case,
+    non_camel_case_types,
+    non_upper_case_globals,
+    dead_code
+)]
 
 use std::os::raw::c_void;
 
@@ -187,8 +192,8 @@ pub struct MEMORYSTATUSEX {
 /// winbase.h SYSTEM_POWER_STATUS (GetSystemPowerStatus)
 #[repr(C)]
 pub struct SYSTEM_POWER_STATUS {
-    pub ACLineStatus: u8, // 0=离线 1=在线 255=未知
-    pub BatteryFlag: u8, // 128=无电池; 8=充电中
+    pub ACLineStatus: u8,       // 0=离线 1=在线 255=未知
+    pub BatteryFlag: u8,        // 128=无电池; 8=充电中
     pub BatteryLifePercent: u8, // 255=未知
     pub SystemStatusFlag: u8,
     pub BatteryLifeTime: u32, // 秒; 0xFFFF_FFFF=未知
@@ -412,7 +417,10 @@ extern "system" {
         lpUserTime: *mut FILETIME,
     ) -> BOOL;
     #[link_name = "K32GetPerformanceInfo"]
-    pub fn GetPerformanceInfo(pPerformanceInformation: *mut PERFORMANCE_INFORMATION, cb: u32) -> BOOL;
+    pub fn GetPerformanceInfo(
+        pPerformanceInformation: *mut PERFORMANCE_INFORMATION,
+        cb: u32,
+    ) -> BOOL;
     pub fn DeviceIoControl(
         hDevice: isize,
         dwIoControlCode: u32,
@@ -423,11 +431,7 @@ extern "system" {
         lpBytesReturned: *mut u32,
         lpOverlapped: *mut core::ffi::c_void,
     ) -> BOOL;
-    pub fn GetComputerNameExW(
-        NameType: DWORD,
-        lpBuffer: *mut WCHAR,
-        nSize: *mut DWORD,
-    ) -> BOOL;
+    pub fn GetComputerNameExW(NameType: DWORD, lpBuffer: *mut WCHAR, nSize: *mut DWORD) -> BOOL;
     pub fn GetLogicalDrives() -> DWORD;
     pub fn GetLogicalDriveStringsW(nBufferLength: DWORD, lpBuffer: *mut WCHAR) -> DWORD;
     pub fn GetDriveTypeW(lpRootPathName: *const WCHAR) -> DWORD;
@@ -450,11 +454,7 @@ extern "system" {
     pub fn CreateToolhelp32Snapshot(dwFlags: DWORD, th32ProcessID: DWORD) -> HANDLE;
     pub fn Process32FirstW(hSnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
     pub fn Process32NextW(hSnapshot: HANDLE, lppe: *mut PROCESSENTRY32W) -> BOOL;
-    pub fn OpenProcess(
-        dwDesiredAccess: DWORD,
-        bInheritHandle: BOOL,
-        dwProcessId: DWORD,
-    ) -> HANDLE;
+    pub fn OpenProcess(dwDesiredAccess: DWORD, bInheritHandle: BOOL, dwProcessId: DWORD) -> HANDLE;
     pub fn TerminateProcess(hProcess: HANDLE, uExitCode: u32) -> BOOL;
     pub fn CloseHandle(hObject: HANDLE) -> BOOL;
     pub fn K32GetProcessMemoryInfo(
@@ -632,11 +632,7 @@ extern "system" {
 
 #[link(name = "secur32")]
 extern "system" {
-    pub fn GetUserNameExW(
-        NameFormat: DWORD,
-        lpBuffer: *mut WCHAR,
-        nSize: *mut DWORD,
-    ) -> BOOL;
+    pub fn GetUserNameExW(NameFormat: DWORD, lpBuffer: *mut WCHAR, nSize: *mut DWORD) -> BOOL;
 }
 
 #[link(name = "iphlpapi")]
@@ -824,8 +820,7 @@ pub struct BITMAPFILEHEADER {
 }
 
 type WNDPROC = Option<extern "system" fn(isize, u32, usize, isize) -> isize>;
-type MONITOR_ENUM_PROC =
-    Option<extern "system" fn(isize, isize, *const RECT, isize) -> BOOL>;
+type MONITOR_ENUM_PROC = Option<extern "system" fn(isize, isize, *const RECT, isize) -> BOOL>;
 
 #[link(name = "user32")]
 extern "system" {
@@ -940,13 +935,8 @@ extern "system" {
     pub fn LineTo(hdc: isize, x: i32, y: i32) -> BOOL;
     pub fn SetBkMode(hdc: isize, iBkMode: i32) -> i32;
     pub fn SetTextColor(hdc: isize, color: DWORD) -> DWORD;
-    pub fn TextOutW(
-        hdc: isize,
-        nXStart: i32,
-        nYStart: i32,
-        lpString: *const WCHAR,
-        c: i32,
-    ) -> BOOL;
+    pub fn TextOutW(hdc: isize, nXStart: i32, nYStart: i32, lpString: *const WCHAR, c: i32)
+        -> BOOL;
     pub fn GetStockObject(i: i32) -> isize;
 }
 
@@ -1397,7 +1387,10 @@ pub struct BROWSEINFOW {
 
 #[link(name = "kernel32")]
 extern "system" {
-    pub fn FindFirstFileW(lpFileName: *const WCHAR, lpFindFileData: *mut WIN32_FIND_DATAW) -> HANDLE;
+    pub fn FindFirstFileW(
+        lpFileName: *const WCHAR,
+        lpFindFileData: *mut WIN32_FIND_DATAW,
+    ) -> HANDLE;
     pub fn FindNextFileW(hFindFile: HANDLE, lpFindFileData: *mut WIN32_FIND_DATAW) -> BOOL;
     pub fn FindClose(hFindFile: HANDLE) -> BOOL;
     pub fn DeleteFileW(lpFileName: *const WCHAR) -> BOOL;
@@ -1592,11 +1585,7 @@ extern "system" {
 
 #[link(name = "shell32")]
 extern "system" {
-    pub fn SHEmptyRecycleBinW(
-        hwndOwner: isize,
-        pszRootPath: *const WCHAR,
-        dwFlags: DWORD,
-    ) -> i32; // HRESULT
+    pub fn SHEmptyRecycleBinW(hwndOwner: isize, pszRootPath: *const WCHAR, dwFlags: DWORD) -> i32; // HRESULT
 }
 
 #[link(name = "dnsapi")]
@@ -1791,11 +1780,7 @@ pub struct PDH_FMT_COUNTERVALUE {
 
 #[link(name = "pdh")]
 extern "system" {
-    pub fn PdhOpenQueryW(
-        szDataSource: *const u16,
-        dwUserData: usize,
-        phQuery: *mut isize,
-    ) -> i32;
+    pub fn PdhOpenQueryW(szDataSource: *const u16, dwUserData: usize, phQuery: *mut isize) -> i32;
     pub fn PdhAddEnglishCounterW(
         hQuery: isize,
         szFullCounterPath: *const u16,
@@ -1933,11 +1918,37 @@ extern "system" {
     pub fn KillTimer(hWnd: isize, nIDEvent: usize) -> BOOL;
 
     pub fn GetCurrentProcess() -> HANDLE;
-    pub fn OpenProcessToken(ProcessHandle: HANDLE, DesiredAccess: u32, TokenHandle: *mut HANDLE) -> BOOL;
-    pub fn GetTokenInformation(TokenHandle: HANDLE, TokenInformationClass: u32, TokenInformation: *mut c_void, TokenInformationLength: u32, ReturnLength: *mut u32) -> BOOL;
-    pub fn LookupPrivilegeNameW(lpSystemName: *const WCHAR, lpLuid: *const LUID, lpName: *mut WCHAR, cchName: *mut u32) -> BOOL;
-    pub fn LookupPrivilegeValueW(lpSystemName: *const WCHAR, lpName: *const WCHAR, lpLuid: *mut LUID) -> BOOL;
-    pub fn AdjustTokenPrivileges(TokenHandle: HANDLE, DisableAllPrivileges: BOOL, NewState: *const TOKEN_PRIVILEGES, BufferLength: u32, PreviousState: *mut TOKEN_PRIVILEGES, ReturnLength: *mut u32) -> BOOL;
+    pub fn OpenProcessToken(
+        ProcessHandle: HANDLE,
+        DesiredAccess: u32,
+        TokenHandle: *mut HANDLE,
+    ) -> BOOL;
+    pub fn GetTokenInformation(
+        TokenHandle: HANDLE,
+        TokenInformationClass: u32,
+        TokenInformation: *mut c_void,
+        TokenInformationLength: u32,
+        ReturnLength: *mut u32,
+    ) -> BOOL;
+    pub fn LookupPrivilegeNameW(
+        lpSystemName: *const WCHAR,
+        lpLuid: *const LUID,
+        lpName: *mut WCHAR,
+        cchName: *mut u32,
+    ) -> BOOL;
+    pub fn LookupPrivilegeValueW(
+        lpSystemName: *const WCHAR,
+        lpName: *const WCHAR,
+        lpLuid: *mut LUID,
+    ) -> BOOL;
+    pub fn AdjustTokenPrivileges(
+        TokenHandle: HANDLE,
+        DisableAllPrivileges: BOOL,
+        NewState: *const TOKEN_PRIVILEGES,
+        BufferLength: u32,
+        PreviousState: *mut TOKEN_PRIVILEGES,
+        ReturnLength: *mut u32,
+    ) -> BOOL;
 
     pub fn ExitWindowsEx(uFlags: u32, dwReason: u32) -> BOOL;
     pub fn AbortSystemShutdownW(lpMachineName: *const WCHAR) -> BOOL;
@@ -1947,13 +1958,30 @@ extern "system" {
     pub fn GetClipboardData(uFormat: u32) -> HANDLE;
     pub fn RegisterClipboardFormatW(lpszFormat: *const WCHAR) -> u32;
     pub fn EnumClipboardFormats(format: u32) -> u32;
-    pub fn GetClipboardFormatNameW(format: u32, lpszFormatName: *mut WCHAR, cchMaxCount: u32) -> i32;
+    pub fn GetClipboardFormatNameW(
+        format: u32,
+        lpszFormatName: *mut WCHAR,
+        cchMaxCount: u32,
+    ) -> i32;
     pub fn CountClipboardFormats() -> i32;
 
     pub fn CreatePopupMenu() -> HANDLE;
-    pub fn AppendMenuW(hMenu: HANDLE, uFlags: u32, uIDNewItem: usize, lpNewItem: *const WCHAR) -> BOOL;
+    pub fn AppendMenuW(
+        hMenu: HANDLE,
+        uFlags: u32,
+        uIDNewItem: usize,
+        lpNewItem: *const WCHAR,
+    ) -> BOOL;
     pub fn DestroyMenu(hMenu: HANDLE) -> BOOL;
-    pub fn TrackPopupMenu(hMenu: HANDLE, uFlags: u32, x: i32, y: i32, nReserved: i32, hWnd: isize, prcRect: *const RECT) -> u32;
+    pub fn TrackPopupMenu(
+        hMenu: HANDLE,
+        uFlags: u32,
+        x: i32,
+        y: i32,
+        nReserved: i32,
+        hWnd: isize,
+        prcRect: *const RECT,
+    ) -> u32;
     pub fn GetCursorPos(lpPoint: *mut POINT) -> BOOL;
     pub fn GetDlgCtrlID(hwnd: isize) -> i32;
 
@@ -2082,9 +2110,9 @@ pub struct RM_UNIQUE_PROCESS {
 #[repr(C)]
 pub struct RM_PROCESS_INFO {
     pub Process: RM_UNIQUE_PROCESS,
-    pub strAppName: [u16; 256], // CCH_RM_MAX_APP_NAME(255)+1
+    pub strAppName: [u16; 256],         // CCH_RM_MAX_APP_NAME(255)+1
     pub strServiceShortName: [u16; 64], // CCH_RM_MAX_SVC_NAME(63)+1
-    pub ApplicationType: u32, // RM_APP_TYPE
+    pub ApplicationType: u32,           // RM_APP_TYPE
     pub AppStatus: u32,
     pub TSSessionId: u32,
     pub bRestartable: BOOL,

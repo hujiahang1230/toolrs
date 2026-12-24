@@ -137,12 +137,20 @@ pub fn data_table_rows(
     rows: &[Vec<String>],
     selected: &mut Option<usize>,
 ) -> bool {
-    data_table(ui, id_salt, headers, columns, rows.len(), selected, |r, c| {
-        rows.get(r)
-            .and_then(|row| row.get(c))
-            .cloned()
-            .unwrap_or_default()
-    })
+    data_table(
+        ui,
+        id_salt,
+        headers,
+        columns,
+        rows.len(),
+        selected,
+        |r, c| {
+            rows.get(r)
+                .and_then(|row| row.get(c))
+                .cloned()
+                .unwrap_or_default()
+        },
+    )
 }
 
 #[cfg(test)]

@@ -76,11 +76,7 @@ impl NotificationCenter {
         self.push(NotificationLevel::Success, "完成", message)
     }
 
-    pub fn warning(
-        &mut self,
-        title: impl Into<String>,
-        message: impl Into<String>,
-    ) -> u64 {
+    pub fn warning(&mut self, title: impl Into<String>, message: impl Into<String>) -> u64 {
         self.push(NotificationLevel::Warning, title, message)
     }
 

@@ -22,7 +22,14 @@ fn registry_string(hive: ffi::HKEY, path: &str, name: &str) -> Option<String> {
     let mut ty: ffi::DWORD = 0;
     let mut size: ffi::DWORD = 0;
     let st = unsafe {
-        ffi::RegQueryValueExW(key, val.as_ptr(), std::ptr::null_mut(), &mut ty, std::ptr::null_mut(), &mut size)
+        ffi::RegQueryValueExW(
+            key,
+            val.as_ptr(),
+            std::ptr::null_mut(),
+            &mut ty,
+            std::ptr::null_mut(),
+            &mut size,
+        )
     };
     if st != 0 || size == 0 {
         unsafe { ffi::RegCloseKey(key) };
@@ -156,7 +163,9 @@ pub fn collect() -> Vec<(String, String)> {
         "CPU 架构",
         format!(
             "{}  |  逻辑核心 {}  |  页大小 {} KB",
-            arch, sys_info.dwNumberOfProcessors, sys_info.dwPageSize / 1024
+            arch,
+            sys_info.dwNumberOfProcessors,
+            sys_info.dwPageSize / 1024
         ),
     );
     if mem_ok {

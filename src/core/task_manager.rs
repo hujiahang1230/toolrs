@@ -136,9 +136,7 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
             Err(e) => (TaskState::Failed, e.clone()),
         },
         Outcome::Du(res) => match res {
-            Ok(out) if out.stats.cancelled => {
-                (TaskState::Cancelled, "已取消（部分结果）".into())
-            }
+            Ok(out) if out.stats.cancelled => (TaskState::Cancelled, "已取消（部分结果）".into()),
             Ok(_) => (TaskState::Succeeded, "完成".into()),
             Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
             Err(e) => (TaskState::Failed, e.clone()),
@@ -207,20 +205,13 @@ impl TaskManager {
 
     pub fn is_running(&self, task_id: u64) -> bool {
         match self.records.lock() {
-            Ok(g) => g
-                .iter()
-                .any(|r| r.id == task_id && r.is_running()),
+            Ok(g) => g.iter().any(|r| r.id == task_id && r.is_running()),
             Err(_) => false,
         }
     }
 
     /// 启动任务。返回任务 ID；高资源并发超限时返回 0（不启动）。
-    pub fn start<F>(
-        &self,
-        name: impl Into<String>,
-        kind: TaskKind,
-        work: F,
-    ) -> u64
+    pub fn start<F>(&self, name: impl Into<String>, kind: TaskKind, work: F) -> u64
     where
         F: FnOnce(CancelToken, ProgressTx) + Send + 'static,
     {
@@ -331,8 +322,7 @@ impl TaskManager {
                                 }
                             }
                             // 历史裁剪：保留运行中全部 + 最近已结束 MAX_HISTORY 条
-                            let finished_count =
-                                g.iter().filter(|r| !r.is_running()).count();
+                            let finished_count = g.iter().filter(|r| !r.is_running()).count();
                             if finished_count > MAX_HISTORY {
                                 let mut remove_left = finished_count - MAX_HISTORY;
                                 g.retain(|r| {
@@ -396,9 +386,7 @@ mod tests {
         let mut all = Vec::new();
         while start.elapsed() < Duration::from_millis(timeout_ms) {
             let evs = tm.poll_events();
-            let done = evs
-                .iter()
-                .any(|e| matches!(e, TaskEvent::Finished { .. }));
+            let done = evs.iter().any(|e| matches!(e, TaskEvent::Finished { .. }));
             all.extend(evs);
             if done {
                 break;
@@ -443,7 +431,10 @@ mod tests {
         let evs = wait_finished(&tm, 500);
         assert!(evs.iter().any(|e| matches!(
             e,
-            TaskEvent::Finished { outcome: Outcome::Ping(_, true), .. }
+            TaskEvent::Finished {
+                outcome: Outcome::Ping(_, true),
+                ..
+            }
         )));
         tm.shutdown();
     }

@@ -406,7 +406,9 @@ mod tests {
         let mut data = Vec::new();
         data.extend(std::iter::repeat(b'A').take(10_000));
         for i in 0..2000u32 {
-            data.extend_from_slice(format!("row {i}: hello world, the quick brown fox.\n").as_bytes());
+            data.extend_from_slice(
+                format!("row {i}: hello world, the quick brown fox.\n").as_bytes(),
+            );
         }
         let comp = deflate(&data);
         // 压缩应显著小于原始数据
@@ -423,7 +425,7 @@ mod tests {
     #[test]
     fn deflate_roundtrip_edge_sizes() {
         for &n in &[0usize, 1, 2, 3, 4, 257, 258, 259, 65535, 65536] {
-            let data: Vec<u8> = (0..n).map(|i| (i * 7 +13) as u8).collect();
+            let data: Vec<u8> = (0..n).map(|i| (i * 7 + 13) as u8).collect();
             let comp = deflate(&data);
             let back = inflate_fixed(&comp);
             assert_eq!(back, data, "n={n}");
@@ -521,11 +523,20 @@ mod tests {
                 257..=285 => {
                     let idx = (sym - 257) as usize;
                     let (_, base, extra) = LENGTH_TABLE[idx];
-                    let len = base as usize + if extra > 0 { br.next_bits(extra) as usize } else { 0 };
+                    let len = base as usize
+                        + if extra > 0 {
+                            br.next_bits(extra) as usize
+                        } else {
+                            0
+                        };
                     let dsym = br.next_bits_msb(5); // Huffman 码 MSB 优先
                     let (_, dbase, dextra) = DIST_TABLE[dsym as usize];
-                    let dist =
-                        dbase as usize + if dextra > 0 { br.next_bits(dextra) as usize } else { 0 };
+                    let dist = dbase as usize
+                        + if dextra > 0 {
+                            br.next_bits(dextra) as usize
+                        } else {
+                            0
+                        };
                     let start = out.len() - dist;
                     for k in 0..len {
                         let b = out[start + k];

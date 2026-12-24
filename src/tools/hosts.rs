@@ -11,12 +11,12 @@ use std::path::PathBuf;
 /// hosts 中的一行
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
-    pub raw: String,     // 原始整行 (渲染时优先使用)
-    pub enabled: bool,   // 是否未被行首 # 停用
-    pub group: String,   // 所属分组 (空 = 默认组)
-    pub addr: String,    // IP (注释行为空)
-    pub host: String,    // 主机名
-    pub is_rule: bool,   // 是否为 IP+host 规则行 (false = 纯注释/空行)
+    pub raw: String,   // 原始整行 (渲染时优先使用)
+    pub enabled: bool, // 是否未被行首 # 停用
+    pub group: String, // 所属分组 (空 = 默认组)
+    pub addr: String,  // IP (注释行为空)
+    pub host: String,  // 主机名
+    pub is_rule: bool, // 是否为 IP+host 规则行 (false = 纯注释/空行)
 }
 
 fn hosts_path() -> PathBuf {
@@ -30,7 +30,9 @@ fn hosts_path() -> PathBuf {
 /// — 用于区分规则行与普通注释 (如 "# Copyright (c) Microsoft Corp.")
 fn is_ip_token(tok: &str) -> bool {
     !tok.is_empty()
-        && tok.chars().all(|c| c.is_ascii_hexdigit() || c == '.' || c == ':')
+        && tok
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() || c == '.' || c == ':')
         && (tok.contains('.') || tok.contains(':'))
 }
 
@@ -175,7 +177,7 @@ mod tests {
         assert_eq!(e[2].addr, "127.0.0.1");
         assert_eq!(e[2].host, "localhost");
         assert_eq!(e[2].group, "开发"); // 继承分组
-        // #10.0.0.5 old-staging → 停用
+                                        // #10.0.0.5 old-staging → 停用
         assert!(e[3].is_rule && !e[3].enabled);
         assert_eq!(e[3].host, "old-staging");
         // "# 192.168.1.10 router.local" (# 后有空格) → 也是停用规则
@@ -188,7 +190,7 @@ mod tests {
         // 原样渲染 = 原文 (规范换行)
         let text = render(&e);
         assert_eq!(text, SAMPLE); // SAMPLE 已以 \n 结尾
-        // 启用旧条目
+                                  // 启用旧条目
         e = toggle(&e, 3);
         assert!(e[3].enabled);
         let text = render(&e);

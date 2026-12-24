@@ -4,7 +4,9 @@ use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::batchrename;
 use crate::ui::components::{
-    card::card, data_table::{data_table_rows, ColSpec}, page_scaffold::page_scaffold,
+    card::card,
+    data_table::{data_table_rows, ColSpec},
+    page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
 use eframe::egui::{ComboBox, TextEdit, Ui};
@@ -145,7 +147,11 @@ fn add_files_dialog(state: &mut AppState) {
             state.notify_error(format!("已达添加上限（{MAX_FILES} 个）"));
             break;
         }
-        if !state.rename_files.iter().any(|f| f.eq_ignore_ascii_case(&path)) {
+        if !state
+            .rename_files
+            .iter()
+            .any(|f| f.eq_ignore_ascii_case(&path))
+        {
             state.rename_files.push(path);
             added_any = true;
         }
@@ -155,14 +161,18 @@ fn add_files_dialog(state: &mut AppState) {
     }
     if added_any {
         state.rename_files.sort_by(|a, b| {
-            batchrename::base_name(a).to_lowercase().cmp(&batchrename::base_name(b).to_lowercase())
+            batchrename::base_name(a)
+                .to_lowercase()
+                .cmp(&batchrename::base_name(b).to_lowercase())
         });
         state.rebuild_rename_plan();
     }
 }
 
 fn add_folder_dialog(state: &mut AppState) {
-    let Some(dir) = crate::platform::windows::dialogs::pick_folder("添加文件夹（仅直属文件，不递归）") else {
+    let Some(dir) =
+        crate::platform::windows::dialogs::pick_folder("添加文件夹（仅直属文件，不递归）")
+    else {
         return;
     };
     match std::fs::read_dir(&dir) {
@@ -179,12 +189,19 @@ fn add_folder_dialog(state: &mut AppState) {
                     break;
                 }
                 let full = format!("{}\\{}", dir.trim_end_matches('\\'), name);
-                if !state.rename_files.iter().any(|f| f.eq_ignore_ascii_case(&full)) {
+                if !state
+                    .rename_files
+                    .iter()
+                    .any(|f| f.eq_ignore_ascii_case(&full))
+                {
                     state.rename_files.push(full);
                 }
             }
             state.rebuild_rename_plan();
-            state.notify_success(format!("已添加文件夹直属文件，当前共 {} 个", state.rename_files.len()));
+            state.notify_success(format!(
+                "已添加文件夹直属文件，当前共 {} 个",
+                state.rename_files.len()
+            ));
         }
         Err(e) => state.notify_error(format!("读取文件夹失败：{e}")),
     }
@@ -220,7 +237,10 @@ fn execute_clicked(state: &mut AppState) {
     state.request_confirm(
         OperationRequest::new(
             "执行批量改名",
-            format!("确定改名 {} 个文件吗？\n\n（不可执行项将跳过；执行后可用“撤销上一步”恢复）", executable.len()),
+            format!(
+                "确定改名 {} 个文件吗？\n\n（不可执行项将跳过；执行后可用“撤销上一步”恢复）",
+                executable.len()
+            ),
             OperationRisk::Destructive,
             false,
         ),

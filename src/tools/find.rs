@@ -52,19 +52,26 @@ pub fn find_large(
     let mut out = FindOut::default();
     let mut over_limit = false;
     let mut on_dir = |_p: &str, _ok: bool| {};
-    let stats = scan::scan(&root, &opts, cancel, progress, &mut |e| {
-        if e.is_cloud {
-            return true; // 云占位: 绝不打开, 不进结果 (scan 已计数)
-        }
-        if e.size_logical >= min_bytes {
-            out.files.push((e.path.clone(), e.size_logical));
-            if limit > 0 && out.files.len() >= limit {
-                over_limit = true;
-                return false;
+    let stats = scan::scan(
+        &root,
+        &opts,
+        cancel,
+        progress,
+        &mut |e| {
+            if e.is_cloud {
+                return true; // 云占位: 绝不打开, 不进结果 (scan 已计数)
             }
-        }
-        true
-    }, &mut on_dir)?;
+            if e.size_logical >= min_bytes {
+                out.files.push((e.path.clone(), e.size_logical));
+                if limit > 0 && out.files.len() >= limit {
+                    over_limit = true;
+                    return false;
+                }
+            }
+            true
+        },
+        &mut on_dir,
+    )?;
     let _ = over_limit;
     out.visited = stats.files;
     out.denied = stats.denied_total();
@@ -91,18 +98,25 @@ pub fn search_files(
     let opts = Options::default();
     let mut out = FindOut::default();
     let mut on_dir = |_p: &str, _ok: bool| {};
-    let stats = scan::scan(&root, &opts, cancel, progress, &mut |e| {
-        if e.is_cloud {
-            return true;
-        }
-        if matches_pattern(&e.path.to_lowercase(), &pat) {
-            out.files.push((e.path.clone(), e.size_logical));
-            if limit > 0 && out.files.len() >= limit {
-                return false;
+    let stats = scan::scan(
+        &root,
+        &opts,
+        cancel,
+        progress,
+        &mut |e| {
+            if e.is_cloud {
+                return true;
             }
-        }
-        true
-    }, &mut on_dir)?;
+            if matches_pattern(&e.path.to_lowercase(), &pat) {
+                out.files.push((e.path.clone(), e.size_logical));
+                if limit > 0 && out.files.len() >= limit {
+                    return false;
+                }
+            }
+            true
+        },
+        &mut on_dir,
+    )?;
     out.visited = stats.files;
     out.denied = stats.denied_total();
     out.cloud = stats.cloud;
@@ -165,12 +179,19 @@ mod tests {
 
     #[test]
     fn cloud_attr_flags() {
-        assert!(is_cloud_placeholder(crate::platform::windows::ffi::FILE_ATTRIBUTE_OFFLINE));
-        assert!(is_cloud_placeholder(crate::platform::windows::ffi::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
         assert!(is_cloud_placeholder(
-            crate::platform::windows::ffi::FILE_ATTRIBUTE_OFFLINE | crate::platform::windows::ffi::FILE_ATTRIBUTE_ARCHIVE
+            crate::platform::windows::ffi::FILE_ATTRIBUTE_OFFLINE
         ));
-        assert!(!is_cloud_placeholder(crate::platform::windows::ffi::FILE_ATTRIBUTE_ARCHIVE));
+        assert!(is_cloud_placeholder(
+            crate::platform::windows::ffi::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+        ));
+        assert!(is_cloud_placeholder(
+            crate::platform::windows::ffi::FILE_ATTRIBUTE_OFFLINE
+                | crate::platform::windows::ffi::FILE_ATTRIBUTE_ARCHIVE
+        ));
+        assert!(!is_cloud_placeholder(
+            crate::platform::windows::ffi::FILE_ATTRIBUTE_ARCHIVE
+        ));
     }
 
     #[test]

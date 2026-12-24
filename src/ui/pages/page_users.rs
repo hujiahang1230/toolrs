@@ -4,7 +4,9 @@ use crate::app_state::{AppState, InputContext, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::users;
 use crate::ui::components::{
-    card::card, data_table::{data_table_rows, ColSpec}, page_scaffold::page_scaffold,
+    card::card,
+    data_table::{data_table_rows, ColSpec},
+    page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
 use eframe::egui::Ui;
@@ -13,104 +15,118 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     if !state.users_loaded {
         state.refresh_users();
     }
-    page_scaffold(ui, "用户账户", "本地用户与组管理（netapi32）；写操作需要管理员权限。", |ui| {
-        card(ui, palette, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong("本地用户");
-                if ui.button("新建用户").clicked() {
-                    if state.ensure_admin("新建用户") {
-                        state.open_input(
-                            "新建本地用户",
-                            &[("账户名", ""), ("密码", "")],
-                            true,
-                            InputContext::NewUser,
-                        );
+    page_scaffold(
+        ui,
+        "用户账户",
+        "本地用户与组管理（netapi32）；写操作需要管理员权限。",
+        |ui| {
+            card(ui, palette, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong("本地用户");
+                    if ui.button("新建用户").clicked() {
+                        if state.ensure_admin("新建用户") {
+                            state.open_input(
+                                "新建本地用户",
+                                &[("账户名", ""), ("密码", "")],
+                                true,
+                                InputContext::NewUser,
+                            );
+                        }
                     }
-                }
-                if ui.button("禁用/启用").clicked() {
-                    toggle_user(state);
-                }
-                if ui.button("修改密码").clicked() {
-                    set_password(state);
-                }
-                if ui.button("删除账户").clicked() {
-                    delete_user(state);
-                }
-                if ui.button("刷新").clicked() {
-                    state.refresh_users();
-                }
-            });
-            let rows: Vec<Vec<String>> = state
-                .users
-                .iter()
-                .map(|u| vec![u.name.clone(), users::user_state(u.flags).to_string(), u.comment.clone()])
-                .collect();
-            let mut sel = state.user_selected;
-            data_table_rows(
-                ui,
-                "local_users",
-                &["账户", "状态", "描述"],
-                &[ColSpec::Exact(200.0), ColSpec::Exact(90.0), ColSpec::Remainder(1.0)],
-                &rows,
-                &mut sel,
-            );
-            state.user_selected = sel;
-        });
-        ui.add_space(8.0);
-
-        card(ui, palette, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong("本地组");
-                if ui.button("查询成员").clicked() {
-                    state.query_group_members();
-                }
-                if ui.button("加入成员").clicked() {
-                    add_member(state);
-                }
-                if ui.button("移除成员").clicked() {
-                    remove_member(state);
-                }
-                if ui.button("刷新组").clicked() {
-                    state.refresh_groups();
-                }
-            });
-            ui.columns(2, |cols| {
-                let group_rows: Vec<Vec<String>> = state
-                    .groups
+                    if ui.button("禁用/启用").clicked() {
+                        toggle_user(state);
+                    }
+                    if ui.button("修改密码").clicked() {
+                        set_password(state);
+                    }
+                    if ui.button("删除账户").clicked() {
+                        delete_user(state);
+                    }
+                    if ui.button("刷新").clicked() {
+                        state.refresh_users();
+                    }
+                });
+                let rows: Vec<Vec<String>> = state
+                    .users
                     .iter()
-                    .map(|g| vec![g.name.clone(), g.comment.clone()])
+                    .map(|u| {
+                        vec![
+                            u.name.clone(),
+                            users::user_state(u.flags).to_string(),
+                            u.comment.clone(),
+                        ]
+                    })
                     .collect();
-                let mut gsel = state.group_selected;
+                let mut sel = state.user_selected;
                 data_table_rows(
-                    &mut cols[0],
-                    "local_groups",
-                    &["组名", "描述"],
-                    &[ColSpec::Exact(160.0), ColSpec::Remainder(1.0)],
-                    &group_rows,
-                    &mut gsel,
+                    ui,
+                    "local_users",
+                    &["账户", "状态", "描述"],
+                    &[
+                        ColSpec::Exact(200.0),
+                        ColSpec::Exact(90.0),
+                        ColSpec::Remainder(1.0),
+                    ],
+                    &rows,
+                    &mut sel,
                 );
-                state.group_selected = gsel;
+                state.user_selected = sel;
+            });
+            ui.add_space(8.0);
 
-                let member_rows: Vec<Vec<String>> =
-                    if state.members.is_empty() {
+            card(ui, palette, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong("本地组");
+                    if ui.button("查询成员").clicked() {
+                        state.query_group_members();
+                    }
+                    if ui.button("加入成员").clicked() {
+                        add_member(state);
+                    }
+                    if ui.button("移除成员").clicked() {
+                        remove_member(state);
+                    }
+                    if ui.button("刷新组").clicked() {
+                        state.refresh_groups();
+                    }
+                });
+                ui.columns(2, |cols| {
+                    let group_rows: Vec<Vec<String>> = state
+                        .groups
+                        .iter()
+                        .map(|g| vec![g.name.clone(), g.comment.clone()])
+                        .collect();
+                    let mut gsel = state.group_selected;
+                    data_table_rows(
+                        &mut cols[0],
+                        "local_groups",
+                        &["组名", "描述"],
+                        &[ColSpec::Exact(160.0), ColSpec::Remainder(1.0)],
+                        &group_rows,
+                        &mut gsel,
+                    );
+                    state.group_selected = gsel;
+
+                    let member_rows: Vec<Vec<String>> = if state.members.is_empty() {
                         vec![vec!["（该组暂无成员或尚未查询）".to_string()]]
                     } else {
                         state.members.iter().map(|m| vec![m.clone()]).collect()
                     };
-                let mut msel = state.member_selected;
-                data_table_rows(
-                    &mut cols[1],
-                    "group_members",
-                    &["成员（域\\账户）"],
-                    &[ColSpec::Remainder(1.0)],
-                    &member_rows,
-                    &mut msel,
-                );
-                state.member_selected = msel;
+                    let mut msel = state.member_selected;
+                    data_table_rows(
+                        &mut cols[1],
+                        "group_members",
+                        &["成员（域\\账户）"],
+                        &[ColSpec::Remainder(1.0)],
+                        &member_rows,
+                        &mut msel,
+                    );
+                    state.member_selected = msel;
+                });
+                ui.label("提示：“查询成员”先选左侧组；移除成员先选右侧成员；操作需要管理员权限。");
             });
-            ui.label("提示：“查询成员”先选左侧组；移除成员先选右侧成员；操作需要管理员权限。");
-        });
-    });
+        },
+    );
 }
 
 fn selected_user(state: &AppState) -> Option<users::UserRow> {
@@ -177,7 +193,10 @@ fn delete_user(state: &mut AppState) {
     state.request_confirm(
         OperationRequest::new(
             "删除账户",
-            format!("确定删除用户“{}”吗？\n\n该操作不可恢复，建议先禁用观察。", u.name),
+            format!(
+                "确定删除用户“{}”吗？\n\n该操作不可恢复，建议先禁用观察。",
+                u.name
+            ),
             OperationRisk::Destructive,
             true,
         ),
@@ -215,7 +234,9 @@ fn remove_member(state: &mut AppState) {
         state.notify_info("请先在右侧选中一个成员");
         return;
     };
-    let Some(account) = state.members.get(idx).cloned() else { return };
+    let Some(account) = state.members.get(idx).cloned() else {
+        return;
+    };
     if !state.ensure_admin("移除组成员") {
         return;
     }

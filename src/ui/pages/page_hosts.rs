@@ -4,7 +4,9 @@ use crate::app_state::{AppState, InputContext, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::hosts::{self, Entry};
 use crate::ui::components::{
-    card::card, data_table::{data_table_rows, ColSpec}, page_scaffold::page_scaffold,
+    card::card,
+    data_table::{data_table_rows, ColSpec},
+    page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
 use eframe::egui::Ui;
@@ -83,7 +85,9 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 }
 
 fn selected_entry_index(state: &AppState) -> Option<usize> {
-    state.hosts_selected.filter(|&i| state.hosts_entries.get(i).is_some_and(|e| e.is_rule))
+    state
+        .hosts_selected
+        .filter(|&i| state.hosts_entries.get(i).is_some_and(|e| e.is_rule))
 }
 
 fn toggle_selected(state: &mut AppState) {
@@ -104,7 +108,10 @@ fn edit_selected(state: &mut AppState) {
     let entry = state.hosts_entries[idx].clone();
     state.open_input(
         "编辑 hosts 规则",
-        &[("IP 地址", entry.addr.as_str()), ("主机名", entry.host.as_str())],
+        &[
+            ("IP 地址", entry.addr.as_str()),
+            ("主机名", entry.host.as_str()),
+        ],
         false,
         InputContext::HostsRuleEdit { index: idx },
     );

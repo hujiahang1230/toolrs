@@ -31,9 +31,7 @@ pub fn collect(filter: Option<&str>) -> Vec<(String, String)> {
     items.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
     if let Some(f) = filter {
         let f = f.to_lowercase();
-        items.retain(|(k, v)| {
-            k.to_lowercase().contains(&f) || v.to_lowercase().contains(&f)
-        });
+        items.retain(|(k, v)| k.to_lowercase().contains(&f) || v.to_lowercase().contains(&f));
     }
     items
 }

@@ -83,7 +83,10 @@ pub fn busy_pct(prev: (u64, u64, u64), cur: (u64, u64, u64)) -> f64 {
 
 /// 逐核忙碌百分比 (prev/cur 等长优先; 长度不一致时按较短截断)
 pub fn per_core_pct(prev: &[(u64, u64, u64)], cur: &[(u64, u64, u64)]) -> Vec<f64> {
-    prev.iter().zip(cur.iter()).map(|(&p, &c)| busy_pct(p, c)).collect()
+    prev.iter()
+        .zip(cur.iter())
+        .map(|(&p, &c)| busy_pct(p, c))
+        .collect()
 }
 
 /// 累计计数差分速率 (字节/秒); 计数回退或 dt 非法 → 0
@@ -203,7 +206,7 @@ pub struct BatteryInfo {
     pub ac: Option<bool>, // None = 未知
     pub pct: Option<u8>,
     pub charging: bool,
-    pub life_secs: Option<u32>, // 剩余可用 (放电时)
+    pub life_secs: Option<u32>,      // 剩余可用 (放电时)
     pub full_life_secs: Option<u32>, // 充满所需 (充电时)
     pub design_mwh: Option<u32>,
     pub full_mwh: Option<u32>,
@@ -375,9 +378,7 @@ impl Collector {
         // 网络 (Up 接口汇总差分)
         let net = net_totals();
         let (down, up) = match (self.prev_net, net) {
-            (Some((pi_, po)), Some((ci, co))) => {
-                (rate_bps(pi_, ci, dt_s), rate_bps(po, co, dt_s))
-            }
+            (Some((pi_, po)), Some((ci, co))) => (rate_bps(pi_, ci, dt_s), rate_bps(po, co, dt_s)),
             _ => (0.0, 0.0),
         };
 
@@ -385,9 +386,7 @@ impl Collector {
         let (mut disk_r, mut disk_w, mut disk_ok) = (0.0, 0.0, false);
         if self.pdh_query != 0 && self.pdh_read != 0 {
             if unsafe { ffi::PdhCollectQueryData(self.pdh_query) } == 0 {
-                if let (Some(r), Some(w)) =
-                    (pdh_value(self.pdh_read), pdh_value(self.pdh_write))
-                {
+                if let (Some(r), Some(w)) = (pdh_value(self.pdh_read), pdh_value(self.pdh_write)) {
                     disk_r = r;
                     disk_w = w;
                     disk_ok = true;
@@ -558,9 +557,8 @@ fn pdh_value(counter: isize) -> Option<f64> {
     use crate::platform::windows::ffi;
     let mut ty: u32 = 0;
     let mut v: ffi::PDH_FMT_COUNTERVALUE = unsafe { std::mem::zeroed() };
-    let rc = unsafe {
-        ffi::PdhGetFormattedCounterValue(counter, ffi::PDH_FMT_DOUBLE, &mut ty, &mut v)
-    };
+    let rc =
+        unsafe { ffi::PdhGetFormattedCounterValue(counter, ffi::PDH_FMT_DOUBLE, &mut ty, &mut v) };
     if rc == 0 && v.value.is_finite() && v.value >= 0.0 {
         Some(v.value)
     } else {
@@ -723,7 +721,6 @@ fn query_battery_ioctl() -> Option<(u32, u32, Option<u32>)> {
     out
 }
 
-
 // =====================================================================
 // 进程时间快照 (工作线程调用; 两快照差分见 top10)
 // =====================================================================
@@ -736,9 +733,7 @@ pub fn process_times_map() -> HashMap<u32, ProcTime> {
     let mut map: HashMap<u32, ProcTime> = HashMap::new();
     for p in ps::snapshot_processes() {
         let mut time100ns: Option<u64> = None;
-        let h = unsafe {
-            ffi::OpenProcess(ffi::PROCESS_QUERY_LIMITED_INFORMATION, 0, p.pid)
-        };
+        let h = unsafe { ffi::OpenProcess(ffi::PROCESS_QUERY_LIMITED_INFORMATION, 0, p.pid) };
         if h != 0 {
             let (mut c, mut e, mut k, mut u) = unsafe {
                 (
@@ -766,7 +761,6 @@ pub fn process_times_map() -> HashMap<u32, ProcTime> {
     }
     map
 }
-
 
 // =====================================================================
 // 测试 (纯逻辑)

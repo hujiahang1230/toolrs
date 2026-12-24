@@ -26,7 +26,11 @@ extern "system" fn watcher_proc(hwnd: isize, msg: u32, wparam: usize, lparam: is
     if msg == ffi::WM_NCCREATE {
         let state = unsafe { *(lparam as *const *mut WatcherState) };
         unsafe {
-            ffi::SetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA, state as *mut WatcherState as isize);
+            ffi::SetWindowLongPtrW(
+                hwnd,
+                ffi::GWLP_USERDATA,
+                state as *mut WatcherState as isize,
+            );
         }
         return unsafe { ffi::DefWindowProcW(hwnd, msg, wparam, lparam) };
     }

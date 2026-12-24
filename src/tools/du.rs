@@ -124,15 +124,12 @@ impl Builder {
     pub fn on_file(&mut self, e: &FileEntry) {
         let parent = e.parent.trim_end_matches('\\').to_string();
         let depth = self.depth_of(&parent);
-        let agg = self
-            .dirs
-            .entry(parent.clone())
-            .or_insert_with(|| DirAgg {
-                path: parent.clone(),
-                name: name_of(&parent),
-                depth,
-                ..Default::default()
-            });
+        let agg = self.dirs.entry(parent.clone()).or_insert_with(|| DirAgg {
+            path: parent.clone(),
+            name: name_of(&parent),
+            depth,
+            ..Default::default()
+        });
         agg.own += e.size_logical;
         if let Some(a) = e.size_alloc {
             agg.alloc += a;
@@ -191,10 +188,8 @@ impl Builder {
             d.alloc_known = alloc_known.get(&d.path).copied().unwrap_or(d.alloc_known);
         }
         // 4) 组树
-        let mut by_path: HashMap<String, DirAgg> = all
-            .into_iter()
-            .map(|d| (d.path.clone(), d))
-            .collect();
+        let mut by_path: HashMap<String, DirAgg> =
+            all.into_iter().map(|d| (d.path.clone(), d)).collect();
         let mut children_map: HashMap<String, Vec<String>> = HashMap::new();
         let paths: Vec<String> = by_path.keys().cloned().collect();
         for p in &paths {
@@ -214,13 +209,11 @@ impl Builder {
             by_path: &mut HashMap<String, DirAgg>,
             children_map: &mut HashMap<String, Vec<String>>,
         ) -> Node {
-            let agg = by_path
-                .remove(path)
-                .unwrap_or_else(|| DirAgg {
-                    path: path.to_string(),
-                    name: name_of(path),
-                    ..Default::default()
-                });
+            let agg = by_path.remove(path).unwrap_or_else(|| DirAgg {
+                path: path.to_string(),
+                name: name_of(path),
+                ..Default::default()
+            });
             let mut kids: Vec<Node> = children_map
                 .remove(path)
                 .unwrap_or_default()
@@ -228,7 +221,10 @@ impl Builder {
                 .map(|c| build(c, by_path, children_map))
                 .collect();
             kids.sort_by(|a, b| b.agg.total.cmp(&a.agg.total)); // 大小降序
-            Node { agg, children: kids }
+            Node {
+                agg,
+                children: kids,
+            }
         }
         build(&self.root, &mut by_path, &mut children_map)
     }
@@ -258,10 +254,7 @@ pub fn analyze(
     )?;
     let b = b.into_inner();
     let node = b.finish();
-    Ok(Analysis {
-        root: node,
-        stats,
-    })
+    Ok(Analysis { root: node, stats })
 }
 
 /// 摘要行 (页面/导出共用): 口径 + 三个计数
@@ -276,7 +269,11 @@ pub fn summary_line(a: &Analysis) -> String {
         s.denied_share,
         s.denied_acl,
         s.reparse,
-        if s.cancelled { " · [已取消, 部分结果]" } else { "" }
+        if s.cancelled {
+            " · [已取消, 部分结果]"
+        } else {
+            ""
+        }
     )
 }
 

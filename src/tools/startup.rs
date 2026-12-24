@@ -257,7 +257,13 @@ pub fn collect() -> Vec<Item> {
             let sub = format!("{base}\\{suffix}");
             enum_run_key(hive, &sub, &format!("{label} {suffix}"), true, &mut items);
             let dsub = format!("{base}\\{suffix}{DISABLED_SUFFIX}");
-            enum_run_key(hive, &dsub, &format!("{label} {suffix} (已禁用)"), false, &mut items);
+            enum_run_key(
+                hive,
+                &dsub,
+                &format!("{label} {suffix} (已禁用)"),
+                false,
+                &mut items,
+            );
         }
     }
 
@@ -276,7 +282,15 @@ pub fn collect() -> Vec<Item> {
         items.push(Item {
             cat: Cat::Task,
             name: t.name,
-            detail: format!("{} · {}", t.trigger, if t.author.is_empty() { "未知作者" } else { &t.author }),
+            detail: format!(
+                "{} · {}",
+                t.trigger,
+                if t.author.is_empty() {
+                    "未知作者"
+                } else {
+                    &t.author
+                }
+            ),
             location: t.path.clone(),
             enabled: t.enabled,
             kind: Kind::Task { path: t.path },
@@ -506,9 +520,6 @@ mod tests {
         let path = r"C:\Start Menu\Startup\myapp.lnk";
         let disabled = format!("{path}{FILE_DISABLED_SUFFIX}");
         assert!(disabled.ends_with(".disabled"));
-        assert_eq!(
-            disabled.strip_suffix(FILE_DISABLED_SUFFIX).unwrap(),
-            path
-        );
+        assert_eq!(disabled.strip_suffix(FILE_DISABLED_SUFFIX).unwrap(), path);
     }
 }

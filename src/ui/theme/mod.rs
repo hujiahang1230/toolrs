@@ -115,7 +115,11 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     let dark = mode == ThemeMode::Dark;
     let palette = Palette::from_mode(mode);
     ctx.set_visuals(visuals_for(&palette, dark));
-    let theme = if dark { egui::Theme::Dark } else { egui::Theme::Light };
+    let theme = if dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    };
     ctx.style_mut_of(theme, |s| {
         s.spacing.window_margin = egui::Margin::same(12);
         s.spacing.menu_margin = egui::Margin::same(8);

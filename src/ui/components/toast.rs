@@ -1,6 +1,6 @@
 //! Toast 轻提示层：右下角卡片队列（最多 4 条、自动消失、可关闭）。
 
-use crate::core::notification::{NotificationLevel, Notification};
+use crate::core::notification::{Notification, NotificationLevel};
 use eframe::egui;
 use egui::{Color32, Frame, Margin, RichText, Stroke, Vec2, Window};
 use std::time::{Duration, Instant};
@@ -13,7 +13,9 @@ pub struct ToastState {
 
 impl Default for ToastState {
     fn default() -> Self {
-        Self { visible: Vec::new() }
+        Self {
+            visible: Vec::new(),
+        }
     }
 }
 

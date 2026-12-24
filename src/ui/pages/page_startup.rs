@@ -4,7 +4,9 @@ use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::startup::{Cat, Item};
 use crate::ui::components::{
-    card::card, data_table::{data_table_rows, ColSpec}, page_scaffold::page_scaffold,
+    card::card,
+    data_table::{data_table_rows, ColSpec},
+    page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
 use eframe::egui::{ComboBox, Ui};
@@ -163,7 +165,10 @@ fn delete_selected(state: &mut AppState, indices: &[usize]) {
     state.request_confirm(
         OperationRequest::new(
             "删除启动项",
-            format!("确定删除启动项“{}”吗？\n\n{}\n\n该操作只删除这一条记录。", item.name, item.detail),
+            format!(
+                "确定删除启动项“{}”吗？\n\n{}\n\n该操作只删除这一条记录。",
+                item.name, item.detail
+            ),
             OperationRisk::Destructive,
             true,
         ),

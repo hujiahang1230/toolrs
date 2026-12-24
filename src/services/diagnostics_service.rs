@@ -9,7 +9,12 @@ use crate::core::events::{DiagnosticItem, DiagnosticLevel, HardwareRow};
 use crate::core::settings::UserPreferences;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-fn row(group: &str, item: impl Into<String>, value: impl Into<String>, available: bool) -> HardwareRow {
+fn row(
+    group: &str,
+    item: impl Into<String>,
+    value: impl Into<String>,
+    available: bool,
+) -> HardwareRow {
     HardwareRow {
         group: group.to_string(),
         item: item.into(),
@@ -28,15 +33,15 @@ fn reg_value(rows: &mut Vec<HardwareRow>, group: &str, path: &str, name: &str, l
             {
                 rows.push(row(group, label, data.clone(), true));
             } else {
-                rows.push(row(
-                    group,
-                    label,
-                    "未获取到（注册表无此项）",
-                    false,
-                ));
+                rows.push(row(group, label, "未获取到（注册表无此项）", false));
             }
         }
-        Err(e) => rows.push(row(group, label, format!("未获取到（读取失败: {e}）"), false)),
+        Err(e) => rows.push(row(
+            group,
+            label,
+            format!("未获取到（读取失败: {e}）"),
+            false,
+        )),
     }
 }
 
@@ -77,7 +82,12 @@ pub fn hardware_info() -> Vec<HardwareRow> {
             true,
         ));
     } else {
-        rows.push(row("内存", "物理内存", "未获取到（GlobalMemoryStatusEx 失败）", false));
+        rows.push(row(
+            "内存",
+            "物理内存",
+            "未获取到（GlobalMemoryStatusEx 失败）",
+            false,
+        ));
     }
 
     // —— 主板与 BIOS（HARDWARE\\DESCRIPTION\\System\\BIOS）——
@@ -144,7 +154,12 @@ pub fn hardware_info() -> Vec<HardwareRow> {
                 rows.push(row("显卡", "GPU", "未获取到（未枚举到显示适配器）", false));
             }
         }
-        Err(e) => rows.push(row("显卡", "GPU", format!("未获取到（读取失败: {e}）"), false)),
+        Err(e) => rows.push(row(
+            "显卡",
+            "GPU",
+            format!("未获取到（读取失败: {e}）"),
+            false,
+        )),
     }
 
     // —— 存储：逻辑驱动器真实数据；物理型号/SMART 未接入时明确标注 ——
@@ -154,7 +169,10 @@ pub fn hardware_info() -> Vec<HardwareRow> {
             rows.push(row(
                 "逻辑驱动器",
                 r[0].clone(),
-                format!("{} · 文件系统 {} · 卷标 {} · 总计/可用 {} · 已用 {}", r[1], r[2], r[3], r[4], r[5]),
+                format!(
+                    "{} · 文件系统 {} · 卷标 {} · 总计/可用 {} · 已用 {}",
+                    r[1], r[2], r[3], r[4], r[5]
+                ),
                 avail,
             ));
         }
@@ -182,7 +200,11 @@ pub fn hardware_info() -> Vec<HardwareRow> {
                     m.device,
                     w,
                     h,
-                    if m.primary { "主显示器" } else { "扩展显示器" }
+                    if m.primary {
+                        "主显示器"
+                    } else {
+                        "扩展显示器"
+                    }
                 ),
                 true,
             ));
@@ -196,18 +218,8 @@ pub fn hardware_info() -> Vec<HardwareRow> {
         let b = collector.battery();
         if b.present {
             if let (Some(design), Some(full)) = (b.design_mwh, b.full_mwh) {
-                rows.push(row(
-                    "电池",
-                    "设计容量",
-                    format!("{} mWh", design),
-                    true,
-                ));
-                rows.push(row(
-                    "电池",
-                    "满充容量",
-                    format!("{} mWh", full),
-                    true,
-                ));
+                rows.push(row("电池", "设计容量", format!("{} mWh", design), true));
+                rows.push(row("电池", "满充容量", format!("{} mWh", full), true));
             } else {
                 rows.push(row("电池", "容量", "未获取到（电池 IOCTL 不可用）", false));
             }
@@ -218,7 +230,12 @@ pub fn hardware_info() -> Vec<HardwareRow> {
                 rows.push(row("电池", "健康度", format!("{health:.0}%"), true));
             }
         } else {
-            rows.push(row("电池", "电池", "未检测到电池（桌面机或接口不可用）", false));
+            rows.push(row(
+                "电池",
+                "电池",
+                "未检测到电池（桌面机或接口不可用）",
+                false,
+            ));
         }
     }
 
@@ -320,7 +337,12 @@ pub fn run_diagnostics(
                 "硬件",
                 "物理内存占用",
                 level,
-                format!("已用 {}%（{} / {}）", load, crate::util::human_size(total - avail), crate::util::human_size(total)),
+                format!(
+                    "已用 {}%（{} / {}）",
+                    load,
+                    crate::util::human_size(total - avail),
+                    crate::util::human_size(total)
+                ),
                 "GlobalMemoryStatusEx.dwMemoryLoad",
                 suggestion,
             ));
@@ -528,7 +550,11 @@ pub fn run_diagnostics(
                     "硬件",
                     "电池健康度",
                     DiagnosticLevel::Critical,
-                    format!("健康度 {h:.0}%（满充 {} mWh / 设计 {} mWh）", b.full_mwh.unwrap_or(0), b.design_mwh.unwrap_or(0)),
+                    format!(
+                        "健康度 {h:.0}%（满充 {} mWh / 设计 {} mWh）",
+                        b.full_mwh.unwrap_or(0),
+                        b.design_mwh.unwrap_or(0)
+                    ),
                     "电池 IOCTL（BATTERY_QUERY_INFORMATION）",
                     "电池已显著老化，建议更换或联系厂商检测。",
                 )),
@@ -536,7 +562,11 @@ pub fn run_diagnostics(
                     "硬件",
                     "电池健康度",
                     DiagnosticLevel::Warn,
-                    format!("健康度 {h:.0}%（满充 {} mWh / 设计 {} mWh）", b.full_mwh.unwrap_or(0), b.design_mwh.unwrap_or(0)),
+                    format!(
+                        "健康度 {h:.0}%（满充 {} mWh / 设计 {} mWh）",
+                        b.full_mwh.unwrap_or(0),
+                        b.design_mwh.unwrap_or(0)
+                    ),
                     "电池 IOCTL（BATTERY_QUERY_INFORMATION）",
                     "电池健康度偏低，留意续航衰减。",
                 )),

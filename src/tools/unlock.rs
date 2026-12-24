@@ -17,7 +17,7 @@ pub struct LockerInfo {
     pub start100: u64,
     pub app_name: String,
     pub service: String, // 服务短名 (非服务进程为空)
-    pub app_type: u32, // RM_APP_TYPE
+    pub app_type: u32,   // RM_APP_TYPE
     pub app_status: u32, // RM_APP_STATUS 位掩码
     pub ts_session: u32,
     pub restartable: bool,
@@ -182,7 +182,13 @@ pub fn query_lockers(paths: &[String]) -> Result<Vec<LockerInfo>, String> {
             let mut got: u32 = 0;
             let mut reasons: u32 = 0;
             let rc = unsafe {
-                ffi::RmGetList(handle, &mut needed, &mut got, std::ptr::null_mut(), &mut reasons)
+                ffi::RmGetList(
+                    handle,
+                    &mut needed,
+                    &mut got,
+                    std::ptr::null_mut(),
+                    &mut reasons,
+                )
             };
             if rc == ffi::ERROR_SUCCESS {
                 return Ok(Vec::new());
@@ -270,7 +276,10 @@ mod tests {
         assert!(parse_paths("").is_empty());
         assert!(parse_paths(" ; \n ").is_empty());
         // 内部空格保留
-        assert_eq!(parse_paths("C:\\my file.txt"), vec!["C:\\my file.txt".to_string()]);
+        assert_eq!(
+            parse_paths("C:\\my file.txt"),
+            vec!["C:\\my file.txt".to_string()]
+        );
     }
 
     #[test]

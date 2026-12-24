@@ -9,7 +9,11 @@ pub fn show_shell(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     let prev_page = state.current_page;
 
     // 左侧导航
-    let sidebar_w = if state.sidebar_collapsed { SIDEBAR_W_COLLAPSED } else { SIDEBAR_W };
+    let sidebar_w = if state.sidebar_collapsed {
+        SIDEBAR_W_COLLAPSED
+    } else {
+        SIDEBAR_W
+    };
     egui::Panel::left("sidebar")
         .exact_size(sidebar_w)
         .resizable(false)

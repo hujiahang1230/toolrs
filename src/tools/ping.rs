@@ -42,7 +42,9 @@ pub fn ping(
     let payload = [0x61u8; 32]; // 'a' ×32
     let mut reply_buf = vec![0u8; 4096];
     let mut lines = Vec::new();
-    lines.push(format!("正在 Ping {host} [{ip_dotted}] 具有 32 字节的数据:"));
+    lines.push(format!(
+        "正在 Ping {host} [{ip_dotted}] 具有 32 字节的数据:"
+    ));
 
     let mut rtts: Vec<u32> = Vec::new();
     let mut cancelled = false;

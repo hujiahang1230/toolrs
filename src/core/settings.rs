@@ -108,7 +108,9 @@ pub fn prefs_path() -> std::path::PathBuf {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| ".".into());
-    std::path::PathBuf::from(base).join("ToolRS").join("prefs.toml")
+    std::path::PathBuf::from(base)
+        .join("ToolRS")
+        .join("prefs.toml")
 }
 
 /// 保存偏好（TOML 子集手写，避免引入额外依赖；load 对应解析）
@@ -145,7 +147,9 @@ pub fn load() -> UserPreferences {
     };
     let mut p = UserPreferences::default();
     for line in text.lines() {
-        let Some((k, v)) = line.split_once('=') else { continue };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
         let k = k.trim();
         let v = v.trim().trim_matches('"');
         match k {

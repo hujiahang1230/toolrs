@@ -19,7 +19,7 @@ pub enum Mode {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Plan {
     pub mode: Mode,
-    pub secs: u32,  // 剩余秒数 (页面倒计时用)
+    pub secs: u32,   // 剩余秒数 (页面倒计时用)
     pub force: bool, // 用户明示勾选 EWX_FORCE
 }
 

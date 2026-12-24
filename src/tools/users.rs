@@ -244,7 +244,14 @@ pub fn set_disabled(name: &str, flags: u32, disabled: bool) -> Result<(), String
         )
     };
     if st != 0 {
-        return Err(net_err(st, if disabled { "禁用账户" } else { "启用账户" }));
+        return Err(net_err(
+            st,
+            if disabled {
+                "禁用账户"
+            } else {
+                "启用账户"
+            },
+        ));
     }
     Ok(())
 }
@@ -328,7 +335,6 @@ pub fn del_member(group: &str, account: &str) -> Result<(), String> {
     }
     Ok(())
 }
-
 
 #[cfg(test)]
 mod tests {
