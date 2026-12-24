@@ -1,6 +1,6 @@
 //! whoami — 当前用户名、域名与 SID
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::*;
 
 /// 收集当前账户信息，返回 (项目, 值) 列表

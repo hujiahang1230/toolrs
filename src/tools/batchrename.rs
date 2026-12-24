@@ -293,7 +293,7 @@ pub fn undo(entry: &UndoEntry) -> (Vec<(String, String)>, Vec<(String, String)>)
 
 #[cfg(windows)]
 fn move_pairs(pairs: &[(String, String)]) -> (Vec<(String, String)>, Vec<(String, String)>) {
-    use crate::ffi;
+    use crate::platform::windows::ffi;
     use crate::util::{last_error, wide};
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut staged: Vec<(String, String, String)> = Vec::new(); // (src, dst, tmp)

@@ -282,7 +282,7 @@ impl Collector {
 
     /// 页面显示时打开 (一次); 重复调用无操作
     pub fn open_pdh(&mut self) {
-        use crate::ffi;
+        use crate::platform::windows::ffi;
         use crate::util::wide;
         if self.pdh_query != 0 {
             return;
@@ -310,7 +310,7 @@ impl Collector {
 
     /// 页面隐藏/关窗时关闭 (可重复调用)
     pub fn close_pdh(&mut self) {
-        use crate::ffi;
+        use crate::platform::windows::ffi;
         if self.pdh_query != 0 {
             unsafe { ffi::PdhCloseQuery(self.pdh_query) };
             self.pdh_query = 0;
@@ -321,7 +321,7 @@ impl Collector {
 
     /// 每秒采样一次 (页面定时器在 UI 线程调用; 各 API 均为快速查询)
     pub fn collect(&mut self) -> Sample {
-        use crate::ffi;
+        use crate::platform::windows::ffi;
         let now_ms = unsafe { ffi::GetTickCount64() };
         let dt_s = if self.prev_ms == 0 {
             1.0
@@ -419,7 +419,7 @@ impl Collector {
 
     /// 电池信息 (功率状态每次查; IOCTL 容量只查一次并缓存)
     pub fn battery(&mut self) -> BatteryInfo {
-        use crate::ffi;
+        use crate::platform::windows::ffi;
         let mut info = BatteryInfo::default();
         let mut st: ffi::SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
         if unsafe { ffi::GetSystemPowerStatus(&mut st) } == 0 {
@@ -466,13 +466,13 @@ impl Drop for Collector {
 }
 
 #[cfg(windows)]
-fn ft_u64(ft: &crate::ffi::FILETIME) -> u64 {
+fn ft_u64(ft: &crate::platform::windows::ffi::FILETIME) -> u64 {
     ((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64
 }
 
 #[cfg(windows)]
 fn sys_times() -> Option<(u64, u64, u64)> {
-    use crate::ffi;
+    use crate::platform::windows::ffi;
     let (mut idle, mut kern, mut user) = unsafe {
         (
             std::mem::zeroed::<ffi::FILETIME>(),
@@ -488,7 +488,7 @@ fn sys_times() -> Option<(u64, u64, u64)> {
 
 #[cfg(windows)]
 fn num_cores() -> usize {
-    use crate::ffi;
+    use crate::platform::windows::ffi;
     let mut si: ffi::SYSTEM_INFO = unsafe { std::mem::zeroed() };
     unsafe { ffi::GetSystemInfo(&mut si) };
     (si.dwNumberOfProcessors as usize).max(1)
@@ -497,7 +497,7 @@ fn num_cores() -> usize {
 /// 分核计数 (SystemProcessorPerformanceInformation=8, 待真机实测)
 #[cfg(windows)]
 fn core_times(n: usize) -> Option<Vec<(u64, u64, u64)>> {
-    use crate::ffi;
+    use crate::platform::windows::ffi;
     if n == 0 {
         return None;
     }
@@ -532,7 +532,7 @@ fn core_times(n: usize) -> Option<Vec<(u64, u64, u64)>> {
 /// Up 接口 In/OutOctets 汇总 (IfOperStatusUp=1)
 #[cfg(windows)]
 fn net_totals() -> Option<(u64, u64)> {
-    use crate::ffi;
+    use crate::platform::windows::ffi;
     let mut table: *mut ffi::MIB_IF_TABLE2 = std::ptr::null_mut();
     if unsafe { ffi::GetIfTable2(&mut table) } != 0 || table.is_null() {
         return None;
@@ -555,7 +555,7 @@ fn net_totals() -> Option<(u64, u64)> {
 
 #[cfg(windows)]
 fn pdh_value(counter: isize) -> Option<f64> {
-    use crate::ffi;
+    use crate::platform::windows::ffi;
     let mut ty: u32 = 0;
     let mut v: ffi::PDH_FMT_COUNTERVALUE = unsafe { std::mem::zeroed() };
     let rc = unsafe {
@@ -579,7 +579,7 @@ const fn ctl_code(dev: u32, func: u32, method: u32, access: u32) -> u32 {
 /// best-effort: 任一步失败返回 None (健康度降级 N/A)。待真机实测。
 #[cfg(windows)]
 fn query_battery_ioctl() -> Option<(u32, u32, Option<u32>)> {
-    use crate::ffi;
+    use crate::platform::windows::ffi;
     const DIGCF_PRESENT: u32 = 0x0000_0002;
     const DIGCF_DEVICEINTERFACE: u32 = 0x0000_0010;
     const GENERIC_WRITE: u32 = 0x4000_0000;
@@ -731,7 +731,7 @@ fn query_battery_ioctl() -> Option<(u32, u32, Option<u32>)> {
 /// 枚举进程名/工作集 (复用 ps) + 逐进程 GetProcessTimes
 #[cfg(windows)]
 pub fn process_times_map() -> HashMap<u32, ProcTime> {
-    use crate::ffi;
+    use crate::platform::windows::ffi;
     use crate::tools::ps;
     let mut map: HashMap<u32, ProcTime> = HashMap::new();
     for p in ps::snapshot_processes() {

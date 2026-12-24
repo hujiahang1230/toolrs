@@ -1,6 +1,6 @@
 //! svc — Windows 服务：列表 / 查询 / 启动 / 停止
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::*;
 
 pub struct SvcRow {

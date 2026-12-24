@@ -6,7 +6,7 @@
 //! (main 设置), GetSystemMetrics/GetWindowRect/GetCursorPos/屏幕 DC
 //! 返回的即物理值, 四种模式在高 DPI 下无需额外换算。
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::png;
 use crate::util::*;
 use std::os::raw::c_void;
@@ -16,6 +16,7 @@ use std::os::raw::c_void;
 // ---------------------------------------------------------------------------
 
 /// 采集到的图像: top-down,每像素4字节 BGRA
+#[derive(Clone)]
 pub struct Shot {
     pub w: i32,
     pub h: i32,

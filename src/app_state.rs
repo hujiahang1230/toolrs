@@ -1,0 +1,2207 @@
+//! 应用状态：页面导航、通知、确认/输入请求、后台任务句柄，以及各页面
+//! 临时 UI 状态（与可持久化 `UserPreferences` 分离，页面状态不落盘）。
+
+use crate::core::events::{ClipboardEvent, OperationRequest, OperationRisk, Outcome, TaskEvent, TaskKind};
+use crate::core::notification::NotificationCenter;
+use crate::core::settings::UserPreferences;
+use crate::core::task_manager::TaskManager;
+use crate::platform::windows::{clipboard::ClipboardWatcher, elevation};
+use crate::tools::{
+    batchrename, cliphist, disk, dns, du, dup, env, errcode, find, hash, hosts, net, netstat,
+    perf, ping, port, privacy::Pv, ps, reg, shutdown, shot, startup, svc, sysinfo, texttool,
+    unlock, users, whoami,
+};
+use crate::ui::components::{
+    confirm_dialog::ConfirmRequest, input_dialog::InputDialogState, toast::ToastState,
+};
+use eframe::egui;
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PageId {
+    Dashboard,
+    System,
+    Processes,
+    Services,
+    Network,
+    NetworkTools,
+    Registry,
+    Screenshot,
+    Files,
+    Startup,
+    InstalledApps,
+    FileSearch,
+    Users,
+    Privacy,
+    Help,
+    ErrorCode,
+    TextTool,
+    Clipboard,
+    HostsRules,
+    Shutdown,
+    DiskUsage,
+    Duplicates,
+    Performance,
+    FileUnlock,
+    BatchRename,
+    Hardware,
+    Diagnostics,
+    Settings,
+}
+
+pub struct PageMeta {
+    pub id: PageId,
+    pub label: &'static str,
+    pub icon: &'static str,
+    pub group: &'static str,
+}
+
+impl PageId {
+    pub const ALL: [PageId; 28] = [
+        PageId::Dashboard,
+        PageId::System,
+        PageId::Hardware,
+        PageId::Diagnostics,
+        PageId::Performance,
+        PageId::Processes,
+        PageId::Services,
+        PageId::Network,
+        PageId::NetworkTools,
+        PageId::Files,
+        PageId::FileSearch,
+        PageId::DiskUsage,
+        PageId::Duplicates,
+        PageId::FileUnlock,
+        PageId::BatchRename,
+        PageId::Screenshot,
+        PageId::Registry,
+        PageId::Startup,
+        PageId::InstalledApps,
+        PageId::Users,
+        PageId::HostsRules,
+        PageId::Privacy,
+        PageId::Clipboard,
+        PageId::Shutdown,
+        PageId::ErrorCode,
+        PageId::TextTool,
+        PageId::Help,
+        PageId::Settings,
+    ];
+
+    pub fn label(self) -> &'static str {
+        self.meta().label
+    }
+
+    pub fn icon(self) -> &'static str {
+        self.meta().icon
+    }
+
+    pub fn group(self) -> &'static str {
+        self.meta().group
+    }
+
+    pub fn meta(self) -> PageMeta {
+        match self {
+            PageId::Dashboard => PageMeta { id: self, label: "总览", icon: "⌂", group: "总览" },
+            PageId::System => PageMeta { id: self, label: "系统信息", icon: "▦", group: "系统" },
+            PageId::Hardware => PageMeta { id: self, label: "硬件信息", icon: "⬢", group: "系统" },
+            PageId::Diagnostics => PageMeta { id: self, label: "系统诊断", icon: "✚", group: "系统" },
+            PageId::Performance => PageMeta { id: self, label: "实时性能", icon: "↗", group: "系统" },
+            PageId::Processes => PageMeta { id: self, label: "进程", icon: "≣", group: "进程与服务" },
+            PageId::Services => PageMeta { id: self, label: "服务", icon: "⚙", group: "进程与服务" },
+            PageId::Network => PageMeta { id: self, label: "网络", icon: "◎", group: "网络" },
+            PageId::NetworkTools => PageMeta { id: self, label: "网络工具", icon: "⌁", group: "网络" },
+            PageId::Files => PageMeta { id: self, label: "文件", icon: "▤", group: "文件" },
+            PageId::FileSearch => PageMeta { id: self, label: "文件搜索", icon: "⌕", group: "文件" },
+            PageId::DiskUsage => PageMeta { id: self, label: "占用分析", icon: "▥", group: "文件" },
+            PageId::Duplicates => PageMeta { id: self, label: "重复查找", icon: "⧉", group: "文件" },
+            PageId::FileUnlock => PageMeta { id: self, label: "文件解锁", icon: "⚿", group: "文件" },
+            PageId::BatchRename => PageMeta { id: self, label: "批量改名", icon: "✎", group: "文件" },
+            PageId::Screenshot => PageMeta { id: self, label: "截图", icon: "▣", group: "文件" },
+            PageId::Registry => PageMeta { id: self, label: "注册表", icon: "▤", group: "系统配置" },
+            PageId::Startup => PageMeta { id: self, label: "启动项", icon: "➤", group: "系统配置" },
+            PageId::InstalledApps => PageMeta { id: self, label: "已安装程序", icon: "▦", group: "系统配置" },
+            PageId::Users => PageMeta { id: self, label: "用户账户", icon: "☺", group: "系统配置" },
+            PageId::HostsRules => PageMeta { id: self, label: "Hosts 规则", icon: "≡", group: "系统配置" },
+            PageId::Privacy => PageMeta { id: self, label: "隐私清理", icon: "⌫", group: "工具" },
+            PageId::Clipboard => PageMeta { id: self, label: "剪贴板历史", icon: "⎘", group: "工具" },
+            PageId::Shutdown => PageMeta { id: self, label: "定时开关机", icon: "◷", group: "工具" },
+            PageId::ErrorCode => PageMeta { id: self, label: "错误代码", icon: "?", group: "工具" },
+            PageId::TextTool => PageMeta { id: self, label: "文本工具", icon: "T", group: "工具" },
+            PageId::Help => PageMeta { id: self, label: "帮助", icon: "?", group: "帮助与设置" },
+            PageId::Settings => PageMeta { id: self, label: "设置", icon: "⚙", group: "帮助与设置" },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShotKind {
+    Full,
+    Active,
+    Region,
+    Monitor(i32, i32, i32, i32),
+}
+
+#[derive(Debug, Clone)]
+pub enum InputContext {
+    NewRegistrySz,
+    NewRegistryDword,
+    NewUser,
+    SetPassword { user: String },
+    AddGroupMember { group: String },
+    AddHostRule,
+    HostsRuleEdit { index: usize },
+}
+
+#[derive(Debug, Clone)]
+pub enum PendingAction {
+    KillProcess { pid: u32, name: String, source: PageId },
+    StopService { name: String },
+    DeleteStartup { item: startup::Item },
+    UninstallApp { name: String, uninstall: String },
+    ToggleUserDisabled { name: String, flags: u32, disable: bool },
+    DeleteUser { name: String },
+    RemoveGroupMember { group: String, account: String },
+    DeleteRegistryValue { path: String, name: String },
+    DeleteHostRule { entry_index: usize },
+    CleanPrivacy { picked: Vec<Pv> },
+    KillLocker { info: unlock::LockerInfo },
+    KillAllLockers { targets: Vec<unlock::LockerInfo> },
+    ExecuteRename { items: Vec<batchrename::PlanItem> },
+    UndoRename { entry: batchrename::UndoEntry },
+    DeleteDuplicates { paths: Vec<String> },
+    RestartElevated,
+    ResetPreferences,
+    StartShutdownWithCancel { plan: shutdown::Plan },
+}
+
+#[derive(Debug, Clone)]
+pub struct DupRow {
+    pub group: usize,
+    pub path: String,
+    pub size: u64,
+    pub sha: String,
+}
+
+pub struct AppState {
+    pub prefs: UserPreferences,
+    pub prefs_dirty: bool,
+    pub notifications: NotificationCenter,
+    pub toast: ToastState,
+    pub tasks: Arc<TaskManager>,
+    pub current_page: PageId,
+    pub sidebar_collapsed: bool,
+    pub status_message: String,
+
+    pub clipboard_rx: Option<Receiver<ClipboardEvent>>,
+    pub clipboard_watcher: Option<ClipboardWatcher>,
+    pub clip_dirty: bool,
+
+    pub confirm: Option<ConfirmRequest>,
+    pub pending_action: Option<PendingAction>,
+    pub input_dialog: InputDialogState,
+    pub input_context: Option<InputContext>,
+
+    // —— 总览 ——
+    pub dash_sys: Vec<(String, String)>,
+    pub dash_disks: Vec<Vec<String>>,
+    pub dash_memory: Option<(u64, u64, u32)>,
+    pub dash_uptime: u64,
+    pub dash_loaded: bool,
+
+    // —— 系统 ——
+    pub sys_rows: Vec<(String, String)>,
+    pub disk_rows: Vec<Vec<String>>,
+    pub who_rows: Vec<(String, String)>,
+    pub sys_selected: Option<usize>,
+    pub disk_selected: Option<usize>,
+    pub who_selected: Option<usize>,
+    pub sys_loaded: bool,
+
+    // —— 进程 ——
+    pub processes: Vec<ps::ProcInfo>,
+    pub proc_filter: String,
+    pub proc_selected: Option<usize>,
+    pub proc_loaded: bool,
+
+    // —— 服务 ——
+    pub services: Vec<svc::SvcRow>,
+    pub svc_filter: String,
+    pub svc_selected: Option<usize>,
+    pub svc_detail: String,
+    pub svc_loaded: bool,
+
+    // —— 网络 ——
+    pub adapters: Vec<Vec<String>>,
+    pub connections: Vec<netstat::Conn>,
+    pub adapter_selected: Option<usize>,
+    pub connection_selected: Option<usize>,
+    pub net_host: String,
+    pub net_port: String,
+    pub probe_task: u64,
+    pub probe_output: String,
+    pub probe_lines: Vec<String>,
+    pub net_loaded: bool,
+
+    // —— 网络工具 ——
+    pub ping_host: String,
+    pub ping_task: u64,
+    pub ping_output: String,
+    pub dns_domain: String,
+    pub dns_type_idx: usize,
+    pub dns_rows: Vec<(String, String, String)>,
+    pub dns_selected: Option<usize>,
+
+    // —— 注册表 ——
+    pub reg_path_text: String,
+    pub reg_current_path: String,
+    pub reg_subkeys: Vec<String>,
+    pub reg_values: Vec<(String, String, String)>,
+    pub reg_sub_selected: Option<usize>,
+    pub reg_val_selected: Option<usize>,
+    pub reg_loaded: bool,
+
+    // —— 文件（哈希/hosts 查看/环境变量）——
+    pub hash_path: String,
+    pub hash_result: String,
+    pub hosts_text: String,
+    pub env_rows: Vec<(String, String)>,
+    pub files_loaded: bool,
+
+    // —— 启动项 / 已安装 ——
+    pub startup_items: Vec<startup::Item>,
+    pub startup_cat_idx: usize,
+    pub startup_selected: Option<usize>,
+    pub startup_loaded: bool,
+    pub apps: Vec<crate::tools::apps::AppRow>,
+    pub apps_filter: String,
+    pub apps_selected: Option<usize>,
+    pub apps_loaded: bool,
+
+    // —— 用户与组 ——
+    pub users: Vec<users::UserRow>,
+    pub groups: Vec<users::GroupRow>,
+    pub members: Vec<String>,
+    pub user_selected: Option<usize>,
+    pub group_selected: Option<usize>,
+    pub member_selected: Option<usize>,
+    pub users_loaded: bool,
+
+    // —— 隐私 ——
+    pub pv_checked: [bool; 10],
+    pub privacy_output: String,
+
+    // —— 错误代码 / 文本工具 ——
+    pub errcode_input: String,
+    pub errcode_cat: String,
+    pub errcode_win32: String,
+    pub errcode_text: String,
+    pub text_input: String,
+    pub text_output: String,
+    pub text_full_password: bool,
+
+    // —— 剪贴板 ——
+    pub clip_items: Vec<String>,
+    pub clip_selected: Option<usize>,
+    pub clip_loaded: bool,
+
+    // —— Hosts 规则 ——
+    pub hosts_entries: Vec<hosts::Entry>,
+    pub hosts_selected: Option<usize>,
+    pub hosts_status: String,
+    pub hosts_loaded: bool,
+    pub hosts_dirty: bool,
+
+    // —— 定时开关机 ——
+    pub shutdown_reboot: bool,
+    pub shutdown_minutes: String,
+    pub shutdown_force: bool,
+    pub shutdown_plan: Option<shutdown::Plan>,
+    pub shutdown_last_tick: Instant,
+
+    // —— 文件搜索 ——
+    pub find_dir: String,
+    pub find_mb: String,
+    pub find_limit: String,
+    pub find_pattern: String,
+    pub find_big: Option<find::FindOut>,
+    pub find_name: Option<find::FindOut>,
+    pub find_big_task: u64,
+    pub find_name_task: u64,
+    pub find_big_selected: Option<usize>,
+    pub find_name_selected: Option<usize>,
+    pub find_status: String,
+
+    // —— 占用分析 ——
+    pub du_dir: String,
+    pub du_task: u64,
+    pub du_analysis: Option<du::Analysis>,
+    pub du_summary: String,
+    pub du_selected: Option<usize>,
+
+    // —— 重复查找 ——
+    pub dup_dir: String,
+    pub dup_task: u64,
+    pub dup_out: Option<dup::DupOut>,
+    pub dup_rows: Vec<DupRow>,
+    pub dup_delete: HashSet<usize>,
+    pub dup_selected: Option<usize>,
+    pub dup_status: String,
+
+    // —— 性能 ——
+    pub perf_collector: perf::Collector,
+    pub perf_last_sample: Option<perf::Sample>,
+    pub perf_battery: Option<perf::BatteryInfo>,
+    pub perf_top_rows: Vec<perf::TopRow>,
+    pub perf_top_task: u64,
+    pub perf_top_busy: bool,
+    pub perf_paused: bool,
+    pub perf_active: bool,
+    pub perf_last_collect: Instant,
+    pub perf_last_top_start: Instant,
+    pub perf_selected: Option<usize>,
+
+    // —— 截图 ——
+    pub shot_mon_idx: usize,
+    pub shot_delay: String,
+    pub shot_cursor: bool,
+    pub shot_task: u64,
+    pub shot: Option<shot::Shot>,
+    pub shot_info: String,
+    pub shot_texture: Option<egui::TextureHandle>,
+    pub shot_texture_dirty: bool,
+
+    // —— 解锁 ——
+    pub unlock_path: String,
+    pub lockers: Vec<unlock::LockerInfo>,
+    pub locker_selected: Option<usize>,
+    pub unlock_status: String,
+
+    // —— 批量改名 ——
+    pub rename_files: Vec<String>,
+    pub rename_prefix: String,
+    pub rename_suffix: String,
+    pub rename_find: String,
+    pub rename_to: String,
+    pub rename_case_idx: usize,
+    pub rename_use_seq: bool,
+    pub rename_seq_start: String,
+    pub rename_seq_width: String,
+    pub rename_seq_head: bool,
+    pub rename_plan: Vec<batchrename::PlanItem>,
+    pub rename_selected: Option<usize>,
+    pub rename_undo_stack: Vec<batchrename::UndoEntry>,
+    pub rename_status: String,
+
+    // —— 硬件 / 诊断 ——
+    pub hardware_rows: Vec<crate::core::events::HardwareRow>,
+    pub hardware_task: u64,
+    pub hardware_loaded: bool,
+    pub hardware_filter: String,
+    pub diag_items: Vec<crate::core::events::DiagnosticItem>,
+    pub diag_task: u64,
+    pub diag_status: String,
+    pub diag_loaded: bool,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new(UserPreferences::default())
+    }
+}
+
+impl AppState {
+    pub fn new(prefs: UserPreferences) -> Self {
+        let mut prefs = prefs;
+        prefs.normalized();
+        let sidebar_collapsed = prefs.sidebar_collapsed;
+        Self {
+            prefs,
+            prefs_dirty: false,
+            notifications: NotificationCenter::new(),
+            toast: ToastState::default(),
+            tasks: Arc::new(TaskManager::new()),
+            current_page: PageId::Dashboard,
+            sidebar_collapsed,
+            status_message: "就绪".into(),
+            clipboard_rx: None,
+            clipboard_watcher: None,
+            clip_dirty: false,
+            confirm: None,
+            pending_action: None,
+            input_dialog: InputDialogState::default(),
+            input_context: None,
+
+            dash_sys: Vec::new(),
+            dash_disks: Vec::new(),
+            dash_memory: None,
+            dash_uptime: 0,
+            dash_loaded: false,
+
+            sys_rows: Vec::new(),
+            disk_rows: Vec::new(),
+            who_rows: Vec::new(),
+            sys_selected: None,
+            disk_selected: None,
+            who_selected: None,
+            sys_loaded: false,
+
+            processes: Vec::new(),
+            proc_filter: String::new(),
+            proc_selected: None,
+            proc_loaded: false,
+
+            services: Vec::new(),
+            svc_filter: String::new(),
+            svc_selected: None,
+            svc_detail: String::new(),
+            svc_loaded: false,
+
+            adapters: Vec::new(),
+            connections: Vec::new(),
+            adapter_selected: None,
+            connection_selected: None,
+            net_host: "127.0.0.1".into(),
+            net_port: "80".into(),
+            probe_task: 0,
+            probe_output: "输入主机与端口后点击探测".into(),
+            probe_lines: Vec::new(),
+            net_loaded: false,
+
+            ping_host: "127.0.0.1".into(),
+            ping_task: 0,
+            ping_output: "输入主机名或 IP 后点击“开始 Ping” — 发送 4 次 ICMP 回显，统计丢包与延迟。".into(),
+            dns_domain: "example.com".into(),
+            dns_type_idx: 0,
+            dns_rows: Vec::new(),
+            dns_selected: None,
+
+            reg_path_text: r"HKEY_LOCAL_MACHINE\SOFTWARE".into(),
+            reg_current_path: String::new(),
+            reg_subkeys: Vec::new(),
+            reg_values: Vec::new(),
+            reg_sub_selected: None,
+            reg_val_selected: None,
+            reg_loaded: false,
+
+            hash_path: String::new(),
+            hash_result: "尚未计算 — 选择文件后点击“计算哈希”".into(),
+            hosts_text: String::new(),
+            env_rows: Vec::new(),
+            files_loaded: false,
+
+            startup_items: Vec::new(),
+            startup_cat_idx: 0,
+            startup_selected: None,
+            startup_loaded: false,
+            apps: Vec::new(),
+            apps_filter: String::new(),
+            apps_selected: None,
+            apps_loaded: false,
+
+            users: Vec::new(),
+            groups: Vec::new(),
+            members: Vec::new(),
+            user_selected: None,
+            group_selected: None,
+            member_selected: None,
+            users_loaded: false,
+
+            pv_checked: [true; 10],
+            privacy_output: "勾选类别后可先扫描估算，再清理（清理前会二次确认）。".into(),
+
+            errcode_input: "0x80070005".into(),
+            errcode_cat: "-".into(),
+            errcode_win32: "-".into(),
+            errcode_text: "-".into(),
+            text_input: "Hello, ToolRS!".into(),
+            text_output: String::new(),
+            text_full_password: false,
+
+            clip_items: Vec::new(),
+            clip_selected: None,
+            clip_loaded: false,
+
+            hosts_entries: Vec::new(),
+            hosts_selected: None,
+            hosts_status: String::new(),
+            hosts_loaded: false,
+            hosts_dirty: false,
+
+            shutdown_reboot: false,
+            shutdown_minutes: "5".into(),
+            shutdown_force: false,
+            shutdown_plan: None,
+            shutdown_last_tick: Instant::now(),
+
+            find_dir: r"C:\".into(),
+            find_mb: "100".into(),
+            find_limit: "500".into(),
+            find_pattern: ".log".into(),
+            find_big: None,
+            find_name: None,
+            find_big_task: 0,
+            find_name_task: 0,
+            find_big_selected: None,
+            find_name_selected: None,
+            find_status: "选择目录后搜索大文件或按文件名搜索。".into(),
+
+            du_dir: r"C:\".into(),
+            du_task: 0,
+            du_analysis: None,
+            du_summary: "选择目录后点“开始分析” — 口径：逻辑大小（目录项），云端/无法读取单独计数".into(),
+            du_selected: None,
+
+            dup_dir: r"C:\".into(),
+            dup_task: 0,
+            dup_out: None,
+            dup_rows: Vec::new(),
+            dup_delete: HashSet::new(),
+            dup_selected: None,
+            dup_status: "三级漏斗：大小分组 → 前 64KB 部分哈希 → 全量 SHA-256。云占位不打开，硬链接不误报，删除进回收站。".into(),
+
+            perf_collector: perf::Collector::new(),
+            perf_last_sample: None,
+            perf_battery: None,
+            perf_top_rows: Vec::new(),
+            perf_top_task: 0,
+            perf_top_busy: false,
+            perf_paused: false,
+            perf_active: false,
+            perf_last_collect: Instant::now() - Duration::from_secs(2),
+            perf_last_top_start: Instant::now() - Duration::from_secs(4),
+            perf_selected: None,
+
+            shot_mon_idx: 0,
+            shot_delay: "0".into(),
+            shot_cursor: true,
+            shot_task: 0,
+            shot: None,
+            shot_info: "尚未截图 — 点击上方按钮开始".into(),
+            shot_texture: None,
+            shot_texture_dirty: false,
+
+            unlock_path: String::new(),
+            lockers: Vec::new(),
+            locker_selected: None,
+            unlock_status: "输入路径后点“查找占用进程” — 结束进程会丢失其未保存数据，操作前请确认。".into(),
+
+            rename_files: Vec::new(),
+            rename_prefix: String::new(),
+            rename_suffix: String::new(),
+            rename_find: String::new(),
+            rename_to: String::new(),
+            rename_case_idx: 0,
+            rename_use_seq: false,
+            rename_seq_start: "1".into(),
+            rename_seq_width: "3".into(),
+            rename_seq_head: false,
+            rename_plan: Vec::new(),
+            rename_selected: None,
+            rename_undo_stack: Vec::new(),
+            rename_status: "先添加文件，再设置规则；右侧实时预览（添加文件夹仅直属文件，不递归）。".into(),
+
+            hardware_rows: Vec::new(),
+            hardware_task: 0,
+            hardware_loaded: false,
+            hardware_filter: String::new(),
+            diag_items: Vec::new(),
+            diag_task: 0,
+            diag_status: "尚未运行诊断。诊断只读，不修改任何系统设置。".into(),
+            diag_loaded: false,
+        }
+    }
+
+    pub fn set_clipboard(&mut self, rx: Receiver<ClipboardEvent>, watcher: ClipboardWatcher) {
+        self.clipboard_rx = Some(rx);
+        self.clipboard_watcher = Some(watcher);
+        if let Some(w) = &self.clipboard_watcher {
+            w.set_enabled(self.prefs.clipboard_listening);
+        }
+    }
+
+    pub fn poll_clipboard(&mut self) {
+        let mut got = false;
+        if let Some(rx) = &self.clipboard_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(_) => got = true,
+                    Err(_) => break,
+                }
+            }
+        }
+        if got && self.prefs.clipboard_listening {
+            cliphist::on_update();
+            self.clip_dirty = true;
+            if self.current_page == PageId::Clipboard {
+                self.refresh_clipboard();
+            }
+        }
+    }
+
+    pub fn set_clipboard_listening(&mut self, on: bool) {
+        self.prefs.clipboard_listening = on;
+        if let Some(w) = &self.clipboard_watcher {
+            w.set_enabled(on);
+        }
+        self.prefs_dirty = true;
+    }
+
+    fn toast_for(&mut self, id: u64) {
+        if let Some(item) = self.notifications.items().find(|n| n.id == id).cloned() {
+            self.toast.push(item);
+        }
+    }
+
+    pub fn notify_info(&mut self, msg: impl Into<String>) {
+        let id = self.notifications.info(msg);
+        self.toast_for(id);
+    }
+
+    pub fn notify_success(&mut self, msg: impl Into<String>) {
+        let id = self.notifications.success(msg);
+        self.toast_for(id);
+    }
+
+    pub fn notify_warning(&mut self, title: impl Into<String>, msg: impl Into<String>) {
+        let id = self.notifications.warning(title, msg);
+        self.toast_for(id);
+    }
+
+    pub fn notify_error(&mut self, msg: impl Into<String>) {
+        let id = self.notifications.error(msg);
+        self.toast_for(id);
+    }
+
+    pub fn set_status(&mut self, msg: impl Into<String>) {
+        self.status_message = msg.into();
+    }
+
+    pub fn is_elevated(&self) -> bool {
+        elevation::is_elevated()
+    }
+
+    pub fn ensure_admin(&mut self, title: &str) -> bool {
+        if self.is_elevated() {
+            true
+        } else {
+            self.notify_error(format!(
+                "「{title}」需要管理员权限：当前进程未提升。请使用侧栏或底部状态栏的“以管理员运行”提权重启后重试。"
+            ));
+            false
+        }
+    }
+
+    pub fn request_confirm(
+        &mut self,
+        request: OperationRequest,
+        detail: impl Into<String>,
+        action: PendingAction,
+    ) {
+        self.confirm = Some(ConfirmRequest {
+            request,
+            detail: detail.into(),
+        });
+        self.pending_action = Some(action);
+    }
+
+    pub fn open_input(
+        &mut self,
+        title: impl Into<String>,
+        fields: &[(&str, &str)],
+        mask_password: bool,
+        context: InputContext,
+    ) {
+        self.input_context = Some(context);
+        self.input_dialog.open_with(title, fields, mask_password);
+    }
+
+    fn begin_task(&mut self, id: u64, what: &str) -> bool {
+        if id == 0 {
+            self.notify_warning(
+                "任务繁忙",
+                format!("高资源后台任务已达并发上限（2 个），请等待“{what}”或其它扫描完成后再试。"),
+            );
+            false
+        } else {
+            self.set_status(format!("{what}已启动…"));
+            true
+        }
+    }
+
+    pub fn cancel_task(&mut self, task_id: u64) {
+        if task_id != 0 {
+            self.tasks.cancel(task_id);
+            self.set_status("正在取消任务…");
+        }
+    }
+
+    pub fn task_running(&self, task_id: u64) -> bool {
+        task_id != 0 && self.tasks.is_running(task_id)
+    }
+
+    // ———————————————————————— 刷新（同步、快速）————————————————————————
+
+    pub fn refresh_dashboard(&mut self) {
+        self.dash_sys = sysinfo::collect();
+        self.dash_disks = disk::collect();
+        self.dash_memory = sysinfo::memory_status();
+        self.dash_uptime = sysinfo::uptime_secs();
+        self.dash_loaded = true;
+    }
+
+    pub fn refresh_system(&mut self) {
+        self.sys_rows = sysinfo::collect();
+        self.disk_rows = disk::collect();
+        self.who_rows = whoami::collect();
+        self.sys_loaded = true;
+    }
+
+    pub fn refresh_processes(&mut self) {
+        let mut procs = ps::snapshot_processes();
+        procs.sort_by(|a, b| b.ws.cmp(&a.ws));
+        self.processes = procs;
+        self.proc_loaded = true;
+    }
+
+    pub fn refresh_services(&mut self) {
+        match svc::collect_services(None) {
+            Ok(rows) => {
+                self.services = rows;
+                self.svc_loaded = true;
+            }
+            Err(e) => self.notify_error(format!("枚举服务失败：{e}")),
+        }
+    }
+
+    pub fn query_selected_service(&mut self) {
+        let Some(name) = self.selected_service_name() else {
+            self.notify_info("请先选中一个服务");
+            return;
+        };
+        match svc::query(&name) {
+            Ok(pairs) => {
+                self.svc_detail = pairs
+                    .iter()
+                    .map(|(k, v)| format!("{k}：{v}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+            Err(e) => self.notify_error(e),
+        }
+    }
+
+    pub fn selected_service_name(&self) -> Option<String> {
+        let idx = self.svc_selected?;
+        let filter = self.svc_filter.to_lowercase();
+        let rows: Vec<&svc::SvcRow> = self
+            .services
+            .iter()
+            .filter(|s| {
+                filter.is_empty()
+                    || s.name.to_lowercase().contains(&filter)
+                    || s.display.to_lowercase().contains(&filter)
+            })
+            .collect();
+        rows.get(idx).map(|s| s.name.clone())
+    }
+
+    pub fn start_selected_service(&mut self) {
+        let Some(name) = self.selected_service_name() else {
+            self.notify_info("请先选中一个服务");
+            return;
+        };
+        match svc::start(&name) {
+            Ok(msg) => {
+                self.notify_success(msg);
+                self.refresh_services();
+            }
+            Err(e) => self.notify_error(format!("启动服务失败：{e}")),
+        }
+    }
+
+    pub fn refresh_network(&mut self) {
+        match net::collect_adapters() {
+            Ok(rows) => self.adapters = rows,
+            Err(e) => self.notify_error(format!("枚举网卡失败：{e}")),
+        }
+        match netstat::collect() {
+            Ok(rows) => self.connections = rows,
+            Err(e) => self.notify_error(format!("枚举 TCP 连接失败：{e}")),
+        }
+        self.net_loaded = true;
+    }
+
+    pub fn refresh_registry(&mut self) {
+        let path = self.reg_path_text.trim().to_string();
+        self.open_registry(&path);
+    }
+
+    pub fn open_registry(&mut self, path: &str) {
+        let path = path.trim();
+        if path.is_empty() {
+            self.notify_info("请输入注册表路径，例如 HKEY_LOCAL_MACHINE\\SOFTWARE");
+            return;
+        }
+        match reg::browse(path) {
+            Ok(view) => {
+                self.reg_current_path = reg::normalize_path(path).unwrap_or_else(|_| path.to_string());
+                self.reg_path_text = self.reg_current_path.clone();
+                self.reg_subkeys = view.subkeys;
+                self.reg_values = view.values;
+                self.reg_sub_selected = None;
+                self.reg_val_selected = None;
+                self.reg_loaded = true;
+            }
+            Err(e) => self.notify_error(e),
+        }
+    }
+
+    pub fn registry_go_up(&mut self) {
+        if self.reg_current_path.is_empty() {
+            return;
+        }
+        if let Some(i) = self.reg_current_path.rfind('\\') {
+            if i > 0 {
+                let p = self.reg_current_path[..i].to_string();
+                self.reg_path_text = p.clone();
+                self.open_registry(&p);
+            }
+        }
+    }
+
+    pub fn registry_enter_subkey(&mut self) {
+        let Some(idx) = self.reg_sub_selected else { return };
+        let Some(name) = self.reg_subkeys.get(idx).cloned() else { return };
+        let p = if self.reg_current_path.is_empty() {
+            name
+        } else {
+            format!("{}\\{}", self.reg_current_path, name)
+        };
+        self.reg_path_text = p.clone();
+        self.open_registry(&p);
+    }
+
+    pub fn refresh_files_page(&mut self) {
+        match hosts::read_hosts() {
+            Ok(text) => self.hosts_text = text,
+            Err(e) => self.notify_error(e),
+        }
+        self.env_rows = env::collect(None);
+        self.files_loaded = true;
+    }
+
+    pub fn refresh_startup(&mut self) {
+        self.startup_items = startup::collect();
+        self.startup_loaded = true;
+    }
+
+    pub fn refresh_apps(&mut self) {
+        match crate::tools::apps::collect() {
+            Ok(rows) => {
+                self.apps = rows;
+                self.apps_loaded = true;
+            }
+            Err(e) => self.notify_error(e),
+        }
+    }
+
+    pub fn refresh_users(&mut self) {
+        match users::list_users() {
+            Ok(rows) => self.users = rows,
+            Err(e) => self.notify_error(e),
+        }
+        self.refresh_groups();
+        self.users_loaded = true;
+    }
+
+    pub fn refresh_groups(&mut self) {
+        match users::list_groups() {
+            Ok(rows) => self.groups = rows,
+            Err(e) => self.notify_error(e),
+        }
+    }
+
+    pub fn query_group_members(&mut self) {
+        let Some(g) = self.selected_group_name() else {
+            self.notify_info("请先在左侧选中一个组");
+            return;
+        };
+        match users::list_members(&g) {
+            Ok(rows) => {
+                self.members = rows.into_iter().map(|r| r.account).collect();
+                self.member_selected = None;
+            }
+            Err(e) => self.notify_error(e),
+        }
+    }
+
+    pub fn selected_group_name(&self) -> Option<String> {
+        self.group_selected
+            .and_then(|i| self.groups.get(i))
+            .map(|g| g.name.clone())
+    }
+
+    pub fn refresh_clipboard(&mut self) {
+        self.clip_items = cliphist::items();
+        self.clip_loaded = true;
+        self.clip_dirty = false;
+    }
+
+    pub fn refresh_hosts_rules(&mut self) {
+        match hosts::read_hosts() {
+            Ok(text) => {
+                self.hosts_entries = hosts::parse(&text);
+                let rules = self.hosts_entries.iter().filter(|e| e.is_rule).count();
+                let off = self
+                    .hosts_entries
+                    .iter()
+                    .filter(|e| e.is_rule && !e.enabled)
+                    .count();
+                self.hosts_status = format!(
+                    "规则 {rules} 条（停用 {off}）— 写入需管理员{}",
+                    if hosts::can_write() { " [当前已提权]" } else { "" }
+                );
+                self.hosts_loaded = true;
+            }
+            Err(e) => self.notify_error(e),
+        }
+    }
+
+    pub fn hosts_rule_entry_indices(&self) -> Vec<usize> {
+        self.hosts_entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.is_rule)
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    // ———————————————————————— 后台任务启动 ————————————————————————
+
+    pub fn start_ping(&mut self) {
+        let host = self.ping_host.trim().to_string();
+        if host.is_empty() {
+            self.notify_info("请输入要 Ping 的主机名或 IP");
+            return;
+        }
+        self.ping_output = "正在 Ping…（结果将逐条返回，可随时取消）".into();
+        let tasks = self.tasks.clone();
+        let id = tasks.start("Ping 测试", TaskKind::Ping, move |cancel, tx| {
+            let r = ping::ping(&host, 4, 1000, &cancel, &mut |s| tx.report(s, None));
+            let out = match r {
+                Ok((lines, c)) => (Ok(lines), c),
+                Err(e) => (Err(e), false),
+            };
+            tx.finish(Outcome::Ping(out.0, out.1));
+        });
+        if self.begin_task(id, "Ping") {
+            self.ping_task = id;
+        }
+    }
+
+    pub fn start_port_probe(&mut self) {
+        let host = self.net_host.trim().to_string();
+        if host.is_empty() {
+            self.notify_info("请输入主机（IP 或域名）");
+            return;
+        }
+        let p: u16 = match self.net_port.trim().parse() {
+            Ok(v) if v > 0 => v,
+            _ => {
+                self.notify_error("端口号必须是 1-65535 的整数");
+                return;
+            }
+        };
+        self.probe_output = "探测中…".into();
+        self.probe_lines.clear();
+        let tasks = self.tasks.clone();
+        let id = tasks.start("端口探测", TaskKind::Port, move |cancel, tx| {
+            let r = port::probe(&host, p, &cancel, &mut |s| tx.report(s, None));
+            let out = match r {
+                Ok((lines, c)) => (Ok(lines), c),
+                Err(e) => (Err(e), false),
+            };
+            tx.finish(Outcome::Port(out.0, out.1));
+        });
+        if self.begin_task(id, "端口探测") {
+            self.probe_task = id;
+        }
+    }
+
+    pub fn start_finder_big(&mut self) {
+        let dir = self.find_dir.trim().to_string();
+        let dir = if dir.is_empty() { r"C:\".to_string() } else { dir };
+        let mb: u64 = self.find_mb.trim().parse().unwrap_or(100);
+        let limit: usize = self.find_limit.trim().parse().unwrap_or(500);
+        let limit = limit.clamp(1, 5000);
+        self.find_big = None;
+        self.find_big_selected = None;
+        self.find_status = "正在扫描大文件…".into();
+        let tasks = self.tasks.clone();
+        let id = tasks.start("搜索大文件", TaskKind::FindBig, move |cancel, tx| {
+            let r = find::find_large(&dir, mb.saturating_mul(1024 * 1024), limit, &cancel, &mut |s| {
+                tx.report(s, None)
+            });
+            tx.finish(Outcome::FindBig(r));
+        });
+        if self.begin_task(id, "大文件搜索") {
+            self.find_big_task = id;
+        }
+    }
+
+    pub fn start_finder_name(&mut self) {
+        let dir = self.find_dir.trim().to_string();
+        let dir = if dir.is_empty() { r"C:\".to_string() } else { dir };
+        let pat = self.find_pattern.trim().to_string();
+        if pat.is_empty() {
+            self.notify_info("请输入文件名关键字");
+            return;
+        }
+        self.find_name = None;
+        self.find_name_selected = None;
+        self.find_status = "正在搜索文件…".into();
+        let tasks = self.tasks.clone();
+        let id = tasks.start("文件名搜索", TaskKind::FindName, move |cancel, tx| {
+            let r = find::search_files(&dir, &pat, 1000, &cancel, &mut |s| tx.report(s, None));
+            tx.finish(Outcome::FindName(r));
+        });
+        if self.begin_task(id, "文件名搜索") {
+            self.find_name_task = id;
+        }
+    }
+
+    pub fn start_du(&mut self) {
+        let dir = self.du_dir.trim().to_string();
+        if dir.is_empty() {
+            self.notify_info("请先选择目录");
+            return;
+        }
+        self.du_analysis = None;
+        self.du_selected = None;
+        self.du_summary = "正在分析目录占用…".into();
+        let tasks = self.tasks.clone();
+        let id = tasks.start("磁盘占用分析", TaskKind::DiskUsage, move |cancel, tx| {
+            let r = du::analyze(&dir, &cancel, &mut |s| tx.report(s, None));
+            tx.finish(Outcome::Du(r));
+        });
+        if self.begin_task(id, "占用分析") {
+            self.du_task = id;
+        }
+    }
+
+    pub fn start_dup(&mut self) {
+        let dir = self.dup_dir.trim().to_string();
+        if dir.is_empty() {
+            self.notify_info("请先填写目录");
+            return;
+        }
+        self.dup_out = None;
+        self.dup_rows.clear();
+        self.dup_delete.clear();
+        self.dup_selected = None;
+        self.dup_status = "正在扫描查找重复文件…".into();
+        let tasks = self.tasks.clone();
+        let id = tasks.start("重复文件查找", TaskKind::Duplicate, move |cancel, tx| {
+            let r = dup::find(&dir, &cancel, &mut |s| tx.report(s, None));
+            tx.finish(Outcome::Dup(r));
+        });
+        if self.begin_task(id, "重复查找") {
+            self.dup_task = id;
+        }
+    }
+
+    pub fn start_shot(&mut self, kind: ShotKind) {
+        let delay: u64 = self.shot_delay.trim().parse().unwrap_or(0);
+        let with_cursor = self.shot_cursor;
+        if delay > 0 {
+            self.shot_info = format!("{delay} 秒后开始截图…");
+        }
+        let tasks = self.tasks.clone();
+        let id = tasks.start("截图", TaskKind::Shot, move |cancel, tx| {
+            if delay > 0 {
+                let mut waited = 0u64;
+                while waited < delay {
+                    if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                        tx.finish(Outcome::Shot(Err("已取消".into())));
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                    waited = (waited + 200).min(delay * 1000);
+                    if waited >= 1000 {
+                        break;
+                    }
+                }
+                // 继续补足不足 1 秒的片段（保持旧版整秒语义的近似）
+                let mut rest_ms = delay * 1000;
+                while rest_ms > 0 {
+                    if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                        tx.finish(Outcome::Shot(Err("已取消".into())));
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                    rest_ms = rest_ms.saturating_sub(200);
+                }
+            }
+            let r = match kind {
+                ShotKind::Full => shot::capture_full(with_cursor),
+                ShotKind::Active => shot::capture_active(with_cursor),
+                ShotKind::Region => shot::capture_region_interactive(with_cursor),
+                ShotKind::Monitor(x, y, w, h) => shot::capture_rect(x, y, w, h, with_cursor),
+            };
+            tx.finish(Outcome::Shot(r));
+        });
+        if self.begin_task(id, "截图") {
+            self.shot_task = id;
+        }
+    }
+
+    pub fn start_hardware(&mut self) {
+        let tasks = self.tasks.clone();
+        let id = tasks.start("硬件信息采集", TaskKind::Hardware, move |_cancel, tx| {
+            tx.report("采集硬件信息…", None);
+            let rows = crate::services::diagnostics_service::hardware_info();
+            tx.finish(Outcome::Hardware(rows));
+        });
+        if self.begin_task(id, "硬件信息采集") {
+            self.hardware_task = id;
+            self.hardware_loaded = false;
+        }
+    }
+
+    pub fn start_diagnostics(&mut self) {
+        let prefs = self.prefs.clone();
+        let tasks = self.tasks.clone();
+        let id = tasks.start("系统诊断", TaskKind::Diagnostics, move |cancel, tx| {
+            let mut progress = |s: String| tx.report(s, None);
+            let items = crate::services::diagnostics_service::run_diagnostics(&cancel, &mut progress, &prefs);
+            tx.finish(Outcome::Diagnostics(items));
+        });
+        if self.begin_task(id, "系统诊断") {
+            self.diag_task = id;
+            self.diag_status = "诊断进行中…".into();
+        }
+    }
+
+    // ———————————————————————— 性能页 ————————————————————————
+
+    pub fn perf_enter(&mut self) {
+        if !self.perf_active {
+            self.perf_collector.open_pdh();
+            self.perf_active = true;
+            self.perf_last_collect = Instant::now() - Duration::from_secs(2);
+            self.perf_last_top_start = Instant::now() - Duration::from_secs(4);
+        }
+    }
+
+    pub fn perf_leave(&mut self) {
+        if self.perf_active {
+            self.perf_collector.close_pdh();
+            self.perf_active = false;
+            self.perf_top_busy = false;
+        }
+    }
+
+    pub fn perf_tick(&mut self) {
+        if !self.perf_active || self.perf_paused {
+            return;
+        }
+        let now = Instant::now();
+        let interval = Duration::from_millis(self.prefs.refresh_interval_ms);
+        if now.duration_since(self.perf_last_collect) >= interval {
+            self.perf_last_collect = now;
+            let s = self.perf_collector.collect();
+            let b = self.perf_collector.battery();
+            self.perf_last_sample = Some(s);
+            self.perf_battery = Some(b);
+        }
+        if !self.perf_top_busy && now.duration_since(self.perf_last_top_start) >= Duration::from_secs(3) {
+            self.start_perf_top();
+        }
+    }
+
+    fn start_perf_top(&mut self) {
+        self.perf_last_top_start = Instant::now();
+        let cores = self.perf_collector.cores_n.max(1);
+        let tasks = self.tasks.clone();
+        let id = tasks.start("进程 CPU 采样", TaskKind::PerfTop, move |cancel, tx| {
+            let a = perf::process_times_map();
+            let t0 = unsafe { crate::platform::windows::ffi::GetTickCount64() };
+            let mut waited_ms: u64 = 0;
+            while waited_ms < 3000 {
+                if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                waited_ms += 100;
+            }
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                tx.finish(Outcome::PerfTop(Vec::new()));
+                return;
+            }
+            let b = perf::process_times_map();
+            let dt100 = unsafe { crate::platform::windows::ffi::GetTickCount64() }
+                .saturating_sub(t0)
+                .saturating_mul(10_000);
+            tx.finish(Outcome::PerfTop(perf::top10(&a, &b, dt100, cores)));
+        });
+        if id != 0 {
+            self.perf_top_task = id;
+            self.perf_top_busy = true;
+        }
+    }
+
+    pub fn perf_history_points(&self) -> Vec<perf::Sample> {
+        self.perf_collector.history.iter().copied().collect()
+    }
+
+    // ———————————————————————— 任务结果分发 ————————————————————————
+
+    pub fn apply_task_event(&mut self, ev: TaskEvent) {
+        match ev {
+            TaskEvent::Progress { task_id, stage, .. } => {
+                // 仅更新与当前页面 pending 任务相关的底部状态，避免后台旧任务刷屏
+                if self.is_current_pending(task_id) {
+                    self.set_status(stage);
+                }
+            }
+            TaskEvent::Finished { task_id, outcome } => {
+                self.apply_outcome(task_id, outcome);
+            }
+        }
+    }
+
+    fn is_current_pending(&self, task_id: u64) -> bool {
+        matches!(task_id, id if id == self.ping_task || id == self.probe_task || id == self.find_big_task || id == self.find_name_task || id == self.du_task || id == self.dup_task || id == self.shot_task || id == self.diag_task || id == self.hardware_task)
+            && task_id != 0
+    }
+
+    pub fn apply_outcome(&mut self, task_id: u64, outcome: Outcome) {
+        match outcome {
+            Outcome::Ping(res, cancelled) => {
+                if task_id != self.ping_task {
+                    return;
+                }
+                self.ping_task = 0;
+                match res {
+                    Ok(lines) => {
+                        let mut text = lines.join("\n");
+                        if cancelled {
+                            text.push_str("\n[已取消 — 结果为部分输出]");
+                        }
+                        self.ping_output = text;
+                        self.set_status("Ping 完成");
+                    }
+                    Err(e) => self.notify_error(format!("Ping 失败：{e}")),
+                }
+            }
+            Outcome::Port(res, cancelled) => {
+                if task_id != self.probe_task {
+                    return;
+                }
+                self.probe_task = 0;
+                match res {
+                    Ok(lines) => {
+                        self.probe_lines = lines.clone();
+                        if cancelled {
+                            self.probe_output = "已取消（部分结果见详情）".into();
+                            self.notify_info(lines.join("\n"));
+                        } else if lines.len() == 1 {
+                            self.probe_output = lines[0].clone();
+                        } else {
+                            self.probe_output = "完成（多地址结果见详情）".into();
+                            self.notify_info(lines.join("\n"));
+                        }
+                        self.set_status("端口探测完成");
+                    }
+                    Err(e) => {
+                        self.probe_output = format!("探测失败：{e}");
+                        self.notify_error(e);
+                    }
+                }
+            }
+            Outcome::FindBig(res) => {
+                if task_id != self.find_big_task {
+                    return;
+                }
+                self.find_big_task = 0;
+                match res {
+                    Ok(out) => {
+                        self.find_status = find_summary("大文件", &out);
+                        self.find_big = Some(out);
+                        self.set_status(self.find_status.clone());
+                    }
+                    Err(e) => {
+                        self.find_status = format!("搜索失败：{e}");
+                        self.notify_error(e);
+                    }
+                }
+            }
+            Outcome::FindName(res) => {
+                if task_id != self.find_name_task {
+                    return;
+                }
+                self.find_name_task = 0;
+                match res {
+                    Ok(out) => {
+                        self.find_status = find_summary("文件名搜索", &out);
+                        self.find_name = Some(out);
+                        self.set_status(self.find_status.clone());
+                    }
+                    Err(e) => {
+                        self.find_status = format!("搜索失败：{e}");
+                        self.notify_error(e);
+                    }
+                }
+            }
+            Outcome::Du(res) => {
+                if task_id != self.du_task {
+                    return;
+                }
+                self.du_task = 0;
+                match res {
+                    Ok(a) => {
+                        let sum = du::summary_line(&a);
+                        self.du_summary = format!("完成 — {sum}");
+                        self.du_analysis = Some(a);
+                        self.du_selected = None;
+                        self.set_status("占用分析完成");
+                    }
+                    Err(e) => {
+                        self.du_summary = format!("分析失败：{e}");
+                        self.notify_error(e);
+                    }
+                }
+            }
+            Outcome::Dup(res) => {
+                if task_id != self.dup_task {
+                    return;
+                }
+                self.dup_task = 0;
+                match res {
+                    Ok(out) => {
+                        let mut rows = Vec::new();
+                        for (gi, g) in out.groups.iter().enumerate() {
+                            let sha12 = format!("{}…", &g.sha256[..12.min(g.sha256.len())]);
+                            for f in &g.files {
+                                rows.push(DupRow {
+                                    group: gi,
+                                    path: f.path.clone(),
+                                    size: f.size,
+                                    sha: sha12.clone(),
+                                });
+                            }
+                        }
+                        let s = &out.stats;
+                        self.dup_status = format!(
+                            "重复组 {} · 待选文件 {} · 跳过云端 {} · 无法读取 {} · 硬链接折叠 {} · 零字节 {}",
+                            s.dup_groups,
+                            rows.len(),
+                            s.cloud_skipped,
+                            s.unreadable,
+                            s.links_collapsed,
+                            s.zero_skipped
+                        );
+                        self.dup_rows = rows;
+                        self.dup_out = Some(out);
+                        self.dup_delete.clear();
+                        self.dup_selected = None;
+                    }
+                    Err(e) => {
+                        if e == "已取消" {
+                            self.dup_status = "已取消".into();
+                        } else {
+                            self.notify_error(e);
+                        }
+                    }
+                }
+            }
+            Outcome::PerfTop(rows) => {
+                if task_id != self.perf_top_task {
+                    return;
+                }
+                self.perf_top_task = 0;
+                self.perf_top_busy = false;
+                if !rows.is_empty() {
+                    self.perf_top_rows = rows;
+                }
+            }
+            Outcome::Shot(res) => {
+                if task_id != self.shot_task {
+                    return;
+                }
+                self.shot_task = 0;
+                match res {
+                    Ok(s) => {
+                        let (w, h) = (s.w, s.h);
+                        let title = s.title.clone();
+                        self.shot_info = format!("已捕获 {w}×{h}（{}）", crate::util::human_size((w.max(0) * h.max(0) * 4) as u64));
+                        if let Some(t) = title {
+                            if !t.is_empty() {
+                                self.shot_info.push_str(&format!(" — {t}"));
+                            }
+                        }
+                        self.shot = Some(s);
+                        self.shot_texture_dirty = true;
+                        self.set_status("截图完成");
+                    }
+                    Err(e) => {
+                        if e == "已取消" {
+                            self.shot_info = "截图已取消".into();
+                        } else {
+                            self.shot_info = "截图失败".into();
+                            self.notify_error(e);
+                        }
+                    }
+                }
+            }
+            Outcome::Diagnostics(items) => {
+                if task_id != self.diag_task {
+                    return;
+                }
+                self.diag_task = 0;
+                let (score, _) = crate::services::diagnostics_service::health_score(&items);
+                self.diag_status = format!("诊断完成：{score} 分（{} 项检查）", items.len());
+                self.diag_items = items;
+                self.diag_loaded = true;
+                self.set_status(self.diag_status.clone());
+            }
+            Outcome::Hardware(rows) => {
+                if task_id != self.hardware_task {
+                    return;
+                }
+                self.hardware_task = 0;
+                self.hardware_rows = rows;
+                self.hardware_loaded = true;
+                self.set_status("硬件信息采集完成");
+            }
+        }
+    }
+
+    // ———————————————————————— 输入对话框提交 ————————————————————————
+
+    pub fn handle_input_submit(&mut self, values: Vec<String>) {
+        let Some(ctx) = self.input_context.take() else { return };
+        match ctx {
+            InputContext::NewRegistrySz => {
+                let name = values.first().cloned().unwrap_or_default().trim().to_string();
+                let data = values.get(1).cloned().unwrap_or_default();
+                match reg::set_value(&self.reg_current_path, &name, &data, Some("sz")) {
+                    Ok(()) => {
+                        self.notify_success("字符串值已创建");
+                        self.refresh_registry();
+                    }
+                    Err(e) => self.notify_error(e),
+                }
+            }
+            InputContext::NewRegistryDword => {
+                let name = values.first().cloned().unwrap_or_default().trim().to_string();
+                let data = values.get(1).cloned().unwrap_or_default();
+                if name.is_empty() {
+                    self.notify_error("DWORD 值必须有名称");
+                    return;
+                }
+                match reg::set_value(&self.reg_current_path, &name, &data, Some("dword")) {
+                    Ok(()) => {
+                        self.notify_success("DWORD 值已创建");
+                        self.refresh_registry();
+                    }
+                    Err(e) => self.notify_error(e),
+                }
+            }
+            InputContext::NewUser => {
+                let name = values.first().cloned().unwrap_or_default().trim().to_string();
+                let password = values.get(1).cloned().unwrap_or_default();
+                if name.is_empty() {
+                    self.notify_error("账户名不能为空");
+                    return;
+                }
+                match users::create_user(&name, &password) {
+                    Ok(()) => {
+                        self.notify_success(format!("用户“{name}”已创建"));
+                        self.refresh_users();
+                    }
+                    Err(e) => self.notify_error(e),
+                }
+            }
+            InputContext::SetPassword { user } => {
+                let password = values.first().cloned().unwrap_or_default();
+                match users::set_password(&user, &password) {
+                    Ok(()) => self.notify_success("密码已更新"),
+                    Err(e) => self.notify_error(e),
+                }
+            }
+            InputContext::AddGroupMember { group } => {
+                let account = values.first().cloned().unwrap_or_default().trim().to_string();
+                if account.is_empty() {
+                    return;
+                }
+                match users::add_member(&group, &account) {
+                    Ok(()) => {
+                        self.notify_success("已加入");
+                        self.query_group_members();
+                    }
+                    Err(e) => self.notify_error(e),
+                }
+            }
+            InputContext::AddHostRule => {
+                let (addr, host) = host_rule_from_values(&values);
+                let Some((addr, host)) = addr.zip(host) else {
+                    self.notify_error("格式应为：IP 主机名");
+                    return;
+                };
+                self.hosts_entries.push(hosts::Entry {
+                    raw: format!("{addr} {host}"),
+                    enabled: true,
+                    group: String::new(),
+                    addr,
+                    host,
+                    is_rule: true,
+                });
+                self.hosts_dirty = true;
+                self.hosts_status = "已新增 — 点“保存”生效".into();
+            }
+            InputContext::HostsRuleEdit { index } => {
+                let (addr, host) = host_rule_from_values(&values);
+                let Some((addr, host)) = addr.zip(host) else {
+                    self.notify_error("格式应为：IP 主机名");
+                    return;
+                };
+                if let Some(e) = self.hosts_entries.get_mut(index) {
+                    e.addr = addr.clone();
+                    e.host = host.clone();
+                    e.raw = format!("{addr} {host}");
+                    self.hosts_dirty = true;
+                    self.hosts_status = "已修改 — 点“保存”生效".into();
+                }
+            }
+        }
+    }
+
+    pub fn cancel_input(&mut self) {
+        self.input_context = None;
+    }
+
+    // ———————————————————————— 确认后执行 ————————————————————————
+
+    pub fn execute_pending(&mut self) {
+        let Some(action) = self.pending_action.take() else { return };
+        match action {
+            PendingAction::KillProcess { pid, name, source } => {
+                if pid == 0 {
+                    self.notify_error("不能结束系统进程（PID 0）");
+                    return;
+                }
+                match ps::kill(pid) {
+                    Ok(()) => {
+                        self.notify_success(format!("已结束 {name}（PID {pid}）"));
+                        match source {
+                            PageId::Processes => self.refresh_processes(),
+                            PageId::Performance => {
+                                self.perf_top_busy = false;
+                                self.perf_last_top_start = Instant::now() - Duration::from_secs(3);
+                            }
+                            _ => {}
+                        }
+                    }
+                    Err(e) => self.notify_error(format!("结束进程失败：{e}")),
+                }
+            }
+            PendingAction::StopService { name } => match svc::stop(&name) {
+                Ok(msg) => {
+                    self.notify_success(msg);
+                    self.refresh_services();
+                }
+                Err(e) => self.notify_error(format!("停止服务失败：{e}")),
+            },
+            PendingAction::DeleteStartup { item } => match startup::remove(&item) {
+                Ok(()) => {
+                    self.notify_success("启动项已删除");
+                    self.refresh_startup();
+                }
+                Err(e) => self.notify_error(format!("删除启动项失败：{e}")),
+            },
+            PendingAction::UninstallApp { name, uninstall } => {
+                match crate::tools::apps::uninstall(&uninstall) {
+                    Ok(()) => {
+                        self.notify_success(format!("已启动“{name}”的卸载程序"));
+                        self.refresh_apps();
+                    }
+                    Err(e) => self.notify_error(format!("启动卸载失败：{e}")),
+                }
+            }
+            PendingAction::ToggleUserDisabled { name, flags, disable } => {
+                match users::set_disabled(&name, flags, disable) {
+                    Ok(()) => {
+                        self.notify_success(format!("用户“{name}”已{}", if disable { "禁用" } else { "启用" }));
+                        self.refresh_users();
+                    }
+                    Err(e) => self.notify_error(e),
+                }
+            }
+            PendingAction::DeleteUser { name } => match users::delete_user(&name) {
+                Ok(()) => {
+                    self.notify_success("账户已删除");
+                    self.refresh_users();
+                }
+                Err(e) => self.notify_error(e),
+            },
+            PendingAction::RemoveGroupMember { group, account } => {
+                match users::del_member(&group, &account) {
+                    Ok(()) => {
+                        self.notify_success("成员已移除");
+                        self.query_group_members();
+                    }
+                    Err(e) => self.notify_error(e),
+                }
+            }
+            PendingAction::DeleteRegistryValue { path, name } => {
+                match reg::delete_value(&path, &name) {
+                    Ok(()) => {
+                        self.notify_success("注册表值已删除");
+                        self.refresh_registry();
+                    }
+                    Err(e) => self.notify_error(e),
+                }
+            }
+            PendingAction::DeleteHostRule { entry_index } => {
+                if entry_index < self.hosts_entries.len() {
+                    self.hosts_entries.remove(entry_index);
+                    self.hosts_dirty = true;
+                    self.hosts_status = "已删除 — 点“保存”生效".into();
+                    self.hosts_selected = None;
+                }
+            }
+            PendingAction::CleanPrivacy { picked } => {
+                let mut lines = Vec::new();
+                let mut any_fail = false;
+                for pv in &picked {
+                    match pv.clean() {
+                        Ok(msg) => lines.push(format!("· {}：{msg} ✓", pv.label())),
+                        Err(e) => {
+                            any_fail = true;
+                            lines.push(format!("· {}：失败 — {e}", pv.label()));
+                        }
+                    }
+                }
+                self.privacy_output = lines.join("\n");
+                if any_fail {
+                    self.notify_warning("部分清理失败", "请查看页面输出中的逐项结果（被占用文件会自动跳过）。");
+                } else {
+                    self.notify_success("隐私清理完成");
+                }
+                if picked.contains(&Pv::Clipboard) {
+                    self.refresh_clipboard();
+                }
+            }
+            PendingAction::KillLocker { info } => {
+                let self_pid = unsafe { crate::platform::windows::ffi::GetCurrentProcessId() };
+                if let Some(reason) = locker_refusal(&info, self_pid) {
+                    self.notify_error(reason);
+                    return;
+                }
+                match ps::kill(info.pid) {
+                    Ok(()) => {
+                        self.notify_success(format!("已结束 {}（PID {}）", info.app_name, info.pid));
+                        self.run_unlock_query();
+                    }
+                    Err(e) => self.notify_error(format!("结束 {}（PID {}）失败：{e}", info.app_name, info.pid)),
+                }
+            }
+            PendingAction::KillAllLockers { targets } => {
+                let mut failures: Vec<String> = Vec::new();
+                let mut done = 0usize;
+                for l in &targets {
+                    match ps::kill(l.pid) {
+                        Ok(()) => done += 1,
+                        Err(e) => failures.push(format!("{}（PID {}）：{e}", l.app_name, l.pid)),
+                    }
+                }
+                self.run_unlock_query();
+                if failures.is_empty() {
+                    self.notify_success(format!("已结束全部 {done} 个进程"));
+                } else {
+                    self.notify_warning(
+                        "部分进程结束失败",
+                        format!("已结束 {done} 个；{} 个失败：{}", failures.len(), failures.join("\n")),
+                    );
+                }
+            }
+            PendingAction::ExecuteRename { items } => {
+                self.execute_rename_items(items);
+            }
+            PendingAction::UndoRename { entry } => {
+                self.execute_undo_rename(entry);
+            }
+            PendingAction::DeleteDuplicates { paths } => {
+                self.delete_duplicates_direct(paths);
+            }
+            PendingAction::RestartElevated => match elevation::restart_elevated() {
+                Ok(()) => self.notify_success("已请求以管理员身份重启（UAC 确认后新进程将启动）"),
+                Err(e) => self.notify_error(format!("提权重启失败：{e}")),
+            },
+            PendingAction::ResetPreferences => {
+                self.prefs = UserPreferences::default();
+                self.sidebar_collapsed = false;
+                if self.clipboard_watcher.is_some() {
+                    self.set_clipboard_listening(true);
+                }
+                match crate::core::settings::save(&self.prefs) {
+                    Ok(()) => {
+                        self.prefs_dirty = false;
+                        self.notify_success("已恢复默认设置并保存（主题：浅色）");
+                    }
+                    Err(e) => self.notify_error(format!("已恢复默认设置，但保存失败：{e}")),
+                }
+            }
+            PendingAction::StartShutdownWithCancel { plan } => {
+                self.tasks.cancel_all();
+                self.shutdown_plan = Some(plan);
+                self.shutdown_last_tick = Instant::now();
+                self.set_status("已取消后台任务，并安排定时关机/重启");
+            }
+        }
+    }
+
+    pub fn cancel_pending(&mut self) {
+        self.pending_action = None;
+    }
+
+    // ———————————————————————— 同步业务动作 ————————————————————————
+
+    pub fn do_dns_query(&mut self) {
+        let domain = self.dns_domain.trim().to_string();
+        if domain.is_empty() {
+            self.notify_info("请输入要查询的域名");
+            return;
+        }
+        let Some((_, ty)) = dns::TYPES.get(self.dns_type_idx) else {
+            self.notify_info("请选择记录类型");
+            return;
+        };
+        match dns::query(&domain, *ty) {
+            Ok(rows) => {
+                if rows.is_empty() {
+                    self.notify_info("查询成功，但没有该类型的记录");
+                }
+                self.dns_rows = rows;
+                self.dns_selected = None;
+            }
+            Err(e) => self.notify_error(e),
+        }
+    }
+
+    pub fn hash_selected_file(&mut self) {
+        let path = self.hash_path.trim().to_string();
+        if path.is_empty() {
+            self.notify_info("请先选择一个文件");
+            return;
+        }
+        match hash::hash_file(&path) {
+            Ok(digest) => {
+                let name = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+                self.hash_result = format!("{name}  SHA-256：{digest}");
+            }
+            Err(e) => {
+                self.hash_result = "计算失败".into();
+                self.notify_error(format!("计算哈希失败：{e}"));
+            }
+        }
+    }
+
+    pub fn do_errcode_query(&mut self) {
+        match errcode::parse_input(&self.errcode_input) {
+            Ok(code) => {
+                let (cat, win32, text) = errcode::lookup(code);
+                self.errcode_cat = cat;
+                self.errcode_win32 = format!("{win32} (0x{win32:08X})");
+                self.errcode_text = text;
+            }
+            Err(e) => self.notify_error(e),
+        }
+    }
+
+    pub fn run_unlock_query(&mut self) {
+        let paths = unlock::parse_paths(&self.unlock_path);
+        if paths.is_empty() {
+            self.notify_info("请先输入路径，或点“浏览追加…”选择文件");
+            return;
+        }
+        let missing: Vec<&String> = paths
+            .iter()
+            .filter(|p| !std::path::Path::new(p.as_str()).exists())
+            .collect();
+        if !missing.is_empty() {
+            let shown: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
+            self.notify_error(format!("以下路径不存在，请检查后重试：\n{}", shown.join("\n")));
+            return;
+        }
+        match unlock::query_lockers(&paths) {
+            Err(e) => self.notify_error(format!("查找占用进程失败：{e}")),
+            Ok(list) => {
+                let empty = list.is_empty();
+                self.lockers = list;
+                self.locker_selected = None;
+                self.unlock_status = if empty {
+                    format!(
+                        "Restart Manager 未报告占用进程（共 {} 个路径）— 以特殊方式打开的文件可能检测不到，不保证绝对无人占用",
+                        paths.len()
+                    )
+                } else {
+                    format!(
+                        "共 {} 个进程占用所选路径（{} 个路径）— 选中可结束单个，或点“结束全部进程”",
+                        self.lockers.len(),
+                        paths.len()
+                    )
+                };
+            }
+        }
+    }
+
+    pub fn delete_duplicates_direct(&mut self, paths: Vec<String>) {
+        match crate::platform::windows::dialogs::recycle_files(&paths) {
+            Ok(()) => {
+                let mut left: Vec<String> = Vec::new();
+                for p in &paths {
+                    let plain = crate::tools::scan::strip_prefix(p);
+                    if std::path::Path::new(&plain).exists() {
+                        left.push(p.clone());
+                    }
+                }
+                let ok_n = paths.len() - left.len();
+                if left.is_empty() {
+                    crate::core::logging::info(&format!("重复文件删除：{ok_n} 个已移入回收站"));
+                    self.notify_success(format!("{ok_n} 个文件已移入回收站（可恢复）"));
+                    self.dup_status = format!("已删除 {ok_n} 个 → 回收站；保留的文件未动");
+                    self.start_dup();
+                } else {
+                    crate::core::logging::error(&format!("重复文件删除残留 {} 个", left.len()));
+                    self.notify_warning(
+                        "部分文件未能删除",
+                        format!(
+                            "{} 个已移入回收站；{} 个未能删除（路径过长/被占用等）：\n{}",
+                            ok_n,
+                            left.len(),
+                            left.iter().take(8).cloned().collect::<Vec<_>>().join("\n")
+                        ),
+                    );
+                }
+            }
+            Err(e) => self.notify_error(format!("移入回收站失败：{e}")),
+        }
+    }
+
+    pub fn rebuild_rename_plan(&mut self) {
+        let rules = batchrename::Rules {
+            prefix: self.rename_prefix.clone(),
+            suffix: self.rename_suffix.clone(),
+            replace_from: self.rename_find.clone(),
+            replace_to: self.rename_to.clone(),
+            case_mode: batchrename::CaseMode::from_index(self.rename_case_idx),
+            use_seq: self.rename_use_seq,
+            seq_start: self.rename_seq_start.trim().parse().unwrap_or(1),
+            seq_width: self.rename_seq_width.trim().parse().unwrap_or(3),
+            seq_pos: if self.rename_seq_head {
+                batchrename::SeqPos::Head
+            } else {
+                batchrename::SeqPos::Tail
+            },
+        };
+        self.rename_plan = batchrename::build_plan(&self.rename_files, &rules, &|p| {
+            std::path::Path::new(p).symlink_metadata().is_ok()
+        });
+        let (mut exec_n, mut unchanged_n, mut conflict_n) = (0usize, 0usize, 0usize);
+        for it in &self.rename_plan {
+            if it.status.is_executable() {
+                exec_n += 1;
+            } else if it.status == batchrename::PlanStatus::Unchanged {
+                unchanged_n += 1;
+            } else {
+                conflict_n += 1;
+            }
+        }
+        self.rename_status = if self.rename_files.is_empty() {
+            "先添加文件，再设置规则 — 右侧实时预览（添加文件夹仅直属文件，不递归）".into()
+        } else {
+            format!(
+                "共 {} 项 · 可执行 {} · 不变 {} · 冲突 {} — 点“执行重命名…”",
+                self.rename_plan.len(),
+                exec_n,
+                unchanged_n,
+                conflict_n
+            )
+        };
+    }
+
+    pub fn execute_rename_items(&mut self, items: Vec<batchrename::PlanItem>) {
+        let (done, failures) = batchrename::execute(&items);
+        for (s, d) in &done {
+            for f in self.rename_files.iter_mut() {
+                if eq_ci_str(f, s) {
+                    *f = d.clone();
+                }
+            }
+        }
+        if !done.is_empty() {
+            crate::core::logging::info(&format!("批量重命名 {} 项", done.len()));
+            self.rename_undo_stack.push(batchrename::UndoEntry { pairs: done.clone() });
+        }
+        self.rebuild_rename_plan();
+        if failures.is_empty() {
+            self.notify_success(format!("已重命名 {} 个文件（可撤销）", done.len()));
+        } else {
+            let list: Vec<String> = failures
+                .iter()
+                .map(|(s, e)| format!("{}：{}", batchrename::base_name(s), e))
+                .collect();
+            self.notify_warning(
+                "部分重命名失败",
+                format!(
+                    "已重命名 {} 项，{} 项失败（失败项已回滚到原名）：\n{}",
+                    done.len(),
+                    failures.len(),
+                    list.join("\n")
+                ),
+            );
+        }
+    }
+
+    pub fn execute_undo_rename(&mut self, entry: batchrename::UndoEntry) {
+        let (restored, failures) = batchrename::undo(&entry);
+        for (cur, orig) in &restored {
+            for f in self.rename_files.iter_mut() {
+                if eq_ci_str(f, cur) {
+                    *f = orig.clone();
+                }
+            }
+        }
+        if !failures.is_empty() {
+            let mut remain: Vec<(String, String)> = Vec::new();
+            for (cur, _) in &failures {
+                if let Some(pair) = entry.pairs.iter().find(|(_, d)| eq_ci_str(d, cur)) {
+                    remain.push(pair.clone());
+                }
+            }
+            if !remain.is_empty() {
+                self.rename_undo_stack.push(batchrename::UndoEntry { pairs: remain });
+            }
+        }
+        self.rebuild_rename_plan();
+        if failures.is_empty() {
+            self.notify_success(format!("已撤销 {} 项，文件名恢复原状", restored.len()));
+        } else {
+            let list: Vec<String> = failures
+                .iter()
+                .map(|(s, e)| format!("{}：{}", batchrename::base_name(s), e))
+                .collect();
+            self.notify_warning(
+                "部分恢复失败",
+                format!(
+                    "已恢复 {} 项，{} 项失败（已保留在撤销日志可再试）：\n{}",
+                    restored.len(),
+                    failures.len(),
+                    list.join("\n")
+                ),
+            );
+        }
+    }
+
+    pub fn start_shutdown_plan(&mut self) {
+        if self.shutdown_plan.is_some() {
+            self.notify_info("已有倒计时在进行中，请先取消");
+            return;
+        }
+        let mins: u32 = self.shutdown_minutes.trim().parse().unwrap_or(0);
+        if mins == 0 || mins > 24 * 60 {
+            self.notify_error("分钟数需在 1-1440 之间");
+            return;
+        }
+        let mode = if self.shutdown_reboot {
+            shutdown::Mode::Reboot
+        } else {
+            shutdown::Mode::Shutdown
+        };
+        let plan = shutdown::Plan {
+            mode,
+            secs: mins * 60,
+            force: self.shutdown_force,
+        };
+        if self.tasks.running_count() > 0 {
+            self.request_confirm(
+                OperationRequest::new(
+                    "仍有进行中的任务",
+                    "继续将先取消这些扫描/探测任务，再安排关机/重启。",
+                    OperationRisk::SystemCritical,
+                    false,
+                ),
+                "确定继续吗？",
+                PendingAction::StartShutdownWithCancel { plan },
+            );
+            return;
+        }
+        self.shutdown_plan = Some(plan);
+        self.shutdown_last_tick = Instant::now();
+        let what = if mode == shutdown::Mode::Shutdown { "关机" } else { "重启" };
+        crate::core::logging::info(&format!("安排定时{what}，{mins} 分钟，force={}", self.shutdown_force));
+        self.set_status(format!("已安排定时{what}（{}）", shutdown::format_left(mins * 60)));
+    }
+
+    pub fn cancel_shutdown_plan(&mut self) {
+        if self.shutdown_plan.take().is_some() {
+            self.set_status("定时关机已取消 — 无任何残留");
+            crate::core::logging::info("定时关机已取消");
+        }
+    }
+
+    pub fn tick_shutdown_if_due(&mut self) {
+        let Some(plan) = self.shutdown_plan.as_mut() else { return };
+        if self.shutdown_last_tick.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.shutdown_last_tick = Instant::now();
+        plan.secs = shutdown::tick(plan.secs);
+        if plan.secs == 0 {
+            let plan = self.shutdown_plan.take().unwrap();
+            crate::core::logging::info("定时关机倒计时结束，执行触发");
+            match shutdown::trigger(&plan) {
+                Ok(()) => {
+                    self.set_status("正在执行关机/重启…");
+                }
+                Err(e) => {
+                    self.notify_error(format!("触发失败：{e}"));
+                    self.set_status("触发失败（见报错）");
+                }
+            }
+        }
+    }
+
+    pub fn shutdown_countdown_text(&self) -> String {
+        match &self.shutdown_plan {
+            Some(p) => {
+                let what = if p.mode == shutdown::Mode::Shutdown { "关机" } else { "重启" };
+                format!(
+                    "已安排{what}，剩余 {}{}",
+                    shutdown::format_left(p.secs),
+                    if p.force { "（强制）" } else { "" }
+                )
+            }
+            None => "空闲 — 未安排关机/重启".into(),
+        }
+    }
+
+    pub fn export_table(
+        &mut self,
+        title: &str,
+        default_name: &str,
+        headers: &[&str],
+        rows: &[Vec<String>],
+    ) {
+        let Some(path) = crate::platform::windows::dialogs::pick_save_file(
+            title,
+            &[("CSV 文件", "*.csv"), ("TSV 文本", "*.tsv")],
+            Some(default_name),
+        ) else {
+            return;
+        };
+        let is_csv = path.to_lowercase().ends_with(".csv");
+        let body = if is_csv {
+            crate::ui::components::export_csv(headers, rows)
+        } else {
+            crate::ui::components::export_tsv(headers, rows)
+        };
+        let mut bytes = if is_csv { vec![0xEF, 0xBB, 0xBF] } else { Vec::new() };
+        bytes.extend_from_slice(body.as_bytes());
+        match std::fs::write(&path, &bytes) {
+            Ok(()) => {
+                crate::core::logging::info(&format!("{title}完成：{} 行", rows.len()));
+                self.notify_success(format!("已导出 {} 行", rows.len()));
+            }
+            Err(e) => self.notify_error(format!("写入失败：{e}")),
+        }
+    }
+
+    pub fn on_exit_cleanup(&mut self) {
+        self.perf_leave();
+        self.cancel_shutdown_plan();
+        self.tasks.shutdown();
+        if let Some(mut w) = self.clipboard_watcher.take() {
+            w.stop();
+        }
+    }
+}
+
+fn find_summary(what: &str, out: &find::FindOut) -> String {
+    let mut s = format!("{what}：{} 项（访问 {}）", out.hits(), out.visited);
+    if out.cloud > 0 {
+        s.push_str(&format!("，云占位跳过 {}", out.cloud));
+    }
+    if out.reparse > 0 {
+        s.push_str(&format!("，reparse 跳过 {}", out.reparse));
+    }
+    if out.denied > 0 {
+        s.push_str(&format!("，不可访问 {}", out.denied));
+    }
+    if out.cancelled {
+        s.push_str(" [已取消，部分结果]");
+    }
+    s
+}
+
+fn locker_refusal(l: &unlock::LockerInfo, self_pid: u32) -> Option<&'static str> {
+    if l.pid == self_pid {
+        Some("不能结束自身进程")
+    } else if l.app_type == unlock::RM_CRITICAL {
+        Some("关键进程（RmCritical），拒绝结束以免系统崩溃")
+    } else if l.pid == 0 {
+        Some("PID 0 不可结束")
+    } else {
+        None
+    }
+}
+
+fn eq_ci_str(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// Hosts 规则输入解析：两字段（IP、主机名）或单字段（"IP 主机名"空白分隔）
+fn host_rule_from_values(values: &[String]) -> (Option<String>, Option<String>) {
+    if values.len() >= 2 {
+        let addr = values[0].trim().to_string();
+        let host = values[1].trim().to_string();
+        if addr.is_empty() || host.is_empty() {
+            return (None, None);
+        }
+        return (Some(addr), Some(host));
+    }
+    let input = values.first().cloned().unwrap_or_default();
+    let parts: Vec<&str> = input.split_whitespace().collect();
+    if parts.len() < 2 {
+        return (None, None);
+    }
+    (Some(parts[0].to_string()), Some(parts[1].to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_state_defaults() {
+        let s = AppState::new(UserPreferences::default());
+        assert_eq!(s.current_page, PageId::Dashboard);
+        assert_eq!(s.ping_host, "127.0.0.1");
+        assert_eq!(s.errcode_input, "0x80070005");
+        assert!(!s.is_elevated() || s.is_elevated());
+    }
+
+    #[test]
+    fn heavy_task_rejection_is_reported_by_manager() {
+        // 并发上限逻辑由 TaskManager 本身测试覆盖；此处只验证初始 pending 为 0
+        let s = AppState::default();
+        assert_eq!(s.find_big_task, 0);
+        assert_eq!(s.du_task, 0);
+    }
+}

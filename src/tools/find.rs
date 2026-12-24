@@ -165,12 +165,12 @@ mod tests {
 
     #[test]
     fn cloud_attr_flags() {
-        assert!(is_cloud_placeholder(crate::ffi::FILE_ATTRIBUTE_OFFLINE));
-        assert!(is_cloud_placeholder(crate::ffi::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
+        assert!(is_cloud_placeholder(crate::platform::windows::ffi::FILE_ATTRIBUTE_OFFLINE));
+        assert!(is_cloud_placeholder(crate::platform::windows::ffi::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
         assert!(is_cloud_placeholder(
-            crate::ffi::FILE_ATTRIBUTE_OFFLINE | crate::ffi::FILE_ATTRIBUTE_ARCHIVE
+            crate::platform::windows::ffi::FILE_ATTRIBUTE_OFFLINE | crate::platform::windows::ffi::FILE_ATTRIBUTE_ARCHIVE
         ));
-        assert!(!is_cloud_placeholder(crate::ffi::FILE_ATTRIBUTE_ARCHIVE));
+        assert!(!is_cloud_placeholder(crate::platform::windows::ffi::FILE_ATTRIBUTE_ARCHIVE));
     }
 
     #[test]

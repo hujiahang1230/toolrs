@@ -1,9 +1,9 @@
 //! privacy — 隐私痕迹清理 (注册表 MRU + 临时文件 + 剪贴板/回收站/DNS)
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::{os_error, wide};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pv {
     RecentDocs,
     RunMr,

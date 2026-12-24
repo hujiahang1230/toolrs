@@ -1,0 +1,158 @@
+//! 通用数据表格：表头 + 斑马纹 + 行选择 + 右键复制行；TSV/CSV 导出文本构建。
+
+use eframe::egui;
+use egui::{Align, Layout, Sense, Ui};
+use egui_extras::{Column, TableBuilder};
+
+pub fn export_tsv(headers: &[&str], rows: &[Vec<String>]) -> String {
+    let mut out = String::new();
+    out.push_str(&headers.join("\t"));
+    out.push('\n');
+    for r in rows {
+        out.push_str(&r.join("\t"));
+        out.push('\n');
+    }
+    out
+}
+
+pub fn export_csv(headers: &[&str], rows: &[Vec<String>]) -> String {
+    let esc = |f: &str| -> String {
+        if f.contains([',', '"', '\n', '\r']) {
+            format!("\"{}\"", f.replace('"', "\"\""))
+        } else {
+            f.to_string()
+        }
+    };
+    let mut out = String::new();
+    out.push_str(&headers.iter().map(|h| esc(h)).collect::<Vec<_>>().join(","));
+    out.push('\n');
+    for r in rows {
+        out.push_str(&r.iter().map(|f| esc(f)).collect::<Vec<_>>().join(","));
+        out.push('\n');
+    }
+    out
+}
+
+pub enum ColSpec {
+    Exact(f32),
+    Auto,
+    Remainder(f32),
+}
+
+impl ColSpec {
+    fn to_column(&self, clip: bool) -> Column {
+        match self {
+            ColSpec::Exact(w) => Column::exact(*w).clip(clip).resizable(true),
+            ColSpec::Auto => Column::auto().clip(clip),
+            ColSpec::Remainder(_w) => Column::remainder().clip(clip),
+        }
+    }
+}
+
+/// 渲染通用数据表。cell 按 (行, 列) 返回显示文本；selected 为当前选中行序号。
+/// 点击行更新 selected 并返回 true；右键菜单可复制整行 TSV。
+pub fn data_table<F>(
+    ui: &mut Ui,
+    id_salt: impl egui::AsIdSalt,
+    headers: &[&str],
+    columns: &[ColSpec],
+    row_count: usize,
+    selected: &mut Option<usize>,
+    cell: F,
+) -> bool
+where
+    F: Fn(usize, usize) -> String,
+{
+    if columns.is_empty() || headers.is_empty() {
+        return false;
+    }
+    let mut clicked = false;
+    let mut builder = TableBuilder::new(ui)
+        .id_salt(id_salt)
+        .striped(true)
+        .resizable(true)
+        .sense(Sense::click())
+        .cell_layout(Layout::left_to_right(Align::Center));
+    for (i, spec) in columns.iter().enumerate() {
+        builder = builder.column(spec.to_column(i + 1 == columns.len()));
+    }
+
+    let headers_vec: Vec<String> = headers.iter().map(|h| h.to_string()).collect();
+    let selected_ref = selected;
+    let cell_ref = &cell;
+    builder
+        .header(24.0, |mut row| {
+            for h in &headers_vec {
+                row.col(|ui| {
+                    ui.strong(h);
+                });
+            }
+        })
+        .body(|mut body| {
+            for r in 0..row_count {
+                let is_sel = *selected_ref == Some(r);
+                body.row(20.0, |mut row| {
+                    row.set_selected(is_sel);
+                    for c in 0..columns.len() {
+                        let text = cell_ref(r, c);
+                        let (_rect, resp) = row.col(|ui| {
+                            ui.label(text);
+                        });
+                        if resp.clicked() {
+                            *selected_ref = Some(r);
+                            clicked = true;
+                        }
+                    }
+                    let row_resp = row.response();
+                    if row_resp.secondary_clicked() {
+                        *selected_ref = Some(r);
+                        clicked = true;
+                    }
+                    if row_resp.clicked() {
+                        *selected_ref = Some(r);
+                        clicked = true;
+                    }
+                    row_resp.context_menu(|ui| {
+                        if ui.button("复制整行 (TSV)").clicked() {
+                            let line = (0..columns.len())
+                                .map(|c| cell_ref(r, c))
+                                .collect::<Vec<_>>()
+                                .join("\t");
+                            let _ = crate::platform::windows::clipboard::set_text(&line);
+                            ui.close();
+                        }
+                    });
+                });
+            }
+        });
+    clicked
+}
+
+/// 以已有行数据渲染表格（页面层免闭包借用冲突）。
+pub fn data_table_rows(
+    ui: &mut Ui,
+    id_salt: impl egui::AsIdSalt,
+    headers: &[&str],
+    columns: &[ColSpec],
+    rows: &[Vec<String>],
+    selected: &mut Option<usize>,
+) -> bool {
+    data_table(ui, id_salt, headers, columns, rows.len(), selected, |r, c| {
+        rows.get(r)
+            .and_then(|row| row.get(c))
+            .cloned()
+            .unwrap_or_default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tsv_csv_escape() {
+        let rows = vec![vec!["a,b".into(), "x\"y".into()]];
+        assert_eq!(export_tsv(&["A", "B"], &rows), "A\tB\na,b\tx\"y\n");
+        assert_eq!(export_csv(&["A", "B"], &rows), "A,B\n\"a,b\",\"x\"\"y\"\n");
+    }
+}

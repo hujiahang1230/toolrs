@@ -1,6 +1,6 @@
 //! admin — 提权检测与提权重启 (2.2/3.5): 进程保持 asInvoker, 按需 ShellExecuteW runas
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::{last_error, wide};
 use std::sync::OnceLock;
 

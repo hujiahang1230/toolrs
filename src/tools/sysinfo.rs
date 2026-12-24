@@ -1,6 +1,6 @@
 //! sysinfo — 系统概况：OS 版本、主机名、CPU、内存、运行时间
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::*;
 
 fn registry_string(hive: ffi::HKEY, path: &str, name: &str) -> Option<String> {
@@ -190,4 +190,28 @@ pub fn collect() -> Vec<(String, String)> {
     push("开机时间", local_time_string(boot));
     push("当前时间", local_time_string(now));
     out
+}
+
+/// 运行时间 (秒): GetTickCount64 / 1000 (诊断中心规则使用)
+pub fn uptime_secs() -> u64 {
+    (unsafe { ffi::GetTickCount64() }) / 1000
+}
+
+/// 物理内存状态: (总计字节, 可用字节, 已用百分比)。失败返回 None。
+pub fn memory_status() -> Option<(u64, u64, u32)> {
+    let mut mem: ffi::MEMORYSTATUSEX = ffi::MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<ffi::MEMORYSTATUSEX>() as u32,
+        dwMemoryLoad: 0,
+        ullTotalPhys: 0,
+        ullAvailPhys: 0,
+        ullTotalPageFile: 0,
+        ullAvailPageFile: 0,
+        ullTotalVirtual: 0,
+        ullAvailVirtual: 0,
+        ullAvailExtendedVirtual: 0,
+    };
+    if unsafe { ffi::GlobalMemoryStatusEx(&mut mem) } == 0 {
+        return None;
+    }
+    Some((mem.ullTotalPhys, mem.ullAvailPhys, mem.dwMemoryLoad))
 }

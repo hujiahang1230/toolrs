@@ -5,7 +5,7 @@
 //! - 写入需管理员 (页面按 2.2 置灰) + 写入成功后 `DnsFlushResolverCache`。
 //! - 帮助页注明: Defender `HostsFileHijack` 规则可能拦截非标准写入。
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use std::path::PathBuf;
 
 /// hosts 中的一行

@@ -1,6 +1,6 @@
 //! reg — 注册表：浏览子键与值 / 写入 / 删除
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::*;
 
 pub struct RegView {

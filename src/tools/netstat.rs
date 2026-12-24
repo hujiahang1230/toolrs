@@ -1,6 +1,6 @@
 //! netstat — TCP 连接表（IPv4 + IPv6），显示进程归属
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::tools::ps;
 use crate::util::*;
 

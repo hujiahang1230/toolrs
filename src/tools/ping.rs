@@ -1,6 +1,6 @@
 //! ping — ICMP 回显测试 (IcmpSendEcho, 仅 IPv4)
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::last_error;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};

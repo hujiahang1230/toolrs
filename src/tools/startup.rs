@@ -5,11 +5,11 @@
 //! 启用/禁用: 注册表值在 `…Run` ↔ `…RunDisabled` 间移动; 文件夹项改名
 //! `.disabled`; 计划任务走 schtasks; 服务改启动类型; 扩展需在浏览器内管理。
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::tools::{browsext, tasks};
 use crate::util::{last_error, os_error, wide};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cat {
     Reg,
     Folder,
@@ -30,7 +30,7 @@ impl Cat {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Kind {
     Reg {
         hive: ffi::HKEY,
@@ -50,7 +50,7 @@ pub enum Kind {
     Ext,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Item {
     pub cat: Cat,
     pub name: String,

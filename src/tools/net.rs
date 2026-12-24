@@ -1,6 +1,6 @@
 //! net — 网卡与 IP 地址
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::*;
 
 /// 收集网卡信息，每行: [Idx, 名称, 类型, 状态, 地址, MAC, MTU, IP 地址]

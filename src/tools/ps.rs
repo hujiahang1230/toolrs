@@ -1,8 +1,9 @@
 //! ps — 进程列表 / 结束进程
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::*;
 
+#[derive(Clone, Debug)]
 pub struct ProcInfo {
     pub pid: u32,
     pub ppid: u32,

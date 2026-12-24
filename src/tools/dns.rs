@@ -1,6 +1,6 @@
 //! dns — DNS 记录查询 (DnsQuery_W)
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::ipv6_string;
 use std::ffi::CStr;
 

@@ -1,6 +1,6 @@
 //! disk — 逻辑驱动器/磁盘空间
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::*;
 
 /// 收集磁盘信息，每行: [盘符, 类型, 文件系统, 卷标, 总计/可用, 已用%]

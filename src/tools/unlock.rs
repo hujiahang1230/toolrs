@@ -144,7 +144,7 @@ pub fn absolutize(p: &str) -> String {
 /// GetList(ERROR_MORE_DATA 两段式) → EndSession。任一步失败返回错误文本。
 #[cfg(windows)]
 pub fn query_lockers(paths: &[String]) -> Result<Vec<LockerInfo>, String> {
-    use crate::ffi;
+    use crate::platform::windows::ffi;
     use crate::util::{os_error, wide};
     if paths.is_empty() {
         return Err("路径列表为空".into());
@@ -228,7 +228,7 @@ pub fn query_lockers(paths: &[String]) -> Result<Vec<LockerInfo>, String> {
 }
 
 #[cfg(windows)]
-fn from_rm(info: &crate::ffi::RM_PROCESS_INFO) -> LockerInfo {
+fn from_rm(info: &crate::platform::windows::ffi::RM_PROCESS_INFO) -> LockerInfo {
     LockerInfo {
         pid: info.Process.dwProcessId,
         start100: ((info.Process.ProcessStartTime.dwHighDateTime as u64) << 32)

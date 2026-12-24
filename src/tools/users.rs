@@ -1,6 +1,6 @@
 //! users — 本地用户与组管理 (netapi32: NetUser*/NetLocalGroup*)
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::wide;
 
 #[derive(Clone)]

@@ -1,6 +1,6 @@
 //! 通用工具：宽字符串转换、错误格式化、表格输出、时间/大小格式化
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use std::io::Write;
 
 // ---------------------------------------------------------------------------
@@ -238,7 +238,7 @@ pub fn mib_port(port_dw: DWORD) -> u16 {
     u16::from_be_bytes([b[0], b[1]])
 }
 
-use crate::ffi::DWORD;
+use crate::platform::windows::ffi::DWORD;
 
 // ---------------------------------------------------------------------------
 // 十六进制

@@ -3,7 +3,7 @@
 //! 隐私红线 (§1.9): 密码与随机数一律 BCryptGenRandom (系统 CSPRNG);
 //! Base64 手写 (零第三方依赖); 所有纯逻辑进本模块可单测。
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::wide;
 
 // ---------------------------------------------------------------- Base64

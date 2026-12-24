@@ -11,7 +11,7 @@
 //!   WM_CLIPBOARDUPDATE 到达时先消耗该标记。
 //! - 隐私清理 (清空剪贴板) 时历史同清 (`clear_and_empty`)。
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::wide;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};

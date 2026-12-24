@@ -1,6 +1,6 @@
 //! env — 环境变量
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::*;
 
 /// 收集环境变量，返回 (名称, 值) 列表，可选按子串过滤

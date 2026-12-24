@@ -13,7 +13,7 @@
 //!   `max_depth` 仅为栈溢出防护 (默认 64), 不是业务上限。
 //! - 取消: 每 4096 个目录项检查一次; 进度: 每 16384 项汇报一次 (UI 层再节流)。
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::{last_error, wbuf, wide};
 use std::sync::atomic::{AtomicBool, Ordering};
 
