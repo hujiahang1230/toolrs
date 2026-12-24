@@ -5,11 +5,11 @@
 //! 启用/禁用: 注册表值在 `…Run` ↔ `…RunDisabled` 间移动; 文件夹项改名
 //! `.disabled`; 计划任务走 schtasks; 服务改启动类型; 扩展需在浏览器内管理。
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::tools::{browsext, tasks};
 use crate::util::{last_error, os_error, wide};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cat {
     Reg,
     Folder,
@@ -30,7 +30,7 @@ impl Cat {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Kind {
     Reg {
         hive: ffi::HKEY,
@@ -50,7 +50,7 @@ pub enum Kind {
     Ext,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Item {
     pub cat: Cat,
     pub name: String,
@@ -257,7 +257,13 @@ pub fn collect() -> Vec<Item> {
             let sub = format!("{base}\\{suffix}");
             enum_run_key(hive, &sub, &format!("{label} {suffix}"), true, &mut items);
             let dsub = format!("{base}\\{suffix}{DISABLED_SUFFIX}");
-            enum_run_key(hive, &dsub, &format!("{label} {suffix} (已禁用)"), false, &mut items);
+            enum_run_key(
+                hive,
+                &dsub,
+                &format!("{label} {suffix} (已禁用)"),
+                false,
+                &mut items,
+            );
         }
     }
 
@@ -276,7 +282,15 @@ pub fn collect() -> Vec<Item> {
         items.push(Item {
             cat: Cat::Task,
             name: t.name,
-            detail: format!("{} · {}", t.trigger, if t.author.is_empty() { "未知作者" } else { &t.author }),
+            detail: format!(
+                "{} · {}",
+                t.trigger,
+                if t.author.is_empty() {
+                    "未知作者"
+                } else {
+                    &t.author
+                }
+            ),
             location: t.path.clone(),
             enabled: t.enabled,
             kind: Kind::Task { path: t.path },
@@ -506,9 +520,6 @@ mod tests {
         let path = r"C:\Start Menu\Startup\myapp.lnk";
         let disabled = format!("{path}{FILE_DISABLED_SUFFIX}");
         assert!(disabled.ends_with(".disabled"));
-        assert_eq!(
-            disabled.strip_suffix(FILE_DISABLED_SUFFIX).unwrap(),
-            path
-        );
+        assert_eq!(disabled.strip_suffix(FILE_DISABLED_SUFFIX).unwrap(), path);
     }
 }

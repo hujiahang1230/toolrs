@@ -1,10 +1,13 @@
 # ToolRS CI — Windows 真机测试 + Release 构建/PE 校验/SHA256SUMS/tag 发版
 #
-# 设计原则 (v0.2 §3.3):
-#   1. test: windows-latest + GNU 工具链原生 `cargo test` — 单元测试首次真机跑通
+# 设计原则 (v0.2 §3.3, 2.0 更新):
+#   1. test: windows-latest + GNU 工具链原生 `cargo test` — 单元测试真机跑通
+#      另含 `cargo fmt --check` (门禁) 与 `cargo clippy` (报告; 存量
+#      tools 代码的遗留警告以产物输出豁免说明, 见发布说明)
 #   2. build: 依赖 test; release 构建 → PE Subsystem=2 校验 → SHA256SUMS → 产物上传
 #   3. release: 仅 v* tag 触发, 创建 GitHub Release 附 exe + SHA256SUMS
-# 零第三方 Action (仅 checkout / upload-artifact); 本仓库零 crates 依赖 (无 Cargo.lock 网络需求)。
+# 零第三方 Action (仅 checkout / upload-artifact); 2.0 起依赖 crates.io
+# (eframe/egui 0.38.1 等, 版本见 Cargo.toml 并由 Cargo.lock 锁定)。
 
 name: CI
 
@@ -30,7 +33,21 @@ jobs:
         run: |
           rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
           rustup default stable-x86_64-pc-windows-gnu
+          rustup component add rustfmt clippy
           rustc -V && cargo -V
+
+      - name: 格式检查 (cargo fmt --check)
+        shell: bash
+        run: cargo fmt --check
+
+      - name: Clippy 检查 (报告输出, 不门禁存量警告)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy --all-targets 2>&1 | tee clippy-output.txt || {
+            echo "clippy 发现警告/错误 (见日志); 存量 tools 代码的遗留警告按豁免处理, 新增代码应保持干净"
+            grep -E "^warning|^error" clippy-output.txt | head -60 || true
+          }
 
       - name: 运行单元测试
         shell: bash
@@ -52,7 +69,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-output
-          path: test-output.txt
+          path: |
+            test-output.txt
+            clippy-output.txt
           if-no-files-found: ignore
 
   build:
@@ -104,6 +123,14 @@ jobs:
           path: |
             target/release/toolrs.exe
             target/release/SHA256SUMS
+
+      # CI 解析出的 Cargo.lock 作为产物回传, 便于提交锁定文件 (2.0 依赖基线)
+      - name: 上传 Cargo.lock (若本次构建新生成)
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock
+          path: Cargo.lock
+          if-no-files-found: ignore
 
   release:
     name: 创建 GitHub Release (tag)

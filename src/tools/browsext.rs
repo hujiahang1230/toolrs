@@ -139,9 +139,8 @@ pub(crate) fn json_string(text: &str, key: &str) -> String {
                     b'u' => {
                         if j + 5 <= bytes.len() {
                             let hex = String::from_utf8_lossy(&bytes[j + 1..j + 5]);
-                            if let Some(ch) = u32::from_str_radix(&hex, 16)
-                                .ok()
-                                .and_then(char::from_u32)
+                            if let Some(ch) =
+                                u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
                             {
                                 out.push(ch);
                             }
@@ -170,10 +169,7 @@ pub(crate) fn json_string(text: &str, key: &str) -> String {
 
 /// `__MSG_xxx_` → 查 `_locales\{zh_CN,en}\messages.json`; 失败返回原键
 fn resolve_locale_name(ext_dir: &str, raw: &str) -> String {
-    let Some(key) = raw
-        .strip_prefix("__MSG_")
-        .and_then(|s| s.strip_suffix('_'))
-    else {
+    let Some(key) = raw.strip_prefix("__MSG_").and_then(|s| s.strip_suffix('_')) else {
         return raw.to_string();
     };
     for loc in ["zh_CN", "en"] {

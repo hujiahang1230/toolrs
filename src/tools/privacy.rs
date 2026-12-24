@@ -1,9 +1,9 @@
 //! privacy — 隐私痕迹清理 (注册表 MRU + 临时文件 + 剪贴板/回收站/DNS)
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::{os_error, wide};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pv {
     RecentDocs,
     RunMr,
@@ -79,12 +79,15 @@ impl Pv {
     /// 执行清理, 返回摘要文本
     pub fn clean(self) -> Result<String, String> {
         match self {
-            Pv::RecentDocs => clean_reg_values(EXPLORER, "RecentDocs", true)
-                .map(|n| format!("清除 {n} 个值")),
-            Pv::RunMr => clean_reg_values(EXPLORER, "RunMRU", false)
-                .map(|n| format!("清除 {n} 个值")),
-            Pv::TypedPaths => clean_reg_values(EXPLORER, "TypedPaths", false)
-                .map(|n| format!("清除 {n} 个值")),
+            Pv::RecentDocs => {
+                clean_reg_values(EXPLORER, "RecentDocs", true).map(|n| format!("清除 {n} 个值"))
+            }
+            Pv::RunMr => {
+                clean_reg_values(EXPLORER, "RunMRU", false).map(|n| format!("清除 {n} 个值"))
+            }
+            Pv::TypedPaths => {
+                clean_reg_values(EXPLORER, "TypedPaths", false).map(|n| format!("清除 {n} 个值"))
+            }
             Pv::FileDlg => {
                 let a = clean_reg_values(EXPLORER, "ComDlg32\\LastVisitedPidlMRU", false)?;
                 let b = clean_reg_values(EXPLORER, "ComDlg32\\OpenSavePidlMRU", false)?;
@@ -98,21 +101,13 @@ impl Pv {
             Pv::TempFiles => {
                 let (a1, f1) = clear_dir(&std::env::temp_dir().to_string_lossy());
                 let (a2, f2) = clear_dir(&windows_temp_dir());
-                Ok(format!(
-                    "删除 {} 项, {} 项被占用跳过",
-                    a1 + a2,
-                    f1 + f2
-                ))
+                Ok(format!("删除 {} 项, {} 项被占用跳过", a1 + a2, f1 + f2))
             }
             Pv::RecycleBin => empty_recycle_bin(),
             Pv::JumpLists => {
                 let (a1, f1) = clear_dir(&automatic_dest_dir());
                 let (a2, f2) = clear_dir(&custom_dest_dir());
-                Ok(format!(
-                    "删除 {} 项, {} 项被占用跳过",
-                    a1 + a2,
-                    f1 + f2
-                ))
+                Ok(format!("删除 {} 项, {} 项被占用跳过", a1 + a2, f1 + f2))
             }
             Pv::DnsCache => {
                 // dnsapi 导出无参数的 DnsFlushResolverCache (等价 ipconfig /flushdns;
@@ -213,9 +208,7 @@ fn reg_value_count(
         for sk in subkey_names(key) {
             let mut sub_key: ffi::HKEY = 0;
             let s = wide(&sk);
-            let st = unsafe {
-                ffi::RegOpenKeyExW(key, s.as_ptr(), 0, ffi::KEY_READ, &mut sub_key)
-            };
+            let st = unsafe { ffi::RegOpenKeyExW(key, s.as_ptr(), 0, ffi::KEY_READ, &mut sub_key) };
             if st == 0 {
                 n += value_names(sub_key).len();
                 unsafe { ffi::RegCloseKey(sub_key) };
@@ -241,9 +234,8 @@ fn clean_reg_values(base: &str, sub: &str, with_subkeys: bool) -> Result<usize, 
         for sk in subkey_names(key) {
             let mut sub_key: ffi::HKEY = 0;
             let s = wide(&sk);
-            let st = unsafe {
-                ffi::RegOpenKeyExW(key, s.as_ptr(), 0, ffi::KEY_WRITE, &mut sub_key)
-            };
+            let st =
+                unsafe { ffi::RegOpenKeyExW(key, s.as_ptr(), 0, ffi::KEY_WRITE, &mut sub_key) };
             if st == 0 {
                 for name in value_names(sub_key) {
                     let v = wide(&name);

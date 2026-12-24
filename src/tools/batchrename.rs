@@ -139,8 +139,8 @@ pub fn validate_new_name(name: &str) -> Result<(), String> {
     let base = split_ext(name).0;
     let base_upper = base.to_uppercase();
     // LPT2..9 与 COM1..9: 前缀匹配数字收尾
-    let reserved = RESERVED.contains(&base_upper.as_str())
-        || (2..=9).any(|n| base_upper == format!("LPT{n}"));
+    let reserved =
+        RESERVED.contains(&base_upper.as_str()) || (2..=9).any(|n| base_upper == format!("LPT{n}"));
     if reserved {
         return Err("与 Windows 保留设备名冲突".into());
     }
@@ -171,7 +171,10 @@ pub enum PlanStatus {
 
 impl PlanStatus {
     pub fn is_executable(&self) -> bool {
-        matches!(self, PlanStatus::Ready | PlanStatus::CaseOnly | PlanStatus::InBatch)
+        matches!(
+            self,
+            PlanStatus::Ready | PlanStatus::CaseOnly | PlanStatus::InBatch
+        )
     }
 }
 
@@ -189,7 +192,7 @@ pub fn status_text(s: &PlanStatus) -> String {
 
 #[derive(Clone, Debug)]
 pub struct PlanItem {
-    pub src: String,    // 完整源路径 (原样保留分隔符风格)
+    pub src: String, // 完整源路径 (原样保留分隔符风格)
     pub old_name: String,
     pub new_name: String,
     pub target: String, // 同目录完整目标路径
@@ -293,7 +296,7 @@ pub fn undo(entry: &UndoEntry) -> (Vec<(String, String)>, Vec<(String, String)>)
 
 #[cfg(windows)]
 fn move_pairs(pairs: &[(String, String)]) -> (Vec<(String, String)>, Vec<(String, String)>) {
-    use crate::ffi;
+    use crate::platform::windows::ffi;
     use crate::util::{last_error, wide};
     let mut failures: Vec<(String, String)> = Vec::new();
     let mut staged: Vec<(String, String, String)> = Vec::new(); // (src, dst, tmp)
@@ -316,9 +319,8 @@ fn move_pairs(pairs: &[(String, String)]) -> (Vec<(String, String)>, Vec<(String
             continue;
         }
         let (w_old, w_tmp) = (wide(src), wide(&tmp));
-        let ok = unsafe {
-            ffi::MoveFileExW(w_old.as_ptr(), w_tmp.as_ptr(), ffi::MOVEFILE_COPY_ALLOWED)
-        };
+        let ok =
+            unsafe { ffi::MoveFileExW(w_old.as_ptr(), w_tmp.as_ptr(), ffi::MOVEFILE_COPY_ALLOWED) };
         if ok != 0 {
             staged.push((src.clone(), dst.clone(), tmp));
         } else {
@@ -330,9 +332,8 @@ fn move_pairs(pairs: &[(String, String)]) -> (Vec<(String, String)>, Vec<(String
     let mut done: Vec<(String, String)> = Vec::new();
     for (src, dst, tmp) in staged {
         let (w_tmp, w_dst) = (wide(&tmp), wide(&dst));
-        let ok = unsafe {
-            ffi::MoveFileExW(w_tmp.as_ptr(), w_dst.as_ptr(), ffi::MOVEFILE_COPY_ALLOWED)
-        };
+        let ok =
+            unsafe { ffi::MoveFileExW(w_tmp.as_ptr(), w_dst.as_ptr(), ffi::MOVEFILE_COPY_ALLOWED) };
         if ok != 0 {
             done.push((src, dst));
         } else {

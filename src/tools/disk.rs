@@ -1,6 +1,6 @@
 //! disk — 逻辑驱动器/磁盘空间
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::*;
 
 /// 收集磁盘信息，每行: [盘符, 类型, 文件系统, 卷标, 总计/可用, 已用%]
@@ -58,12 +58,7 @@ pub fn collect() -> Vec<Vec<String>> {
         };
         let (mut total, mut free) = (0u64, 0u64);
         let space_ok = unsafe {
-            ffi::GetDiskFreeSpaceExW(
-                root_w.as_ptr(),
-                std::ptr::null_mut(),
-                &mut total,
-                &mut free,
-            )
+            ffi::GetDiskFreeSpaceExW(root_w.as_ptr(), std::ptr::null_mut(), &mut total, &mut free)
         };
         let (total_s, free_s, pct) = if space_ok != 0 && total > 0 {
             let used_pct = ((total - free) as f64 / total as f64) * 100.0;

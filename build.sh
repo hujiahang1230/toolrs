@@ -20,8 +20,15 @@ source "$TOOLCHAIN_ENV"
 
 cd "$(dirname "$0")"
 
+# 2.0 起 GUI 依赖 eframe/egui 0.38 栈: 沙箱离线构建时存在 vendor 配置则带上
+VENDOR_CONFIG=()
+if [ -f /tmp/vendor-egui-config.toml ]; then
+    VENDOR_CONFIG=(--config /tmp/vendor-egui-config.toml --offline)
+fi
+
 cargo build --release \
     --config sandbox.config.toml \
+    "${VENDOR_CONFIG[@]}" \
     --target .cargo/x86_64-pc-windows-gnu.json \
     -Zbuild-std=std,panic_abort \
     -Zjson-target-spec \

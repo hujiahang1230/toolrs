@@ -106,26 +106,28 @@ fn file_id_of(path: &str) -> Option<(u64, [u8; 16])> {
         .chain(std::iter::once(0))
         .collect();
     unsafe {
-        let h = crate::ffi::CreateFileW(
+        let h = crate::platform::windows::ffi::CreateFileW(
             wide.as_ptr(),
-            crate::ffi::FILE_READ_ATTRIBUTES,
-            crate::ffi::FILE_SHARE_READ | crate::ffi::FILE_SHARE_WRITE | crate::ffi::FILE_SHARE_DELETE,
+            crate::platform::windows::ffi::FILE_READ_ATTRIBUTES,
+            crate::platform::windows::ffi::FILE_SHARE_READ
+                | crate::platform::windows::ffi::FILE_SHARE_WRITE
+                | crate::platform::windows::ffi::FILE_SHARE_DELETE,
             std::ptr::null_mut(),
-            crate::ffi::OPEN_EXISTING,
+            crate::platform::windows::ffi::OPEN_EXISTING,
             0,
             0,
         );
-        if h == crate::ffi::INVALID_HANDLE_VALUE || h == 0 {
+        if h == crate::platform::windows::ffi::INVALID_HANDLE_VALUE || h == 0 {
             return None;
         }
-        let mut info: crate::ffi::FILE_ID_INFO = std::mem::zeroed();
-        let ok = crate::ffi::GetFileInformationByHandleEx(
+        let mut info: crate::platform::windows::ffi::FILE_ID_INFO = std::mem::zeroed();
+        let ok = crate::platform::windows::ffi::GetFileInformationByHandleEx(
             h,
-            crate::ffi::FileIdInfo,
+            crate::platform::windows::ffi::FileIdInfo,
             &mut info as *mut _ as *mut _,
-            std::mem::size_of::<crate::ffi::FILE_ID_INFO>() as u32,
+            std::mem::size_of::<crate::platform::windows::ffi::FILE_ID_INFO>() as u32,
         );
-        crate::ffi::CloseHandle(h);
+        crate::platform::windows::ffi::CloseHandle(h);
         if ok == 0 {
             return None;
         }
@@ -232,14 +234,22 @@ pub fn find(
             .into_iter()
             .map(|p| {
                 let id = file_id_of(&p);
-                DupFile { path: p, size, file_id: id }
+                DupFile {
+                    path: p,
+                    size,
+                    file_id: id,
+                }
             })
             .collect();
         let (kept, collapsed) = collapse_links(files);
         stats.links_collapsed += collapsed;
         if kept.len() >= 2 {
             stats.dup_groups += 1;
-            groups.push(DupGroup { size, sha256, files: kept });
+            groups.push(DupGroup {
+                size,
+                sha256,
+                files: kept,
+            });
         }
     }
     groups.sort_by(|a, b| b.size.cmp(&a.size));

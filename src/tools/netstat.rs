@@ -1,6 +1,6 @@
 //! netstat — TCP 连接表（IPv4 + IPv6），显示进程归属
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::tools::ps;
 use crate::util::*;
 
@@ -42,9 +42,8 @@ pub fn collect() -> Result<Vec<Conn>, String> {
         let words = (size as usize + 3) / 4;
         let mut buf: Vec<u32> = vec![0; words];
         let mut sz = size;
-        let ret4 = unsafe {
-            ffi::GetTcpTable2(buf.as_mut_ptr() as *mut std::os::raw::c_void, &mut sz, 0)
-        };
+        let ret4 =
+            unsafe { ffi::GetTcpTable2(buf.as_mut_ptr() as *mut std::os::raw::c_void, &mut sz, 0) };
         if ret4 == 0 {
             let num = buf[0];
             let base = buf.as_ptr() as *const u8;

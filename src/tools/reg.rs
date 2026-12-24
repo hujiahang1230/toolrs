@@ -1,6 +1,6 @@
 //! reg — 注册表：浏览子键与值 / 写入 / 删除
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::*;
 
 pub struct RegView {
@@ -176,7 +176,14 @@ fn read_value(key: ffi::HKEY, name: &str) -> Option<(ffi::DWORD, Vec<u8>)> {
     let mut ty: ffi::DWORD = 0;
     let mut size: ffi::DWORD = 0;
     let st = unsafe {
-        ffi::RegQueryValueExW(key, n.as_ptr(), std::ptr::null_mut(), &mut ty, std::ptr::null_mut(), &mut size)
+        ffi::RegQueryValueExW(
+            key,
+            n.as_ptr(),
+            std::ptr::null_mut(),
+            &mut ty,
+            std::ptr::null_mut(),
+            &mut size,
+        )
     };
     if st != 0 {
         return None;
@@ -265,7 +272,9 @@ pub fn browse(path: &str) -> Result<RegView, String> {
             name.clone()
         };
         match read_value(key, &name) {
-            Some((ty, data)) => values.push((display, type_name(ty).into(), render_data(ty, &data))),
+            Some((ty, data)) => {
+                values.push((display, type_name(ty).into(), render_data(ty, &data)))
+            }
             None => values.push((display, "?".into(), "(无法读取)".into())),
         }
         vindex += 1;

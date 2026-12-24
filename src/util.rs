@@ -1,6 +1,6 @@
 //! 通用工具：宽字符串转换、错误格式化、表格输出、时间/大小格式化
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use std::io::Write;
 
 // ---------------------------------------------------------------------------
@@ -38,9 +38,7 @@ pub fn wbuf(buf: &[u16]) -> String {
 
 /// 取出最近一次 Win32 错误码并转为可读文本
 pub fn last_error() -> String {
-    let code = std::io::Error::last_os_error()
-        .raw_os_error()
-        .unwrap_or(0);
+    let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
     os_error(code as u32)
 }
 
@@ -204,7 +202,11 @@ pub fn ipv6_string(addr: &[u8; 16]) -> String {
         }
     }
     if best_len < 2 {
-        return groups.iter().map(|g| format!("{g:x}")).collect::<Vec<_>>().join(":");
+        return groups
+            .iter()
+            .map(|g| format!("{g:x}"))
+            .collect::<Vec<_>>()
+            .join(":");
     }
     // 空串标记 "::"，邻段不再额外补冒号
     let mut segs: Vec<String> = Vec::new();
@@ -238,7 +240,7 @@ pub fn mib_port(port_dw: DWORD) -> u16 {
     u16::from_be_bytes([b[0], b[1]])
 }
 
-use crate::ffi::DWORD;
+use crate::platform::windows::ffi::DWORD;
 
 // ---------------------------------------------------------------------------
 // 十六进制

@@ -1,0 +1,30 @@
+//! 页面模块（28 页）：每文件一页，只组合 components 与 AppState，不直调 Win32。
+
+pub mod page_apps;
+pub mod page_cliphist;
+pub mod page_dashboard;
+pub mod page_diagnostics;
+pub mod page_du;
+pub mod page_dup;
+pub mod page_errcode;
+pub mod page_files;
+pub mod page_finder;
+pub mod page_hardware;
+pub mod page_help;
+pub mod page_hosts;
+pub mod page_network;
+pub mod page_network_tools;
+pub mod page_performance;
+pub mod page_privacy;
+pub mod page_processes;
+pub mod page_registry;
+pub mod page_rename;
+pub mod page_screenshot;
+pub mod page_services;
+pub mod page_settings;
+pub mod page_shutdown;
+pub mod page_startup;
+pub mod page_system;
+pub mod page_texttool;
+pub mod page_unlock;
+pub mod page_users;

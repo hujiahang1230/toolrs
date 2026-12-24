@@ -3,7 +3,7 @@
 //! 隐私红线 (§1.9): 密码与随机数一律 BCryptGenRandom (系统 CSPRNG);
 //! Base64 手写 (零第三方依赖); 所有纯逻辑进本模块可单测。
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::wide;
 
 // ---------------------------------------------------------------- Base64
@@ -36,10 +36,7 @@ pub fn b64_encode(data: &[u8]) -> String {
 
 /// Base64 解码 (宽容: 忽略空白; 严格校验长度与字符)
 pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
-    let clean: Vec<u8> = s
-        .bytes()
-        .filter(|c| !c.is_ascii_whitespace())
-        .collect();
+    let clean: Vec<u8> = s.bytes().filter(|c| !c.is_ascii_whitespace()).collect();
     if clean.len() % 4 != 0 {
         return Err(format!("长度 {} 不是 4 的倍数", clean.len()));
     }
@@ -128,9 +125,12 @@ pub fn fill_random(buf: &mut [u8]) -> Result<(), String> {
     unsafe {
         let algo_name = wide("BCRYPT_RNG_ALGORITHM");
         let mut alg: ffi::BCRYPT_ALG_HANDLE = std::ptr::null_mut();
-        let st = ffi::BCryptOpenAlgorithmProvider(&mut alg, algo_name.as_ptr(), std::ptr::null(), 0);
+        let st =
+            ffi::BCryptOpenAlgorithmProvider(&mut alg, algo_name.as_ptr(), std::ptr::null(), 0);
         if st < 0 {
-            return Err(format!("BCryptOpenAlgorithmProvider 失败 (NTSTATUS={st:#x})"));
+            return Err(format!(
+                "BCryptOpenAlgorithmProvider 失败 (NTSTATUS={st:#x})"
+            ));
         }
         let st = ffi::BCryptGenRandom(
             alg,
@@ -160,9 +160,7 @@ pub fn password(len: usize, full: bool) -> Result<String, String> {
     let mut raw = vec![0u8; len * 2 + 8];
     fill_random(&mut raw)?;
     let mut it = raw.into_iter();
-    Ok(gen_password(len, alpha, &mut || {
-        it.next().unwrap_or(0)
-    }))
+    Ok(gen_password(len, alpha, &mut || it.next().unwrap_or(0)))
 }
 
 #[cfg(test)]
@@ -183,7 +181,14 @@ mod tests {
 
     #[test]
     fn b64_roundtrip() {
-        for data in [b"".as_slice(), b"a", b"ab", b"abc", b"hello world!", &[0u8; 17]] {
+        for data in [
+            b"".as_slice(),
+            b"a",
+            b"ab",
+            b"abc",
+            b"hello world!",
+            &[0u8; 17],
+        ] {
             let enc = b64_encode(data);
             assert_eq!(b64_decode(&enc).unwrap(), data, "roundtrip {data:?}");
         }

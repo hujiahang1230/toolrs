@@ -13,7 +13,7 @@
 //!   `max_depth` 仅为栈溢出防护 (默认 64), 不是业务上限。
 //! - 取消: 每 4096 个目录项检查一次; 进度: 每 16384 项汇报一次 (UI 层再节流)。
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::util::{last_error, wbuf, wide};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -351,7 +351,11 @@ pub fn scan(
     let root_w = wide(&root_api);
     let attrs = unsafe { ffi::GetFileAttributesW(root_w.as_ptr()) };
     if attrs == ffi::INVALID_FILE_ATTRIBUTES {
-        return Err(format!("无法访问 {} ({})", strip_prefix(root), last_error()));
+        return Err(format!(
+            "无法访问 {} ({})",
+            strip_prefix(root),
+            last_error()
+        ));
     }
     if attrs & ffi::FILE_ATTRIBUTE_DIRECTORY == 0 {
         return Err(format!("{} 不是目录", strip_prefix(root)));
@@ -385,7 +389,7 @@ mod tests {
         assert_eq!(add_prefix("C:"), r"\\?\C:\");
         assert_eq!(add_prefix(r"\\srv\share"), r"\\?\UNC\srv\share");
         assert_eq!(add_prefix(r"\\?\C:\x"), r"\\?\C:\x"); // 幂等
-        // 往返
+                                                          // 往返
         assert_eq!(strip_prefix(&add_prefix(r"C:\a\b")), r"C:\a\b");
         assert_eq!(strip_prefix(&add_prefix(r"\\s\v")), r"\\s\v");
     }
@@ -393,7 +397,9 @@ mod tests {
     #[test]
     fn cloud_and_reparse_flags() {
         assert!(is_cloud_placeholder(ffi::FILE_ATTRIBUTE_OFFLINE));
-        assert!(is_cloud_placeholder(ffi::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS));
+        assert!(is_cloud_placeholder(
+            ffi::FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+        ));
         assert!(is_cloud_placeholder(ffi::FILE_ATTRIBUTE_OFFLINE | 0x20));
         assert!(!is_cloud_placeholder(0x20));
         assert!(is_reparse(ffi::FILE_ATTRIBUTE_REPARSE_POINT));
@@ -403,7 +409,10 @@ mod tests {
     #[test]
     fn io_error_classification() {
         assert_eq!(classify_io_error(ffi::ERROR_ACCESS_DENIED), "denied_acl");
-        assert_eq!(classify_io_error(ffi::ERROR_SHARING_VIOLATION), "denied_share");
+        assert_eq!(
+            classify_io_error(ffi::ERROR_SHARING_VIOLATION),
+            "denied_share"
+        );
         assert_eq!(classify_io_error(32), "denied_share");
         assert_eq!(classify_io_error(5), "denied_acl");
         assert_eq!(classify_io_error(1), "denied_share"); // 其他一律归"无法读取"

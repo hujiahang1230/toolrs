@@ -5,8 +5,8 @@
 //!   (NTSTATUS 路径 **待真机实测**, 见 README 未验证标注)
 //! - 小表补常见代码的中文说明 (FormatMessage 本身已带系统语言文本)
 
-use crate::ffi;
-use crate::util::{wide, wbuf};
+use crate::platform::windows::ffi;
+use crate::util::{wbuf, wide};
 
 /// 常见代码中文小表 (优先于 FormatMessage — 更口语化)
 const TABLE: &[(u32, &str)] = &[

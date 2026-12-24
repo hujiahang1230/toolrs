@@ -7,7 +7,7 @@
 //!   勾选"强制"才附加 `EWX_FORCE` (立即杀)。
 //! - 触发前检查是否有进行中的扫描任务 (页面负责确认)。
 
-use crate::ffi;
+use crate::platform::windows::ffi;
 use crate::tools::admin;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -19,7 +19,7 @@ pub enum Mode {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Plan {
     pub mode: Mode,
-    pub secs: u32,  // 剩余秒数 (页面倒计时用)
+    pub secs: u32,   // 剩余秒数 (页面倒计时用)
     pub force: bool, // 用户明示勾选 EWX_FORCE
 }
 

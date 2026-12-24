@@ -202,7 +202,9 @@ mod tests {
             "仅触发器上的 false 不算禁用"
         );
         assert!(settings_enabled(NO_SETTINGS), "无 Settings → 启用");
-        assert!(settings_enabled("<Settings><Enabled>true</Enabled></Settings>"));
+        assert!(settings_enabled(
+            "<Settings><Enabled>true</Enabled></Settings>"
+        ));
     }
 
     #[test]
@@ -233,8 +235,7 @@ mod tests {
         assert_eq!(decode_task_bytes(&utf16), text);
         assert_eq!(decode_task_bytes(text.as_bytes()), text);
         assert_eq!(
-            decode_task_bytes(&[0xEF, 0xBB, 0xBF, b'a', b'b'],
-            ),
+            decode_task_bytes(&[0xEF, 0xBB, 0xBF, b'a', b'b'],),
             "ab",
             "UTF-8 BOM 剥离"
         );
