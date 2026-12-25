@@ -80,6 +80,7 @@ fn file_manager(ui: &mut Ui, state: &mut AppState) {
             state.fm_up();
         }
         if ui.button("⟳ 刷新").clicked() {
+            state.fm_search_results = None;
             state.fm_refresh();
             state.fm_drives = filemgr::drives();
         }
@@ -90,6 +91,18 @@ fn file_manager(ui: &mut Ui, state: &mut AppState) {
         let can_paste = !state.fm_clipboard.is_empty();
         if ui.add_enabled(can_paste, Button::new("粘贴")).clicked() {
             fm_paste(state);
+        }
+        let eff_now = effective_selection(state);
+        if ui.add_enabled(!eff_now.is_empty(), Button::new("删除…")).clicked() {
+            state.fm_request_delete_bin(eff_now.clone());
+        }
+        if ui
+            .add_enabled(state.fm_selected.is_some(), Button::new("属性"))
+            .clicked()
+        {
+            if let Some(p) = state.fm_selected.clone() {
+                state.fm_props = Some(make_props(&p));
+            }
         }
         if ui.button("在资源管理器中定位").clicked() {
             crate::platform::windows::dialogs::reveal_in_explorer(
@@ -103,6 +116,12 @@ fn file_manager(ui: &mut Ui, state: &mut AppState) {
                     .hint_text("在当前目录过滤名称…"),
             );
             ui.label("搜索：");
+            if ui
+                .add_enabled(!state.fm_query.trim().is_empty(), Button::new("递归搜索"))
+                .clicked()
+            {
+                state.fm_start_search();
+            }
         });
     });
 
@@ -168,27 +187,52 @@ fn file_manager(ui: &mut Ui, state: &mut AppState) {
         });
         ui.separator();
         ui.vertical(|ui| {
+            if state.fm_search_results.is_some() {
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "递归搜索结果（根目录：{}，共 {} 项；双击文件夹进入）",
+                        state.fm_search_root.display(),
+                        state.fm_search_results.as_ref().map(|v| v.len()).unwrap_or(0)
+                    ));
+                    if ui.button("清除搜索").clicked() {
+                        state.fm_search_results = None;
+                        state.fm_selected = None;
+                        state.fm_checked.clear();
+                    }
+                });
+                ui.add_space(4.0);
+            }
             file_table(ui, state);
         });
     });
 
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        let total = state.fm_entries.len();
         let q = state.fm_query.trim().to_lowercase();
-        let shown = state
-            .fm_entries
-            .iter()
-            .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q))
-            .count();
-        let sel_text = match &state.fm_selected {
-            Some(p) => format!(
+        let (total, shown) = match &state.fm_search_results {
+            Some(res) => (res.len(), res.len()),
+            None => {
+                let shown = state
+                    .fm_entries
+                    .iter()
+                    .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q))
+                    .count();
+                (state.fm_entries.len(), shown)
+            }
+        };
+        let eff = effective_selection(state);
+        let sel_text = if eff.is_empty() {
+            "未选中任何项".to_string()
+        } else if eff.len() == 1 {
+            format!(
                 "已选：{}",
-                p.file_name()
+                eff[0]
+                    .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default()
-            ),
-            None => "未选中任何项".to_string(),
+            )
+        } else {
+            format!("已选 {} 项", eff.len())
         };
         ui.label(format!("共 {total} 项（显示 {shown} 项）· {sel_text}"));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -219,6 +263,17 @@ fn nav_side_button(ui: &mut Ui, label: String, selected: bool) -> bool {
     ui.add(b).clicked()
 }
 
+/// 当前生效选区：多选集合（Ctrl/Shift）优先，否则单选锚点。
+fn effective_selection(state: &AppState) -> Vec<PathBuf> {
+    if !state.fm_checked.is_empty() {
+        return state.fm_checked.clone();
+    }
+    match &state.fm_selected {
+        Some(p) => vec![p.clone()],
+        None => Vec::new(),
+    }
+}
+
 fn fm_paste(state: &mut AppState) {
     let srcs = state.fm_clipboard.clone();
     let dest = state.fm_current.clone();
@@ -244,21 +299,53 @@ enum FmAct {
     Open(PathBuf),
     Reveal(PathBuf),
     CopyText(String),
-    CopyOne(PathBuf),
-    CutOne(PathBuf),
+    ToggleCheck(PathBuf),
+    RangeSelect(PathBuf),
+    CopySet(Vec<PathBuf>),
+    CutSet(Vec<PathBuf>),
     StartRename(PathBuf, String),
     CommitRename,
     CancelRename,
     Props(PathBuf),
-    DeleteBin(PathBuf),
-    DeletePermanent(PathBuf),
+    DeleteBin(Vec<PathBuf>),
+    DeletePermanent(Vec<PathBuf>),
+    HashOne(PathBuf),
     SetSort(SortKey),
 }
 
-fn apply_act(state: &mut AppState, act: FmAct) {
+fn apply_act(state: &mut AppState, act: FmAct, rows: &[filemgr::Entry]) {
     match act {
         FmAct::None => {}
-        FmAct::Select(p) => state.fm_selected = Some(p),
+        FmAct::Select(p) => {
+            state.fm_selected = Some(p);
+            state.fm_checked.clear();
+        }
+        FmAct::ToggleCheck(p) => {
+            if let Some(pos) = state.fm_checked.iter().position(|x| x == &p) {
+                state.fm_checked.remove(pos);
+            } else {
+                state.fm_checked.push(p.clone());
+            }
+            state.fm_selected = Some(p);
+        }
+        FmAct::RangeSelect(p) => {
+            let anchor = state
+                .fm_selected
+                .clone()
+                .or_else(|| rows.first().map(|e| e.path.clone()));
+            if let (Some(a), Some(b)) = (
+                anchor.and_then(|a| rows.iter().position(|e| e.path == a)),
+                rows.iter().position(|e| e.path == p),
+            ) {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                for e in &rows[lo..=hi] {
+                    if !state.fm_checked.iter().any(|x| x == &e.path) {
+                        state.fm_checked.push(e.path.clone());
+                    }
+                }
+            }
+            state.fm_selected = Some(p);
+        }
         FmAct::Open(p) => open_entry(state, &p),
         FmAct::Reveal(p) => {
             crate::platform::windows::dialogs::reveal_in_explorer(&p.to_string_lossy())
@@ -267,16 +354,17 @@ fn apply_act(state: &mut AppState, act: FmAct) {
             let _ = crate::platform::windows::clipboard::set_text(&t);
             state.notify_success("路径已复制到剪贴板");
         }
-        FmAct::CopyOne(p) => {
-            state.fm_clipboard = vec![p];
+        FmAct::CopySet(ps) => {
+            state.fm_clipboard = ps;
             state.fm_cut = false;
         }
-        FmAct::CutOne(p) => {
-            state.fm_clipboard = vec![p];
+        FmAct::CutSet(ps) => {
+            state.fm_clipboard = ps;
             state.fm_cut = true;
         }
         FmAct::StartRename(p, name) => {
             state.fm_selected = Some(p.clone());
+            state.fm_checked.clear();
             state.fm_renaming = Some(p);
             state.fm_edit_name = name;
         }
@@ -286,8 +374,9 @@ fn apply_act(state: &mut AppState, act: FmAct) {
             state.fm_edit_name.clear();
         }
         FmAct::Props(p) => state.fm_props = Some(make_props(&p)),
-        FmAct::DeleteBin(p) => state.fm_request_delete_bin(vec![p]),
-        FmAct::DeletePermanent(p) => state.fm_request_delete_permanent(vec![p]),
+        FmAct::DeleteBin(ps) => state.fm_request_delete_bin(ps),
+        FmAct::DeletePermanent(ps) => state.fm_request_delete_permanent(ps),
+        FmAct::HashOne(p) => state.fm_start_hash(p),
         FmAct::SetSort(k) => state.fm_set_sort(k),
     }
 }
@@ -310,6 +399,14 @@ fn commit_rename(state: &mut AppState) {
     }
     match filemgr::rename_entry(&old, &new_name) {
         Ok(new_path) => {
+            if let Some(res) = &mut state.fm_search_results {
+                for e in res.iter_mut() {
+                    if e.path == old {
+                        e.name = new_name.clone();
+                        e.path = new_path.clone();
+                    }
+                }
+            }
             state.fm_selected = Some(new_path);
             state.fm_refresh();
         }
@@ -394,12 +491,19 @@ fn show_props(ui: &mut Ui, props: &FmProps) -> bool {
 
 fn file_table(ui: &mut Ui, state: &mut AppState) {
     let q = state.fm_query.trim().to_lowercase();
-    let rows: Vec<filemgr::Entry> = state
-        .fm_entries
-        .iter()
-        .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q))
-        .cloned()
-        .collect();
+    let searching = state.fm_search_results.is_some();
+    let rows: Vec<filemgr::Entry> = if searching {
+        state.fm_search_results.clone().unwrap_or_default()
+    } else {
+        state
+            .fm_entries
+            .iter()
+            .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q))
+            .cloned()
+            .collect()
+    };
+    let checked = state.fm_checked.clone();
+    let (ctrl_down, shift_down) = ui.input(|i| (i.modifiers.ctrl, i.modifiers.shift));
     let (sk, asc) = (state.fm_sort_key, state.fm_sort_asc);
     let selected = state.fm_selected.clone();
     let renaming = state.fm_renaming.clone();
@@ -443,7 +547,13 @@ fn file_table(ui: &mut Ui, state: &mut AppState) {
         })
         .body(|mut body| {
             for e in &rows {
-                let is_sel = selected.as_ref() == Some(&e.path);
+                let is_sel =
+                    selected.as_ref() == Some(&e.path) || checked.contains(&e.path);
+                let multi: Vec<PathBuf> = if checked.contains(&e.path) && checked.len() > 1 {
+                    checked.clone()
+                } else {
+                    vec![e.path.clone()]
+                };
                 let is_renaming = renaming.as_ref() == Some(&e.path);
                 let path = e.path.clone();
                 let name_e = e.name.clone();
@@ -462,7 +572,19 @@ fn file_table(ui: &mut Ui, state: &mut AppState) {
                         } else {
                             ui.horizontal(|ui| {
                                 ui.label(if e.is_dir { "📁" } else { "📄" });
-                                ui.add(Label::new(&e.name).truncate());
+                                let name_text = if searching {
+                                    format!(
+                                        "{}  ({})",
+                                        e.name,
+                                        e.path
+                                            .parent()
+                                            .map(|p| p.display().to_string())
+                                            .unwrap_or_default()
+                                    )
+                                } else {
+                                    e.name.clone()
+                                };
+                                ui.add(Label::new(name_text).truncate());
                             });
                         }
                     });
@@ -486,7 +608,13 @@ fn file_table(ui: &mut Ui, state: &mut AppState) {
                     });
                     let resp = row.response();
                     if resp.clicked() {
-                        act = FmAct::Select(path.clone());
+                        act = if ctrl_down {
+                            FmAct::ToggleCheck(path.clone())
+                        } else if shift_down {
+                            FmAct::RangeSelect(path.clone())
+                        } else {
+                            FmAct::Select(path.clone())
+                        };
                     }
                     if resp.double_clicked() {
                         act = FmAct::Open(path.clone());
@@ -505,12 +633,30 @@ fn file_table(ui: &mut Ui, state: &mut AppState) {
                             ui.close();
                         }
                         ui.separator();
-                        if ui.button("复制").clicked() {
-                            act = FmAct::CopyOne(path.clone());
+                        if ui
+                            .button(if multi.len() > 1 {
+                                format!("复制（{} 项）", multi.len())
+                            } else {
+                                "复制".to_string()
+                            })
+                            .clicked()
+                        {
+                            act = FmAct::CopySet(multi.clone());
                             ui.close();
                         }
-                        if ui.button("剪切").clicked() {
-                            act = FmAct::CutOne(path.clone());
+                        if ui
+                            .button(if multi.len() > 1 {
+                                format!("剪切（{} 项）", multi.len())
+                            } else {
+                                "剪切".to_string()
+                            })
+                            .clicked()
+                        {
+                            act = FmAct::CutSet(multi.clone());
+                            ui.close();
+                        }
+                        if !e.is_dir && ui.button("计算 SHA-256 并复制").clicked() {
+                            act = FmAct::HashOne(path.clone());
                             ui.close();
                         }
                         if ui.button("重命名").clicked() {
@@ -522,12 +668,19 @@ fn file_table(ui: &mut Ui, state: &mut AppState) {
                             act = FmAct::Props(path.clone());
                             ui.close();
                         }
-                        if ui.button("删除（移入回收站）").clicked() {
-                            act = FmAct::DeleteBin(path.clone());
+                        if ui
+                            .button(if multi.len() > 1 {
+                                format!("删除（{} 项，移入回收站）", multi.len())
+                            } else {
+                                "删除（移入回收站）".to_string()
+                            })
+                            .clicked()
+                        {
+                            act = FmAct::DeleteBin(multi.clone());
                             ui.close();
                         }
                         if ui.button("彻底删除…").clicked() {
-                            act = FmAct::DeletePermanent(path.clone());
+                            act = FmAct::DeletePermanent(multi.clone());
                             ui.close();
                         }
                     });
@@ -536,7 +689,7 @@ fn file_table(ui: &mut Ui, state: &mut AppState) {
         });
 
     state.fm_edit_name = edit_name;
-    apply_act(state, act);
+    apply_act(state, act, &rows);
 }
 
 /// 快捷键（仅在无文本控件聚焦、非编辑态打开）。Backspace 上级、
@@ -574,7 +727,10 @@ fn keyboard_shortcuts(ui: &mut Ui, state: &mut AppState) {
     if enter {
         open_entry(state, &sel);
     } else if del {
-        state.fm_request_delete_bin(vec![sel]);
+        let eff = effective_selection(state);
+        if !eff.is_empty() {
+            state.fm_request_delete_bin(eff);
+        }
     } else if f2 {
         let name = sel
             .file_name()
@@ -583,10 +739,10 @@ fn keyboard_shortcuts(ui: &mut Ui, state: &mut AppState) {
         state.fm_renaming = Some(sel);
         state.fm_edit_name = name;
     } else if ctrl_c {
-        state.fm_clipboard = vec![sel];
+        state.fm_clipboard = effective_selection(state);
         state.fm_cut = false;
     } else if ctrl_x {
-        state.fm_clipboard = vec![sel];
+        state.fm_clipboard = effective_selection(state);
         state.fm_cut = true;
     }
 }

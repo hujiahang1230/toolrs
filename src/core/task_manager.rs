@@ -184,6 +184,15 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
             Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
             Err(e) => (TaskState::Failed, e.clone()),
         },
+        Outcome::FmSearch(res) => match res {
+            Ok((_, _, _)) => (TaskState::Succeeded, "搜索完成".into()),
+            Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
+            Err(e) => (TaskState::Failed, e.clone()),
+        },
+        Outcome::FileHash(_, res) => match res {
+            Ok(_) => (TaskState::Succeeded, "校验完成".into()),
+            Err(e) => (TaskState::Failed, e.clone()),
+        },
         Outcome::Failed(msg) => (TaskState::Failed, msg.clone()),
     }
 }

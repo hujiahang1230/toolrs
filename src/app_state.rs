@@ -603,6 +603,11 @@ pub struct AppState {
     pub fm_props: Option<FmProps>,
     pub fm_task: u64,
     pub fm_initialized: bool,
+    pub fm_checked: Vec<PathBuf>,
+    pub fm_search_results: Option<Vec<filemgr::Entry>>,
+    pub fm_search_root: PathBuf,
+    pub fm_search_task: u64,
+    pub fm_hash_task: u64,
 
     // —— 启动项 / 已安装 ——
     pub startup_items: Vec<startup::Item>,
@@ -858,6 +863,11 @@ impl AppState {
             fm_props: None,
             fm_task: 0,
             fm_initialized: false,
+            fm_checked: Vec::new(),
+            fm_search_results: None,
+            fm_search_root: filemgr::home_dir(),
+            fm_search_task: 0,
+            fm_hash_task: 0,
 
             startup_items: Vec::new(),
             startup_cat_idx: 0,
@@ -1316,6 +1326,8 @@ impl AppState {
         self.fm_current = path;
         self.fm_initialized = true;
         self.fm_selected = None;
+        self.fm_checked.clear();
+        self.fm_search_results = None;
         self.fm_renaming = None;
         self.fm_address_edit = false;
         self.fm_refresh();
@@ -1326,6 +1338,8 @@ impl AppState {
             self.fm_forward.push(self.fm_current.clone());
             self.fm_current = p;
             self.fm_selected = None;
+            self.fm_checked.clear();
+            self.fm_search_results = None;
             self.fm_refresh();
         }
     }
@@ -1335,6 +1349,8 @@ impl AppState {
             self.fm_back.push(self.fm_current.clone());
             self.fm_current = p;
             self.fm_selected = None;
+            self.fm_checked.clear();
+            self.fm_search_results = None;
             self.fm_refresh();
         }
     }
@@ -1362,6 +1378,13 @@ impl AppState {
         };
         if stale {
             self.fm_selected = None;
+        }
+        if !self.fm_checked.is_empty() {
+            let checked = std::mem::take(&mut self.fm_checked);
+            self.fm_checked = checked
+                .into_iter()
+                .filter(|p| self.fm_entries.iter().any(|e| &e.path == p))
+                .collect();
         }
     }
 
@@ -1503,6 +1526,48 @@ impl AppState {
             format!("{detail}{more}"),
             PendingAction::DeleteFilesPermanent { paths },
         );
+    }
+
+    /// 当前目录递归搜索（后台任务；结果就绪后经 poll 填充 fm_search_results）
+    pub fn fm_start_search(&mut self) {
+        let q = self.fm_query.trim().to_string();
+        if q.is_empty() {
+            self.notify_info("请先输入搜索关键字");
+            return;
+        }
+        if self.fm_search_task != 0 {
+            self.notify_info("递归搜索正在进行中…");
+            return;
+        }
+        let root = self.fm_current.clone();
+        let tasks = self.tasks.clone();
+        let id = tasks.start("递归搜索", TaskKind::FmSearch, move |cancel, tx| {
+            let r = filemgr::search_recursive(&root, &q, &cancel, &mut |visited| {
+                tx.report(format!("已扫描 {visited} 项…"), None);
+            })
+            .map(|(v, truncated)| (root.clone(), v, truncated));
+            tx.finish(Outcome::FmSearch(r));
+        });
+        if self.begin_task(id, "递归搜索") {
+            self.fm_search_task = id;
+        }
+    }
+
+    /// 异步计算文件 SHA-256（完成经 poll 回填哈希页并复制到剪贴板）
+    pub fn fm_start_hash(&mut self, path: PathBuf) {
+        let path_s = path.to_string_lossy().into_owned();
+        let tasks = self.tasks.clone();
+        let id = tasks.start(
+            "SHA-256 校验",
+            TaskKind::FileHash,
+            move |_cancel, tx| {
+                let r = hash::hash_file(&path_s);
+                tx.finish(Outcome::FileHash(path, r));
+            },
+        );
+        if self.begin_task(id, "SHA-256 校验") {
+            self.fm_hash_task = id;
+        }
     }
 
     pub fn refresh_files_page(&mut self) {
@@ -2031,6 +2096,44 @@ impl AppState {
                         self.fm_refresh();
                     }
                 }
+                self.fm_search_results = None;
+                self.fm_checked.clear();
+            }
+            Outcome::FmSearch(res) => {
+                if task_id != self.fm_search_task {
+                    return;
+                }
+                self.fm_search_task = 0;
+                match res {
+                    Ok((root, results, truncated)) => {
+                        let n = results.len();
+                        self.fm_search_root = root;
+                        self.fm_search_results = Some(results);
+                        self.fm_selected = None;
+                        self.fm_checked.clear();
+                        self.notify_success(format!(
+                            "递归搜索完成：找到 {n} 项{}",
+                            if truncated { "（结果过多已截断至 5000 项）" } else { "" }
+                        ));
+                    }
+                    Err(e) => self.notify_error(e),
+                }
+            }
+            Outcome::FileHash(path, res) => {
+                if task_id != self.fm_hash_task {
+                    return;
+                }
+                self.fm_hash_task = 0;
+                match res {
+                    Ok(hex) => {
+                        self.hash_path = path.display().to_string();
+                        self.hash_result = hex.clone();
+                        let _ = crate::platform::windows::clipboard::set_text(&hex);
+                        let short: String = hex.chars().take(16).collect();
+                        self.notify_success(format!("SHA-256 已复制到剪贴板：{short}…"));
+                    }
+                    Err(e) => self.notify_error(e),
+                }
             }
             Outcome::Du(res) => {
                 if task_id != self.du_task {
@@ -2513,6 +2616,8 @@ impl AppState {
                 match crate::platform::windows::dialogs::recycle_files(&strs) {
                     Ok(()) => {
                         self.notify_success(format!("已将 {} 项移入回收站", strs.len()));
+                        self.fm_search_results = None;
+                        self.fm_checked.clear();
                         self.fm_refresh();
                     }
                     Err(e) => self.notify_error(e),

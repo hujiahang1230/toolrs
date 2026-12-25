@@ -1,7 +1,8 @@
 //! 任务与剪贴板事件（plan.md §9.2）：后台线程只经此通道向 UI 汇报，
 //! 不得直接访问任何 GUI 控件。`Outcome` 复用旧 `gui::task::Outcome` 的结果类型。
 
-use crate::tools::{du, dup, find, perf, shot};
+use crate::tools::{du, dup, filemgr, find, perf, shot};
+use std::path::PathBuf;
 
 /// 任务种类（任务中心展示与并发限制使用）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +18,8 @@ pub enum TaskKind {
     Diagnostics,
     Hardware,
     FileOp,
+    FmSearch,
+    FileHash,
 }
 
 impl TaskKind {
@@ -33,6 +36,8 @@ impl TaskKind {
             TaskKind::Diagnostics => "系统诊断",
             TaskKind::Hardware => "硬件信息采集",
             TaskKind::FileOp => "文件操作",
+            TaskKind::FmSearch => "递归搜索",
+            TaskKind::FileHash => "SHA-256 校验",
         }
     }
 
@@ -47,6 +52,8 @@ impl TaskKind {
                 | TaskKind::Shot
                 | TaskKind::Diagnostics
                 | TaskKind::FileOp
+                | TaskKind::FmSearch
+                | TaskKind::FileHash
         )
     }
 }
@@ -65,6 +72,10 @@ pub enum Outcome {
     Hardware(Vec<HardwareRow>),
     /// 文件管理器复制/移动/彻底删除完成（Ok 含处理项数摘要）
     FileOp(Result<String, String>),
+    /// 文件管理器递归搜索完成（根目录, 结果, 是否截断）
+    FmSearch(Result<(PathBuf, Vec<filemgr::Entry>, bool), String>),
+    /// 文件管理器异步 SHA-256 完成（文件路径, 十六进制摘要）
+    FileHash(PathBuf, Result<String, String>),
     /// 任务兜底失败（工作线程 panic 被 catch_unwind 捕获后由 TaskManager 发送）
     Failed(String),
 }
