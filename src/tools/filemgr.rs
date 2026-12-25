@@ -1,0 +1,774 @@
+//! 文件管理器数据层：目录枚举/排序/驱动器/路径解析与文件操作。
+//! 纯数据层（禁止 egui 依赖，见 tests/architecture.rs）：耗时操作通过
+//! cancel + progress 回调与任务系统协作，由 app_state 在工作线程调用。
+
+use crate::platform::windows::ffi;
+use crate::util;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::UNIX_EPOCH;
+
+const MAX_DEPTH: usize = 64;
+
+/// 目录中的一个条目（符号链接不跟随其目标判定类型时以链接本身为准，
+/// is_dir 采用跟随解析以便双击进入链接目录）。
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub name: String,
+    pub path: PathBuf,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: Option<i64>,
+    pub readonly: bool,
+    pub hidden: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SortKey {
+    Name,
+    Size,
+    Type,
+    Modified,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DriveKind {
+    Fixed,
+    Removable,
+    Network,
+    CdRom,
+    RamDisk,
+}
+
+impl DriveKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            DriveKind::Fixed => "本地磁盘",
+            DriveKind::Removable => "可移动磁盘",
+            DriveKind::Network => "网络驱动器",
+            DriveKind::CdRom => "光驱",
+            DriveKind::RamDisk => "内存盘",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DriveInfo {
+    pub root: PathBuf,
+    pub label: String,
+    pub kind: DriveKind,
+}
+
+fn io_err(ctx: &str, e: &std::io::Error) -> String {
+    match e.raw_os_error() {
+        Some(code) => format!("{ctx}：{}", util::os_error(code as u32)),
+        None => format!("{ctx}：{e}"),
+    }
+}
+
+/// 枚举一个目录的直接子项。条目级错误（个别文件无权限）跳过；
+/// 目录本身不可读则返回 Err。
+pub fn list_dir(dir: &Path) -> Result<Vec<Entry>, String> {
+    let rd = std::fs::read_dir(dir).map_err(|e| io_err("读取目录失败", &e))?;
+    let mut out = Vec::new();
+    for item in rd.flatten() {
+        let path = item.path();
+        let Ok(sm) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let attrs = {
+            use std::os::windows::fs::MetadataExt;
+            sm.file_attributes()
+        };
+        let is_dir = std::fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
+        let modified = sm
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64);
+        out.push(Entry {
+            name: item.file_name().to_string_lossy().into_owned(),
+            path,
+            is_dir,
+            size: if is_dir { 0 } else { sm.len() },
+            modified,
+            readonly: attrs & 0x1 != 0,
+            hidden: attrs & 0x2 != 0,
+        });
+    }
+    Ok(out)
+}
+
+fn name_cmp(a: &Entry, b: &Entry) -> std::cmp::Ordering {
+    a.name
+        .to_lowercase()
+        .cmp(&b.name.to_lowercase())
+}
+
+/// 排序：文件夹恒置前，其余按 key（ascending 决定是否反转）；
+/// key 相同回退按名称。纯函数，便于单测。
+pub fn sort_entries(entries: &mut [Entry], key: SortKey, ascending: bool) {
+    use std::cmp::Ordering;
+    entries.sort_by(|a, b| {
+        match (a.is_dir, b.is_dir) {
+            (true, false) => return Ordering::Less,
+            (false, true) => return Ordering::Greater,
+            _ => {}
+        }
+        let ord = match key {
+            SortKey::Name => name_cmp(a, b),
+            SortKey::Size => a.size.cmp(&b.size).then_with(|| name_cmp(a, b)),
+            SortKey::Type => ext_label(a)
+                .to_lowercase()
+                .cmp(&ext_label(b).to_lowercase())
+                .then_with(|| name_cmp(a, b)),
+            SortKey::Modified => a
+                .modified
+                .unwrap_or(0)
+                .cmp(&b.modified.unwrap_or(0))
+                .then_with(|| name_cmp(a, b)),
+        };
+        if ascending {
+            ord
+        } else {
+            ord.reverse()
+        }
+    });
+}
+
+/// 类型显示：文件夹 / 大写扩展名 / 文件。
+pub fn ext_label(e: &Entry) -> String {
+    if e.is_dir {
+        return "文件夹".to_string();
+    }
+    match Path::new(&e.name).extension() {
+        Some(ext) => {
+            let s = ext.to_string_lossy().to_uppercase();
+            if s.is_empty() {
+                "文件".to_string()
+            } else {
+                s
+            }
+        }
+        None => "文件".to_string(),
+    }
+}
+
+/// 主文件夹：%USERPROFILE%，缺失时回退系统盘根目录。
+pub fn home_dir() -> PathBuf {
+    if let Ok(p) = std::env::var("USERPROFILE") {
+        if !p.trim().is_empty() {
+            return PathBuf::from(p);
+        }
+    }
+    if let Ok(d) = std::env::var("SystemDrive") {
+        if !d.trim().is_empty() {
+            return PathBuf::from(format!("{d}\\\\"));
+        }
+    }
+    PathBuf::from("C:\\\\")
+}
+
+/// 快速访问：主文件夹与标准 Shell 文件夹（%USERPROFILE% 约定布局，
+/// 只保留实际存在的目录；OneDrive 重定向场景下以驱动器栏兜底）。
+pub fn quick_folders() -> Vec<(String, PathBuf)> {
+    let home = home_dir();
+    let cand: Vec<(String, PathBuf)> = vec![
+        ("主文件夹".into(), home.clone()),
+        ("桌面".into(), home.join("Desktop")),
+        ("文档".into(), home.join("Documents")),
+        ("下载".into(), home.join("Downloads")),
+        ("图片".into(), home.join("Pictures")),
+        ("音乐".into(), home.join("Music")),
+        ("视频".into(), home.join("Videos")),
+    ];
+    cand.into_iter().filter(|(_, p)| p.is_dir()).collect()
+}
+
+/// 逻辑驱动器枚举（卷标可能为空，由界面层回退类型名）。
+pub fn drives() -> Vec<DriveInfo> {
+    // Win32 SDK: DRIVE_REMOVABLE=2, DRIVE_FIXED=3, DRIVE_REMOTE=4,
+    // DRIVE_CDROM=5, DRIVE_RAMDISK=6（直接用 SDK 数值，避免依赖
+    // ffi.rs 中同名常量的取值约定）。
+    unsafe {
+        let need = ffi::GetLogicalDriveStringsW(0, std::ptr::null_mut());
+        if need == 0 {
+            return Vec::new();
+        }
+        let mut buf = vec![0u16; need as usize];
+        let got = ffi::GetLogicalDriveStringsW(need, buf.as_mut_ptr());
+        if got == 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut start = 0usize;
+        for i in 0..buf.len() {
+            if buf[i] != 0 {
+                continue;
+            }
+            if start < i {
+                let root = String::from_utf16_lossy(&buf[start..i]);
+                start = i + 1;
+                let root_w = util::wide(&root);
+                let kind_num = ffi::GetDriveTypeW(root_w.as_ptr());
+                let kind = match kind_num {
+                    2 => DriveKind::Removable,
+                    3 => DriveKind::Fixed,
+                    4 => DriveKind::Network,
+                    5 => DriveKind::CdRom,
+                    6 => DriveKind::RamDisk,
+                    _ => continue,
+                };
+                let mut label_buf = vec![0u16; 256];
+                let label = if ffi::GetVolumeInformationW(
+                    root_w.as_ptr(),
+                    label_buf.as_mut_ptr(),
+                    label_buf.len() as u32,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    0,
+                ) != 0
+                {
+                    let end = label_buf
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(label_buf.len());
+                    String::from_utf16_lossy(&label_buf[..end])
+                } else {
+                    String::new()
+                };
+                out.push(DriveInfo {
+                    root: PathBuf::from(root),
+                    label,
+                    kind,
+                });
+            } else {
+                start = i + 1;
+            }
+        }
+        out
+    }
+}
+
+/// 面包屑：从根到当前路径的每一段 (显示名, 路径)。
+pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
+    let mut chain: Vec<PathBuf> = path.ancestors().collect();
+    chain.reverse();
+    chain
+        .iter()
+        .map(|p| {
+            let label = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| p.display().to_string());
+            (label, p.clone())
+        })
+        .collect()
+}
+
+fn expand_env(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(open) = rest.find('%') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        match after.find('%') {
+            Some(close) if close > 0 => {
+                let var = &after[..close];
+                match std::env::var(var) {
+                    Ok(v) => out.push_str(&v),
+                    Err(_) => {
+                        out.push('%');
+                        out.push_str(var);
+                        out.push('%');
+                    }
+                }
+                rest = &after[close + 1..];
+            }
+            _ => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn resolve_dots(p: PathBuf) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in p.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// 地址栏输入解析：去引号/空白、展开 %VAR%、相对路径拼到当前目录、
+/// 盘符相对（C:foo）按该盘根目录、词法解析 . 与 ..。不触磁盘。
+pub fn normalize_input(input: &str, current: &Path) -> PathBuf {
+    let raw = input.trim().trim_matches('"').trim();
+    if raw.is_empty() {
+        return current.to_path_buf();
+    }
+    let expanded = expand_env(raw).replace('/', "\\");
+    let chars: Vec<char> = expanded.chars().collect();
+    // 盘符相对路径：C:、C:foo（按该盘根目录处理）
+    if chars.len() >= 2 && chars[1] == ':' && chars[0].is_ascii_alphabetic() {
+        let base = PathBuf::from(format!("{}:\\\\", chars[0]));
+        let rest: String = chars[2..].iter().collect();
+        return resolve_dots(base.join(rest.trim_start_matches('\\')));
+    }
+    let p = PathBuf::from(&expanded);
+    if p.is_absolute() {
+        return resolve_dots(p);
+    }
+    if p.has_root() {
+        // 形如 \foo：挂到当前目录所在盘根
+        if let Some(root) = current.ancestors().last() {
+            return resolve_dots(root.to_path_buf().join(p.strip_prefix("\\").unwrap_or(&p)));
+        }
+    }
+    resolve_dots(current.join(p))
+}
+
+/// 新旧名校验（Windows 文件名规则 + 保留设备名）。
+pub fn validate_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("名称不能为空".into());
+    }
+    if name != name.trim() {
+        return Err("名称首尾不能有空格".into());
+    }
+    if name == "." || name == ".." {
+        return Err("名称不能是 . 或 ..".into());
+    }
+    if name.ends_with('.') {
+        return Err("名称不能以点号结尾".into());
+    }
+    for c in name.chars() {
+        if c < ' ' || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+            return Err(format!("名称包含非法字符：{c}"));
+        }
+    }
+    let stem = name.split('.').next().unwrap_or(name).to_uppercase();
+    let reserved = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL"
+            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
+            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+    );
+    if reserved {
+        return Err(format!("「{stem}」是保留设备名，不能用作文件名"));
+    }
+    Ok(())
+}
+
+/// dest_dir 下首个不与现有文件冲突的目标路径（重名追加 (2)、(3)…）。
+pub fn unique_dest(dest_dir: &Path, file_name: &str) -> PathBuf {
+    let first = dest_dir.join(file_name);
+    if !first.exists() {
+        return first;
+    }
+    let p = Path::new(file_name);
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| file_name.to_string());
+    let ext = p
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    let mut n = 2;
+    loop {
+        let cand = dest_dir.join(format!("{stem} ({n}){ext}"));
+        if !cand.exists() {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+/// 用系统关联程序打开文件/目录（ShellExecuteW "open"）。
+pub fn open_path(path: &Path) -> Result<(), String> {
+    let file_w = util::wide(&path.to_string_lossy());
+    let open_w = util::wide("open");
+    let ret = unsafe {
+        ffi::ShellExecuteW(
+            0,
+            open_w.as_ptr(),
+            file_w.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            ffi::SW_SHOWNORMAL,
+        )
+    };
+    if ret <= 32 {
+        Err(format!(
+            "无法打开 {}（ShellExecute 返回 {ret}，≤32 表示失败）",
+            path.display()
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// 新建文件夹；name 需通过 validate_name。
+pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf, String> {
+    validate_name(name)?;
+    let path = parent.join(name);
+    if path.exists() {
+        return Err(format!("已存在同名项：{}", path.display()));
+    }
+    std::fs::create_dir(&path).map_err(|e| io_err("新建文件夹失败", &e))?;
+    Ok(path)
+}
+
+/// 重命名（含仅大小写变化的两步法：旧名→临时名→新名）。
+pub fn rename_entry(path: &Path, new_name: &str) -> Result<PathBuf, String> {
+    validate_name(new_name)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("无法定位父目录：{}", path.display()))?
+        .to_path_buf();
+    let target = parent.join(new_name);
+    if target == path {
+        return Ok(path.to_path_buf());
+    }
+    let old_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if old_name.eq_ignore_ascii_case(new_name) && old_name != new_name {
+        // Windows 下仅大小写改名会被同名已存在挡住，先转临时名
+        let pid = std::process::id();
+        let mut tmp = parent.join(format!(".toolrs-rename-{pid}-{new_name}"));
+        let mut n = 2;
+        while tmp.exists() {
+            tmp = parent.join(format!(".toolrs-rename-{pid}-{n}-{new_name}"));
+            n += 1;
+        }
+        std::fs::rename(path, &tmp).map_err(|e| io_err("重命名失败", &e))?;
+        if let Err(e) = std::fs::rename(&tmp, &target) {
+            let _ = std::fs::rename(&tmp, path); // 回滚
+            return Err(io_err("重命名失败", &e));
+        }
+        return Ok(target);
+    }
+    if target.exists() {
+        return Err(format!("目标已存在：{}", target.display()));
+    }
+    std::fs::rename(path, &target).map_err(|e| io_err("重命名失败", &e))?;
+    Ok(target)
+}
+
+fn is_symlink(p: &Path) -> bool {
+    std::fs::symlink_metadata(p)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+fn root_key(p: &Path) -> String {
+    p.components()
+        .next()
+        .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+        .unwrap_or_default()
+}
+
+/// 递归测大小（符号链接目录不跟随，避免重复计数与环；深度上限防环）。
+pub fn dir_size(path: &Path) -> u64 {
+    dir_size_depth(path, 0)
+}
+
+fn dir_size_depth(path: &Path, depth: usize) -> u64 {
+    if depth > MAX_DEPTH {
+        return 0;
+    }
+    let Ok(sm) = std::fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if sm.file_type().is_symlink() {
+        return 0;
+    }
+    if !sm.is_dir() {
+        return sm.len();
+    }
+    let Ok(rd) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    rd.flatten()
+        .map(|e| dir_size_depth(&e.path(), depth + 1))
+        .sum()
+}
+
+fn entry_size(p: &Path) -> u64 {
+    if p.is_dir() && !is_symlink(p) {
+        dir_size(p)
+    } else {
+        std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+    }
+}
+
+fn remove_recursive(p: &Path) -> Result<(), String> {
+    if is_symlink(p) || !p.is_dir() {
+        std::fs::remove_file(p).map_err(|e| io_err(&format!("删除失败 {}", p.display()), &e))
+    } else {
+        std::fs::remove_dir_all(p)
+            .map_err(|e| io_err(&format!("删除失败 {}", p.display()), &e))
+    }
+}
+
+fn copy_recursive(
+    src: &Path,
+    dest: &Path,
+    cancel: &AtomicBool,
+    done: &mut u64,
+    total: u64,
+    progress: &mut dyn FnMut(u64, u64),
+    depth: usize,
+) -> Result<(), String> {
+    if depth > MAX_DEPTH {
+        return Err(format!("路径层级过深（可能存在循环符号链接）：{}", src.display()));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("已取消".into());
+    }
+    let sm = std::fs::symlink_metadata(src).map_err(|e| io_err("读取源失败", &e))?;
+    if sm.is_dir() {
+        std::fs::create_dir_all(dest).map_err(|e| io_err("创建目标目录失败", &e))?;
+        let rd = std::fs::read_dir(src).map_err(|e| io_err("读取源目录失败", &e))?;
+        for item in rd.flatten() {
+            let child_dest = dest.join(item.file_name());
+            copy_recursive(&item.path(), &child_dest, cancel, done, total, progress, depth + 1)?;
+        }
+        Ok(())
+    } else {
+        // 符号链接经 fs::copy 跟随目标内容；链接到目录时系统报错并向上冒泡
+        std::fs::copy(src, dest).map_err(|e| io_err(&format!("复制失败 {}", src.display()), &e))?;
+        *done += sm.len();
+        progress(*done, total);
+        Ok(())
+    }
+}
+
+/// 复制（cut=false）或移动（cut=true）一批条目到目标目录。
+/// 同目录原地操作跳过；cut 且同卷走快速重命名；重名自动加 (2) 后缀。
+/// 返回实际处理的条目数。progress(done_bytes, total_bytes)。
+pub fn copy_entries(
+    srcs: &[PathBuf],
+    dest_dir: &Path,
+    cut: bool,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<usize, String> {
+    let total: u64 = srcs.iter().map(|p| entry_size(p)).sum();
+    let mut done = 0u64;
+    let mut count = 0usize;
+    for src in srcs {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消".into());
+        }
+        let Some(fname) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        if src.parent() == Some(dest_dir) {
+            continue; // 原地复制/移动：无操作
+        }
+        if cut && root_key(src) == root_key(dest_dir) {
+            // 同卷移动：重命名即可（目标经 unique_dest 避冲突）
+            let dest = unique_dest(dest_dir, &fname);
+            let sz = entry_size(src);
+            std::fs::rename(src, &dest)
+                .map_err(|e| io_err(&format!("移动失败 {}", src.display()), &e))?;
+            done += sz;
+            progress(done, total);
+            count += 1;
+            continue;
+        }
+        let dest = unique_dest(dest_dir, &fname);
+        copy_recursive(src, &dest, cancel, &mut done, total, progress, 0)?;
+        if cut {
+            remove_recursive(src)?;
+        }
+        count += 1;
+    }
+    if total > 0 {
+        progress(done, total);
+    }
+    Ok(count)
+}
+
+/// 彻底删除一批条目（不可恢复，调用方必须先二次确认）。
+pub fn delete_permanent(
+    paths: &[PathBuf],
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<usize, String> {
+    let total: u64 = paths.iter().map(|p| entry_size(p)).sum();
+    let mut done = 0u64;
+    let mut count = 0usize;
+    for p in paths {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消".into());
+        }
+        let sz = entry_size(p);
+        remove_recursive(p)?;
+        done += sz;
+        progress(done, total);
+        count += 1;
+    }
+    Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    fn entry(name: &str, is_dir: bool, size: u64) -> Entry {
+        Entry {
+            name: name.into(),
+            path: PathBuf::from(name),
+            is_dir,
+            size,
+            modified: None,
+            readonly: false,
+            hidden: false,
+        }
+    }
+
+    #[test]
+    fn sort_dirs_first_then_key() {
+        let mut v = vec![
+            entry("b.txt", false, 20),
+            entry("adir", true, 0),
+            entry("A.txt", false, 10),
+            entry("zdir", true, 0),
+        ];
+        sort_entries(&mut v, SortKey::Name, true);
+        let names: Vec<&str> = v.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["adir", "zdir", "A.txt", "b.txt"]);
+
+        sort_entries(&mut v, SortKey::Size, false);
+        let names: Vec<&str> = v.iter().map(|e| e.name.as_str()).collect();
+        // 目录恒前（内部按名称降序），文件按大小降序
+        assert_eq!(names, ["zdir", "adir", "b.txt", "A.txt"]);
+    }
+
+    #[test]
+    fn breadcrumbs_from_root() {
+        let p = PathBuf::from(r"C:\Users\me\Docs");
+        let crumbs = breadcrumbs(&p);
+        let labels: Vec<&str> = crumbs.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, [r"C:\", "Users", "me", "Docs"]);
+        assert_eq!(crumbs.last().unwrap().1, p);
+    }
+
+    #[test]
+    fn normalize_relative_parent_quotes() {
+        let cur = PathBuf::from(r"C:\base\sub");
+        assert_eq!(
+            normalize_input(r"..\other", &cur),
+            PathBuf::from(r"C:\base\other")
+        );
+        assert_eq!(
+            normalize_input(r#"  ".\inner"  "#, &cur),
+            PathBuf::from(r"C:\base\sub\inner")
+        );
+        assert_eq!(
+            normalize_input(r"D:\abs\path", &cur),
+            PathBuf::from(r"D:\abs\path")
+        );
+        assert_eq!(normalize_input("", &cur), cur);
+        assert_eq!(normalize_input("..", &cur), PathBuf::from(r"C:\base"));
+    }
+
+    #[test]
+    fn validate_rejects_illegal_and_reserved() {
+        assert!(validate_name("ok 文件.txt").is_ok());
+        assert!(validate_name("").is_err());
+        assert!(validate_name("a/b").is_err());
+        assert!(validate_name("a\\b").is_err());
+        assert!(validate_name("CON.txt").is_err());
+        assert!(validate_name("lpt1").is_err());
+        assert!(validate_name("name.").is_err());
+        assert!(validate_name("..").is_err());
+        assert!(validate_name(" 新建文件夹 ").is_err());
+    }
+
+    fn tempdir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let p = std::env::temp_dir().join(format!(
+            "toolrs-fm-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn ops_roundtrip_copy_cut_rename_delete() {
+        let root = tempdir("ops");
+        let src_dir = root.join("src");
+        let dst_dir = root.join("dst");
+        std::fs::create_dir_all(src_dir.join("sub")).unwrap();
+        std::fs::create_dir_all(&dst_dir).unwrap();
+        std::fs::write(src_dir.join("a.txt"), "hello").unwrap();
+        std::fs::write(src_dir.join("sub").join("b.txt"), "world!!").unwrap();
+        assert_eq!(dir_size(&src_dir), 12);
+
+        let cancel = AtomicBool::new(false);
+        let mut last = (0u64, 0u64);
+        // 复制整个 src 目录到 dst
+        let n = copy_entries(
+            &[src_dir.clone()],
+            &dst_dir,
+            false,
+            &cancel,
+            &mut |d, t| last = (d, t),
+        )
+        .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(last, (12, 12));
+        assert_eq!(
+            std::fs::read_to_string(dst_dir.join("src").join("sub").join("b.txt")).unwrap(),
+            "world!!"
+        );
+
+        // 重名唯一化：再次复制应得到 src (2)
+        let uniq = unique_dest(&dst_dir, "src");
+        assert_eq!(uniq.file_name().unwrap(), "src (2)");
+
+        // 仅大小写重命名
+        let f = dst_dir.join("src").join("a.txt");
+        let renamed = rename_entry(&f, "A.TXT").unwrap();
+        assert!(renamed.exists());
+        assert!(!f.exists() || renamed != f);
+
+        // 剪切移动单文件到 dst 根（跨目录同卷 rename 快路径）
+        let n = copy_entries(&[renamed.clone()], &dst_dir, true, &cancel, &mut |_, _| {})
+            .unwrap();
+        assert_eq!(n, 1);
+        assert!(!renamed.exists());
+        assert!(dst_dir.join("A.TXT").exists());
+
+        // 彻底删除 + 新建文件夹
+        let made = create_folder(&dst_dir, "新文件夹").unwrap();
+        assert!(made.is_dir());
+        let cancel2 = AtomicBool::new(false);
+        let n = delete_permanent(&[made], &cancel2, &mut |_, _| {}).unwrap();
+        assert_eq!(n, 1);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

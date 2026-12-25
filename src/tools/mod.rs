@@ -9,6 +9,7 @@ pub mod du; // v0.3 4.2 文件夹占用分析 (基于 scan)
 pub mod dup; // v0.3 4.3 重复文件查找 (三级漏斗)
 pub mod env;
 pub mod errcode; // 3.7 错误代码查询
+pub mod filemgr; // 文件管理器: 目录枚举/排序/驱动器/复制移动/重命名
 pub mod find;
 pub mod hash;
 pub mod hosts;
