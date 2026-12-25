@@ -543,13 +543,11 @@ fn file_table(ui: &mut Ui, state: &mut AppState) {
                     }
                     let img =
                         egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-                    Some(
-                        ctx.load_texture(
-                            format!("fm-icon-{key}"),
-                            img,
-                            egui::TextureOptions::NEAREST,
-                        ),
-                    )
+                    Some(ctx.load_texture(
+                        format!("fm-icon-{key}"),
+                        img,
+                        egui::TextureOptions::NEAREST,
+                    ))
                 })();
                 match made {
                     Some(tex) => {
@@ -626,12 +624,10 @@ fn file_table(ui: &mut Ui, state: &mut AppState) {
                             ui.horizontal(|ui| {
                                 match icons.get(&icon_key(e)) {
                                     Some(tex) => {
-                                        ui.add(egui::Image::from_texture(
-                                            egui::SizedTexture::new(
-                                                tex.id(),
-                                                egui::vec2(16.0, 16.0),
-                                            ),
-                                        ));
+                                        ui.add(egui::Image::from_texture(egui::SizedTexture::new(
+                                            tex.id(),
+                                            egui::vec2(16.0, 16.0),
+                                        )));
                                     }
                                     None => {
                                         ui.label(if e.is_dir { "📁" } else { "📄" });
