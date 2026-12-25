@@ -12,7 +12,7 @@ set -euo pipefail
 TOOLCHAIN_ENV="${TOOLCHAIN_ENV:-/home/user/toolchain/env.sh}"
 if [ ! -f "$TOOLCHAIN_ENV" ]; then
     echo "错误: 找不到工具链环境脚本 $TOOLCHAIN_ENV" >&2
-    echo "请先按 README.md 准备交叉编译工具链。" >&2
+    echo "请先按 docs/sandbox-build.md 准备交叉编译工具链。" >&2
     exit 1
 fi
 # shellcheck disable=SC1090
