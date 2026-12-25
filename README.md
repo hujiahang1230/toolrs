@@ -9,7 +9,7 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ```text
-版本:   2.0.1（Releases 最新 tag）
+版本:   2.0.2（Releases 最新 tag）
 依赖:   eframe / egui / egui_extras 0.38.1、egui_plot 0.39.0（Cargo.lock 锁定）
 目标:   x86_64 Windows 10/11（UCRT 运行时，PE 子系统 = Windows GUI）
 产物:   toolrs.exe（release 约 9.1 MB）
