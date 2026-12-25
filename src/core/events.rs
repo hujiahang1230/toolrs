@@ -82,13 +82,43 @@ pub enum ClipboardEvent {
     Updated,
 }
 
-/// 操作风险等级（plan.md §10.3）：决定确认强度与是否需要管理员
+/// 操作风险等级（plan-2 §7.1 四级风险模型）：决定确认强度
+/// L0 只读 / L1 可恢复 / L2 破坏（强确认）/ L3 系统关键（强确认）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperationRisk {
     ReadOnly,
     Reversible,
     Destructive,
     SystemCritical,
+}
+
+impl OperationRisk {
+    /// 风险等级编号 L0..L3
+    pub fn level(self) -> u8 {
+        match self {
+            OperationRisk::ReadOnly => 0,
+            OperationRisk::Reversible => 1,
+            OperationRisk::Destructive => 2,
+            OperationRisk::SystemCritical => 3,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            OperationRisk::ReadOnly => "只读操作",
+            OperationRisk::Reversible => "可逆操作",
+            OperationRisk::Destructive => "破坏性操作",
+            OperationRisk::SystemCritical => "系统关键操作",
+        }
+    }
+
+    /// L2/L3 需要强确认（展示影响范围 + 风险徽标 + 危险色按钮）
+    pub fn needs_strong_confirm(self) -> bool {
+        matches!(
+            self,
+            OperationRisk::Destructive | OperationRisk::SystemCritical
+        )
+    }
 }
 
 /// 一次操作的安全请求（权限检查 + 明示对象 + 风险）
@@ -185,6 +215,19 @@ mod tests {
         assert_eq!(DiagnosticLevel::Warn.deduction(), 5);
         assert_eq!(DiagnosticLevel::Pass.deduction(), 0);
         assert_eq!(DiagnosticLevel::Unknown.deduction(), 0);
+    }
+
+    #[test]
+    fn risk_levels_match_plan() {
+        assert_eq!(OperationRisk::ReadOnly.level(), 0);
+        assert_eq!(OperationRisk::Reversible.level(), 1);
+        assert_eq!(OperationRisk::Destructive.level(), 2);
+        assert_eq!(OperationRisk::SystemCritical.level(), 3);
+        assert!(OperationRisk::Destructive.needs_strong_confirm());
+        assert!(OperationRisk::SystemCritical.needs_strong_confirm());
+        assert!(!OperationRisk::Reversible.needs_strong_confirm());
+        assert!(!OperationRisk::ReadOnly.needs_strong_confirm());
+        assert_eq!(OperationRisk::SystemCritical.label(), "系统关键操作");
     }
 
     #[test]

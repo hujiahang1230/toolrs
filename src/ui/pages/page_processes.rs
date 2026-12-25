@@ -87,6 +87,27 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     );
                 }
             });
+
+            // 详情面板（plan-2 §4.3）：选中进程详情 + 结束入口
+            let detail = state
+                .proc_selected
+                .and_then(|sel| indices.get(sel).copied())
+                .and_then(|idx| state.processes.get(idx).cloned());
+            if let Some(p) = detail {
+                ui.add_space(8.0);
+                card(ui, palette, |ui| {
+                    ui.strong(format!("{}（PID {}）", p.name, p.pid));
+                    ui.label(format!(
+                        "父 PID：{} · 线程：{} · 工作集：{}",
+                        p.ppid,
+                        p.threads,
+                        crate::util::human_size(p.ws)
+                    ));
+                    if ui.button("结束此进程").clicked() {
+                        kill_selected(state, &indices);
+                    }
+                });
+            }
         },
     );
 }

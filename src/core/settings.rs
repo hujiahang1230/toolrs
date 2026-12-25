@@ -75,6 +75,12 @@ pub struct UserPreferences {
     /// 诊断：系统已运行警告天数
     #[serde(default = "default_uptime_warn_days")]
     pub uptime_warn_days: u32,
+    /// 最近使用页面（PageId::key() 列表，最近在前，上限 6；由 app_state 同步）
+    #[serde(default)]
+    pub recent_pages: Vec<String>,
+    /// 收藏页面（PageId::key() 列表；由 app_state 同步）
+    #[serde(default)]
+    pub favorite_pages: Vec<String>,
 }
 
 impl Default for UserPreferences {
@@ -88,6 +94,8 @@ impl Default for UserPreferences {
             disk_low_warn_pct: default_disk_warn_pct(),
             mem_warn_pct: default_mem_warn_pct(),
             uptime_warn_days: default_uptime_warn_days(),
+            recent_pages: Vec::new(),
+            favorite_pages: Vec::new(),
         }
     }
 }
@@ -99,7 +107,27 @@ impl UserPreferences {
         self.disk_low_warn_pct = self.disk_low_warn_pct.clamp(1, 50);
         self.mem_warn_pct = self.mem_warn_pct.clamp(50, 99);
         self.uptime_warn_days = self.uptime_warn_days.clamp(1, 365);
+        dedup_cap(&mut self.recent_pages, 6);
+        dedup_cap(&mut self.favorite_pages, 28);
     }
+}
+
+/// 去重（保序）并截断到上限；空白项视为无效键
+fn dedup_cap(v: &mut Vec<String>, cap: usize) {
+    let mut seen = std::collections::HashSet::new();
+    v.retain(|k| !k.trim().is_empty() && seen.insert(k.clone()));
+    v.truncate(cap);
+}
+
+fn join_keys(keys: &[String]) -> String {
+    keys.join(",")
+}
+
+fn split_keys(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(|x| x.trim().to_string())
+        .filter(|x| !x.is_empty())
+        .collect()
 }
 
 /// 偏好文件路径：%LOCALAPPDATA%\ToolRS\prefs.toml（无环境变量时回退到当前目录）
@@ -118,7 +146,7 @@ pub fn save(prefs: &UserPreferences) -> Result<(), String> {
     let mut p = prefs.clone();
     p.normalized();
     let text = format!(
-        "theme = \"{}\"\nsidebar_collapsed = {}\nshow_status_bar = {}\nrefresh_interval_ms = {}\nclipboard_listening = {}\ndisk_low_warn_pct = {}\nmem_warn_pct = {}\nuptime_warn_days = {}\n",
+        "theme = \"{}\"\nsidebar_collapsed = {}\nshow_status_bar = {}\nrefresh_interval_ms = {}\nclipboard_listening = {}\ndisk_low_warn_pct = {}\nmem_warn_pct = {}\nuptime_warn_days = {}\nrecent_pages = \"{}\"\nfavorite_pages = \"{}\"\n",
         match p.theme {
             ThemeMode::Light => "Light",
             ThemeMode::Dark => "Dark",
@@ -131,6 +159,8 @@ pub fn save(prefs: &UserPreferences) -> Result<(), String> {
         p.disk_low_warn_pct,
         p.mem_warn_pct,
         p.uptime_warn_days,
+        join_keys(&p.recent_pages),
+        join_keys(&p.favorite_pages),
     );
     let path = prefs_path();
     if let Some(parent) = path.parent() {
@@ -183,6 +213,8 @@ pub fn load() -> UserPreferences {
                     p.uptime_warn_days = n;
                 }
             }
+            "recent_pages" => p.recent_pages = split_keys(v),
+            "favorite_pages" => p.favorite_pages = split_keys(v),
             _ => {}
         }
     }
@@ -210,6 +242,24 @@ mod tests {
         assert_eq!(ThemeMode::System.resolve(false), EffectiveTheme::Light);
         assert_eq!(ThemeMode::Dark.resolve(false), EffectiveTheme::Dark);
         assert_eq!(ThemeMode::Light.resolve(true), EffectiveTheme::Light);
+    }
+
+    #[test]
+    fn nav_keys_normalized() {
+        let mut p = UserPreferences::default();
+        p.recent_pages = vec!["a".into(), "b".into(), "a".into(), " ".into()];
+        p.favorite_pages = (0..30).map(|i| format!("k{i}")).collect();
+        p.normalized();
+        assert_eq!(
+            p.recent_pages,
+            vec!["a".to_string(), "b".to_string()]
+        );
+        assert_eq!(p.favorite_pages.len(), 28);
+        assert_eq!(join_keys(&p.recent_pages), "a,b");
+        assert_eq!(
+            split_keys("a, b,,c"),
+            vec!["a".to_string(), "b".to_string(), "c".to_string()]
+        );
     }
 
     #[test]

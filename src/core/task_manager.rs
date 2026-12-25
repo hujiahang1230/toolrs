@@ -58,6 +58,21 @@ impl TaskRecord {
     pub fn is_running(&self) -> bool {
         self.state == TaskState::Running
     }
+
+    /// 已用时长：运行中实时计算，已结束取记录的 duration
+    pub fn elapsed(&self) -> Duration {
+        self.duration.unwrap_or_else(|| self.started_at.elapsed())
+    }
+
+    /// 人类可读的已用时长（任务中心展示）
+    pub fn elapsed_text(&self) -> String {
+        let secs = self.elapsed().as_secs_f64();
+        if secs < 60.0 {
+            format!("{secs:.1} 秒")
+        } else {
+            format!("{} 分 {} 秒", (secs / 60.0) as u64, (secs % 60.0) as u64)
+        }
+    }
 }
 
 /// 进度发送端（工作线程持有）：节流后经通道汇报，结束后调用 `finish`
@@ -378,6 +393,24 @@ impl TaskManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn elapsed_text_formats() {
+        let mut r = TaskRecord {
+            id: 1,
+            name: "t".into(),
+            kind: TaskKind::Ping,
+            state: TaskState::Succeeded,
+            stage: String::new(),
+            percent: None,
+            started_at: Instant::now(),
+            duration: Some(Duration::from_millis(1500)),
+            message: String::new(),
+        };
+        assert_eq!(r.elapsed_text(), "1.5 秒");
+        r.duration = Some(Duration::from_secs(125));
+        assert_eq!(r.elapsed_text(), "2 分 5 秒");
+    }
     use crate::core::events::TaskKind;
     use std::sync::atomic::Ordering;
 

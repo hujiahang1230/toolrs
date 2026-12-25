@@ -62,6 +62,10 @@ impl History {
     pub fn iter(&self) -> impl Iterator<Item = &Sample> {
         self.buf.iter()
     }
+    /// 清空历史（性能页“清空图表”）
+    pub fn clear(&mut self) {
+        self.buf.clear();
+    }
 }
 
 /// (idle, kernel, user) 均为 100ns 时间型计数; kernel 含 idle。
@@ -808,6 +812,22 @@ mod tests {
         assert_eq!(rate_bps(0, 100, 0.0), 0.0);
         assert_eq!(mem_pct(50, 100), 50.0);
         assert_eq!(mem_pct(1, 0), 0.0);
+    }
+
+    #[test]
+    fn history_clear_empties() {
+        let mut h = History::new();
+        h.push(Sample {
+            cpu: 1.0,
+            mem: 2.0,
+            down_bps: 3.0,
+            up_bps: 4.0,
+            disk_read_bps: 5.0,
+            disk_write_bps: 6.0,
+            disk_ok: true,
+        });
+        h.clear();
+        assert_eq!(h.iter().count(), 0);
     }
 
     #[test]

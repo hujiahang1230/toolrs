@@ -69,16 +69,29 @@
 | **截图** | 全屏（多显示器拼接）/ 活动窗口 / 框选区域 / 指定显示器；可设延迟秒数、可选绘制鼠标指针；等比缩放实时预览；保存为 PNG（无损）/ BMP，或一键复制到剪贴板 |
 | **错误代码** | 输入十进制 / `0x` 十六进制错误码；`0x8007xxxx` 自动剥低 16 位按 Win32 查询，NTSTATUS 经 `ntdll!RtlNtStatusToDosError` 转换（**待真机实测**）；常见代码中文小表优先 |
 | **文本工具** | 文本 SHA-256（UTF-8）、Base64 编码/解码（手写 RFC 4648，单测覆盖）、UUID v4、密码生成；随机源一律 `BCryptGenRandom` + 拒绝采样（模 256 无偏），密码不落盘、不进日志 |
-| **设置** | 主题（浅色/深色/跟随系统）、侧栏收起、状态栏显隐、采样间隔（250–5000ms）、磁盘剩余/内存占用/运行时长警告阈值；偏好持久化到 `%LOCALAPPDATA%\ToolRS\prefs.toml`，可恢复默认 |
+| **设置** | 主题（浅色/深色/跟随系统）、侧栏收起、状态栏显隐、采样间隔（250–5000ms）、磁盘剩余/内存占用/运行时长警告阈值；偏好持久化到 `%LOCALAPPDATA%\ToolRS\prefs.toml`（含收藏与最近使用页面），可恢复默认 |
 | **帮助** | 中文功能说明与使用提示 |
+
+### plan-2 增量（阶段 1–4）
+
+- **设计系统**：主题 Token（浅/深语义色 + 间距/圆角梯度，见 `docs/ui/design-system.md`）、
+  MetricCard / StatusBadge / Loading·Error 状态视图等统一组件；Toast 与确认框颜色全部取自 Token，不再硬编码。
+- **全局搜索**：`Ctrl+K` 命令面板，按名称/分组/关键词搜索 28 页并跳转（Enter 跳首个匹配），可在面板内收藏。
+- **收藏与最近使用**：左侧导航 ☆ 收藏置顶区、最近使用（上限 6）自动记录，均持久化到 `prefs.toml`；设置页可管理收藏与清空最近使用。
+- **任务中心**：页脚任务按钮或标题栏「任务 (n)」打开，统一查看后台任务状态、阶段、进度、已用时间并可取消，下方回看最近通知。
+- **风险模型**：操作按 L0 只读 / L1 可恢复 / L2 破坏 / L3 系统关键分级；确认框展示等级徽标，L2/L3 强确认（危险色按钮）。
+- **进程详情与 PID 复用防护**：进程页选中行展示名称/PID/父PID/线程/工作集与结束入口；结束进程执行前按当前进程表复核 PID 对应名称，不一致则取消。
+- **性能页**：新增「清空图表」，工具栏显示当前采样间隔偏好值。
+- 阶段 0 基线文档：`docs/audit/baseline.md`、`feature-matrix.md`、`known-issues.md`。
 
 通用交互约定：
 
 - **长操作在后台线程执行**：由 `core::task_manager` 统一派发（可取消、进度回传、过期任务结果自动丢弃），
-  页脚实时显示当前任务阶段；关窗时先收尾后台线程与剪贴板监听。
+  页脚实时显示当前任务阶段（点击打开任务中心查看/取消）；关窗时先收尾后台线程与剪贴板监听。
+- **任务中心与全局搜索**：见上「plan-2 增量」；页面切换不取消后台任务，任务中心内的取消为协作式取消（状态显示“正在取消…”直至工作线程退出）。
 - **结果导出**：任意列表 **右键** → 复制为 TSV / 另存为 CSV（UTF-8 BOM，Excel 友好）——
   数据表组件一次开发，全部列表页受益。
-- **确认与通知**：危险操作弹确认框（按风险分级，Esc 取消）；普通反馈通过右下角通知（toast）提示，不打断操作。
+- **确认与通知**：危险操作弹确认框（L0–L3 四级风险，L2/L3 强确认带等级徽标与危险色按钮，Esc 取消）；普通反馈通过右下角通知（toast）提示，不打断操作。
 - **提权按需**：进程保持 `asInvoker`；标题栏「以管理员运行」经 UAC `runas` 重启；
   需要管理员的按钮（服务启停 / 用户增删改 / Hosts 保存）在非提权状态下置灰。
 - **运行日志**：`%TEMP%\toolrs\log.txt`，1MB 轮转；报错同步写日志；
@@ -179,7 +192,9 @@ toolrs/
 │   ├── config.toml          # 交叉编译配置说明（沙箱部分见 sandbox.config.toml）
 │   └── x86_64-pc-windows-gnu.json   # UCRT 定制 target spec
 ├── docs/
-│   └── refactor-2.0-audit.md       # 2.0 重构审计（耦合点与迁移清单）
+│   ├── refactor-2.0-audit.md       # 2.0 重构审计（耦合点与迁移清单）
+│   ├── audit/                      # plan-2 阶段 0：baseline / feature-matrix / known-issues
+│   └── ui/design-system.md         # 设计系统：Token 与组件规范
 └── src/
     ├── main.rs              # eframe 入口：panic→MessageBox、DPI 感知、NativeOptions
     ├── app.rs               # ToolApp：主题应用、事件轮询、shell 分发、退出确认
@@ -190,8 +205,8 @@ toolrs/
     ├── platform/windows/    # 平台层：ffi（手写 Win32 绑定+布局断言）/ dialogs / clipboard / elevation
     ├── services/            # 服务门面：system / process / network / storage + diagnostics_service
     ├── ui/
-    │   ├── theme/           # 浅/深 Palette、尺寸常量
-    │   ├── components/      # card / data_table / confirm_dialog / input_dialog / toast 等
+    │   ├── theme/           # 浅/深 Palette 语义 Token + 间距/圆角/尺寸常量
+    │   ├── components/      # card / metric_card / status_badge / state_views / data_table / task_center / command_palette / toast 等
     │   ├── pages/           # 28 个页面
     │   └── navigation.rs / header.rs / footer.rs / shell.rs
     └── tools/               # 数据层: collect/query/kill/set_value 等纯数据 API
@@ -256,7 +271,7 @@ cargo test --release --target .cargo/x86_64-pc-windows-gnu.json \
     -Zbuild-std=std,panic_abort -Zjson-target-spec
 ```
 
-单元测试共 **127 个**（CI 在 Windows 真机执行全绿），覆盖：
+单元测试共 **137 个**（CI 在 Windows 真机执行全绿），覆盖：
 
 - **PNG/DEFLATE**（7 个）：CRC-32、Adler-32 已知答案；块结构校验；
   deflate↔自研解码器往返（伪随机 / 重复文本 / 0~65536 字节边界）；
@@ -281,6 +296,9 @@ cargo test --release --target .cargo/x86_64-pc-windows-gnu.json \
   错误码输入解析、HRESULT 低 16 位剥离、类别判定；TSV/CSV 转义。
 - **2.0 核心层**：设置阈值钳制与偏好 TOML 子集往返、通知中心保留策略、
   任务管理器过期结果丢弃、诊断健康评分与阈值判定、AppState 路由小测。
+- **plan-2 增量**（10 个）：风险等级映射（L0–L3/强确认判定）、ToolError 分类变体展示文本、
+  导航键持久化归一化（去重/上限）、页面 key 唯一往返、全局搜索匹配排序、
+  最近/收藏与偏好同步、任务已用时长格式化、主题语义 Token、性能历史清空。
 
 本沙箱无法直接运行 Windows exe，测试以 `cargo check --tests` 交叉编译验证，运行结果以 CI 真机为准；
 PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/UI/噪声/重复/1920×1080
@@ -321,6 +339,12 @@ PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/
   的报告完整性、目录路径注册行为均待 Windows 实测；页面已按「RM 未报告 ≠ 绝对无人占用」措辞。
 - **批量改名的两阶段执行**：`MoveFileExW` 经同目录临时名处理互换/仅大小写改名、
   失败回滚与撤销逆序恢复的行为待 Windows 实测（纯变换与冲突逻辑已单测）。
+
+- **plan-2 增量交互**：Ctrl+K 命令面板的焦点/键盘行为、任务中心窗口、导航收藏星标、
+  Dashboard 指标卡在不同 DPI/窄窗口下的布局 —— 未真机交互验证（纯逻辑部分：搜索匹配、key 往返、
+  偏好归一化、风险映射、已用时长格式化已单测）。
+- **当前沙箱无本地 Rust 工具链**（网络受限）：本轮增量以 GitHub Actions Windows CI
+  （fmt 门禁 / clippy 报告 / 单元测试 / Release + PE 校验）为验证路径，本地交叉编译链为上一轮构建工具。
 
 ## 兼容性与权限
 

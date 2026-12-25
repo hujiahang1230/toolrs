@@ -13,10 +13,15 @@ pub fn show_footer(ui: &mut Ui, state: &mut AppState) {
             .into_iter()
             .filter(|r| r.is_running())
             .collect();
-        if !running.is_empty() {
-            let first = &running[0];
-            ui.separator();
-            ui.label(format!("后台任务 {} 个：{}…", running.len(), first.stage));
+        ui.separator();
+        let task_label = if running.is_empty() {
+            "任务中心".to_string()
+        } else {
+            let stage: String = running[0].stage.chars().take(24).collect();
+            format!("后台任务 {} 个：{stage}…（点击查看）", running.len())
+        };
+        if ui.button(task_label).clicked() {
+            state.show_task_center = !state.show_task_center;
         }
 
         if state.shutdown_plan.is_some() {

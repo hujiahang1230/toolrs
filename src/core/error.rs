@@ -9,6 +9,16 @@ pub enum ToolError {
     Message(String),
     /// Win32 错误码（附带上下文文本）
     Win32 { code: u32, context: String },
+    /// 权限不足（附带操作上下文，见 user_text 的可操作提示）
+    PermissionDenied(String),
+    /// 对象不存在（文件/进程/服务/键值等，附带名称）
+    NotFound(String),
+    /// 输入不合法（附带说明）
+    InvalidInput(String),
+    /// 当前环境/目标不支持（附带说明）
+    Unsupported(String),
+    /// 操作被取消
+    Cancelled,
 }
 
 pub type ToolResult<T> = Result<T, ToolError>;
@@ -25,6 +35,26 @@ impl ToolError {
         }
     }
 
+    pub fn permission_denied(context: impl Into<String>) -> Self {
+        ToolError::PermissionDenied(context.into())
+    }
+
+    pub fn not_found(what: impl Into<String>) -> Self {
+        ToolError::NotFound(what.into())
+    }
+
+    pub fn invalid_input(what: impl Into<String>) -> Self {
+        ToolError::InvalidInput(what.into())
+    }
+
+    pub fn unsupported(what: impl Into<String>) -> Self {
+        ToolError::Unsupported(what.into())
+    }
+
+    pub fn cancelled() -> Self {
+        ToolError::Cancelled
+    }
+
     /// 面向用户的可读文本（Win32 带码，Message 原样）
     pub fn user_text(&self) -> String {
         match self {
@@ -36,6 +66,17 @@ impl ToolError {
                     format!("{context}: {}", crate::util::os_error(*code))
                 }
             }
+            ToolError::PermissionDenied(ctx) => {
+                if ctx.is_empty() {
+                    "权限不足：请以管理员身份运行后重试".into()
+                } else {
+                    format!("权限不足（{ctx}）：请以管理员身份运行后重试")
+                }
+            }
+            ToolError::NotFound(what) => format!("未找到：{what}"),
+            ToolError::InvalidInput(what) => format!("输入不合法：{what}"),
+            ToolError::Unsupported(what) => format!("不支持：{what}"),
+            ToolError::Cancelled => "已取消".into(),
         }
     }
 }
@@ -81,6 +122,20 @@ mod tests {
         let e = ToolError::from("失败了".to_string());
         assert_eq!(e.user_text(), "失败了");
         assert_eq!(e.to_string(), "失败了");
+    }
+
+    #[test]
+    fn categorized_variants_have_friendly_text() {
+        assert!(ToolError::permission_denied("打开服务")
+            .user_text()
+            .contains("打开服务"));
+        assert!(ToolError::permission_denied("")
+            .user_text()
+            .contains("管理员"));
+        assert_eq!(ToolError::not_found("文件 X").user_text(), "未找到：文件 X");
+        assert_eq!(ToolError::invalid_input("PID").user_text(), "输入不合法：PID");
+        assert_eq!(ToolError::unsupported("ARM64").user_text(), "不支持：ARM64");
+        assert_eq!(ToolError::cancelled().user_text(), "已取消");
     }
 
     #[test]

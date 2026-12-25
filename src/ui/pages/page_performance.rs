@@ -66,7 +66,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 if ui.button("结束选中进程").clicked() {
                     kill_selected(state);
                 }
-                ui.label("每秒采样 · 进程榜每 3 秒刷新 · 离开本页自动停表");
+                if ui.button("清空图表").clicked() {
+                    state.perf_clear_history();
+                }
+                ui.label(format!(
+                    "采样间隔 {} 毫秒（设置中可调）· 进程榜每 3 秒刷新 · 离开本页自动停表",
+                    state.prefs.refresh_interval_ms
+                ));
             });
             ui.add_space(8.0);
 

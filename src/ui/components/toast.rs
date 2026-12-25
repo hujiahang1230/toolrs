@@ -2,7 +2,7 @@
 
 use crate::core::notification::{Notification, NotificationLevel};
 use eframe::egui;
-use egui::{Color32, Frame, Margin, RichText, Stroke, Vec2, Window};
+use egui::{Frame, Margin, RichText, Stroke, Vec2, Window};
 use std::time::{Duration, Instant};
 
 const MAX_VISIBLE: usize = 4;
@@ -27,7 +27,7 @@ impl ToastState {
         self.visible.push((item, Instant::now()));
     }
 
-    pub fn show(&mut self, ctx: &egui::Context) {
+    pub fn show(&mut self, ctx: &egui::Context, palette: &crate::ui::theme::Palette) {
         let now = Instant::now();
         self.visible.retain(|(item, since)| {
             let ttl = match item.level {
@@ -45,10 +45,10 @@ impl ToastState {
         let visible = std::mem::take(&mut self.visible);
         for (idx, (item, _since)) in visible.iter().enumerate() {
             let accent = match item.level {
-                NotificationLevel::Success => Color32::from_rgb(0x10, 0x7C, 0x10),
-                NotificationLevel::Warning => Color32::from_rgb(0x9D, 0x5D, 0x00),
-                NotificationLevel::Error => Color32::from_rgb(0xC4, 0x2B, 0x1C),
-                NotificationLevel::Info => Color32::from_rgb(0x0F, 0x6C, 0xBD),
+                NotificationLevel::Success => palette.success,
+                NotificationLevel::Warning => palette.warning,
+                NotificationLevel::Error => palette.danger,
+                NotificationLevel::Info => palette.info,
             };
             Window::new(format!("toast-{idx}"))
                 .title_bar(false)
