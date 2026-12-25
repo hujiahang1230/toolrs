@@ -16,6 +16,7 @@ pub enum TaskKind {
     Shot,
     Diagnostics,
     Hardware,
+    FileOp,
 }
 
 impl TaskKind {
@@ -31,6 +32,7 @@ impl TaskKind {
             TaskKind::Shot => "截图",
             TaskKind::Diagnostics => "系统诊断",
             TaskKind::Hardware => "硬件信息采集",
+            TaskKind::FileOp => "文件操作",
         }
     }
 
@@ -44,6 +46,7 @@ impl TaskKind {
                 | TaskKind::Duplicate
                 | TaskKind::Shot
                 | TaskKind::Diagnostics
+                | TaskKind::FileOp
         )
     }
 }
@@ -60,6 +63,8 @@ pub enum Outcome {
     Shot(Result<shot::Shot, String>),
     Diagnostics(Vec<DiagnosticItem>),
     Hardware(Vec<HardwareRow>),
+    /// 文件管理器复制/移动/彻底删除完成（Ok 含处理项数摘要）
+    FileOp(Result<String, String>),
     /// 任务兜底失败（工作线程 panic 被 catch_unwind 捕获后由 TaskManager 发送）
     Failed(String),
 }

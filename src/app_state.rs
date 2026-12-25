@@ -10,15 +10,16 @@ use crate::core::settings::UserPreferences;
 use crate::core::task_manager::TaskManager;
 use crate::platform::windows::{clipboard::ClipboardWatcher, elevation};
 use crate::tools::{
-    batchrename, cliphist, disk, dns, du, dup, env, errcode, find, hash, hosts, net, netstat, perf,
-    ping, port, privacy::Pv, ps, reg, shot, shutdown, startup, svc, sysinfo, texttool, unlock,
-    users, whoami,
+    batchrename, cliphist, disk, dns, du, dup, env, errcode, filemgr, find, hash, hosts, net,
+    netstat, perf, ping, port, privacy::Pv, ps, reg, shot, shutdown, startup, svc, sysinfo,
+    texttool, unlock, users, whoami,
 };
 use crate::ui::components::{
     confirm_dialog::ConfirmRequest, input_dialog::InputDialogState, toast::ToastState,
 };
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -462,6 +463,24 @@ pub enum PendingAction {
     StartShutdownWithCancel {
         plan: shutdown::Plan,
     },
+    /// 文件管理器：移入回收站（可恢复）
+    DeleteFiles {
+        paths: Vec<PathBuf>,
+    },
+    /// 文件管理器：彻底删除（经后台任务执行）
+    DeleteFilesPermanent {
+        paths: Vec<PathBuf>,
+    },
+}
+
+/// 文件管理器属性窗口快照（打开时一次性计算，窗口内不再重复扫描）
+#[derive(Debug, Clone)]
+pub struct FmProps {
+    pub name: String,
+    pub path: PathBuf,
+    pub kind_label: String,
+    pub size_label: String,
+    pub modified_label: String,
 }
 
 #[derive(Debug, Clone)]
@@ -564,6 +583,26 @@ pub struct AppState {
     pub hosts_text: String,
     pub env_rows: Vec<(String, String)>,
     pub files_loaded: bool,
+    pub files_tab: usize,
+    // —— 文件管理器（文件页）——
+    pub fm_current: PathBuf,
+    pub fm_back: Vec<PathBuf>,
+    pub fm_forward: Vec<PathBuf>,
+    pub fm_entries: Vec<filemgr::Entry>,
+    pub fm_drives: Vec<filemgr::DriveInfo>,
+    pub fm_selected: Option<PathBuf>,
+    pub fm_query: String,
+    pub fm_sort_key: filemgr::SortKey,
+    pub fm_sort_asc: bool,
+    pub fm_clipboard: Vec<PathBuf>,
+    pub fm_cut: bool,
+    pub fm_renaming: Option<PathBuf>,
+    pub fm_edit_name: String,
+    pub fm_address_edit: bool,
+    pub fm_address_text: String,
+    pub fm_props: Option<FmProps>,
+    pub fm_task: u64,
+    pub fm_initialized: bool,
 
     // —— 启动项 / 已安装 ——
     pub startup_items: Vec<startup::Item>,
@@ -800,6 +839,25 @@ impl AppState {
             hosts_text: String::new(),
             env_rows: Vec::new(),
             files_loaded: false,
+            files_tab: 0,
+            fm_current: filemgr::home_dir(),
+            fm_back: Vec::new(),
+            fm_forward: Vec::new(),
+            fm_entries: Vec::new(),
+            fm_drives: Vec::new(),
+            fm_selected: None,
+            fm_query: String::new(),
+            fm_sort_key: filemgr::SortKey::Name,
+            fm_sort_asc: true,
+            fm_clipboard: Vec::new(),
+            fm_cut: false,
+            fm_renaming: None,
+            fm_edit_name: String::new(),
+            fm_address_edit: false,
+            fm_address_text: String::new(),
+            fm_props: None,
+            fm_task: 0,
+            fm_initialized: false,
 
             startup_items: Vec::new(),
             startup_cat_idx: 0,
@@ -1244,6 +1302,207 @@ impl AppState {
         };
         self.reg_path_text = p.clone();
         self.open_registry(&p);
+    }
+
+    pub fn fm_navigate(&mut self, path: PathBuf) {
+        if self.fm_initialized {
+            if path == self.fm_current {
+                self.fm_refresh();
+                return;
+            }
+            self.fm_back.push(self.fm_current.clone());
+        }
+        self.fm_forward.clear();
+        self.fm_current = path;
+        self.fm_initialized = true;
+        self.fm_selected = None;
+        self.fm_renaming = None;
+        self.fm_address_edit = false;
+        self.fm_refresh();
+    }
+
+    pub fn fm_go_back(&mut self) {
+        if let Some(p) = self.fm_back.pop() {
+            self.fm_forward.push(self.fm_current.clone());
+            self.fm_current = p;
+            self.fm_selected = None;
+            self.fm_refresh();
+        }
+    }
+
+    pub fn fm_go_forward(&mut self) {
+        if let Some(p) = self.fm_forward.pop() {
+            self.fm_back.push(self.fm_current.clone());
+            self.fm_current = p;
+            self.fm_selected = None;
+            self.fm_refresh();
+        }
+    }
+
+    pub fn fm_up(&mut self) {
+        if let Some(parent) = self.fm_current.parent().map(Path::to_path_buf) {
+            self.fm_navigate(parent);
+        }
+    }
+
+    pub fn fm_refresh(&mut self) {
+        match filemgr::list_dir(&self.fm_current) {
+            Ok(mut entries) => {
+                filemgr::sort_entries(&mut entries, self.fm_sort_key, self.fm_sort_asc);
+                self.fm_entries = entries;
+            }
+            Err(e) => {
+                self.fm_entries.clear();
+                self.notify_error(format!("无法打开目录 {}：{e}", self.fm_current.display()));
+            }
+        }
+        let stale = match &self.fm_selected {
+            Some(sel) => !self.fm_entries.iter().any(|e| &e.path == sel),
+            None => false,
+        };
+        if stale {
+            self.fm_selected = None;
+        }
+    }
+
+    pub fn fm_set_sort(&mut self, key: filemgr::SortKey) {
+        if self.fm_sort_key == key {
+            self.fm_sort_asc = !self.fm_sort_asc;
+        } else {
+            self.fm_sort_key = key;
+            self.fm_sort_asc = true;
+        }
+        filemgr::sort_entries(&mut self.fm_entries, self.fm_sort_key, self.fm_sort_asc);
+    }
+
+    /// 新建文件夹（自动命名）并直接进入行内重命名
+    pub fn fm_new_folder(&mut self) {
+        let parent = self.fm_current.clone();
+        let mut name = "新建文件夹".to_string();
+        let mut n = 2;
+        loop {
+            match filemgr::create_folder(&parent, &name) {
+                Ok(path) => {
+                    self.fm_selected = Some(path.clone());
+                    self.fm_renaming = Some(path);
+                    self.fm_edit_name = name;
+                    self.fm_refresh();
+                    return;
+                }
+                Err(_) if parent.join(&name).exists() => {
+                    name = format!("新建文件夹 ({n})");
+                    n += 1;
+                    if n > 100 {
+                        self.notify_error("新建文件夹失败：同名文件夹过多");
+                        return;
+                    }
+                }
+                Err(e) => {
+                    self.notify_error(e);
+                    return;
+                }
+            }
+        }
+    }
+
+    pub fn fm_start_transfer(&mut self, srcs: Vec<PathBuf>, dest: PathBuf, cut: bool) {
+        if srcs.is_empty() {
+            return;
+        }
+        let name = if cut { "移动文件" } else { "复制文件" };
+        let tasks = self.tasks.clone();
+        let id = tasks.start(name, TaskKind::FileOp, move |cancel, tx| {
+            let r = filemgr::copy_entries(&srcs, &dest, cut, &cancel, &mut |done, total| {
+                let pct = if total > 0 {
+                    (done as f32 / total as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                tx.report("正在处理文件…", Some(pct));
+            });
+            let msg = r.map(|n| {
+                if cut {
+                    format!("移动完成，共处理 {n} 项")
+                } else {
+                    format!("复制完成，共处理 {n} 项")
+                }
+            });
+            tx.finish(Outcome::FileOp(msg));
+        });
+        if self.begin_task(id, name) {
+            self.fm_task = id;
+        }
+    }
+
+    pub fn fm_start_delete_permanent(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let tasks = self.tasks.clone();
+        let id = tasks.start("彻底删除文件", TaskKind::FileOp, move |cancel, tx| {
+            let r = filemgr::delete_permanent(&paths, &cancel, &mut |done, total| {
+                let pct = if total > 0 {
+                    (done as f32 / total as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                tx.report("正在删除文件…", Some(pct));
+            });
+            tx.finish(Outcome::FileOp(r.map(|n| format!("已彻底删除 {n} 项"))));
+        });
+        if self.begin_task(id, "彻底删除") {
+            self.fm_task = id;
+        }
+    }
+
+    pub fn fm_request_delete_bin(&mut self, paths: Vec<PathBuf>) {
+        let count = paths.len();
+        let detail = paths
+            .iter()
+            .take(5)
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let more = if count > 5 {
+            format!("\n……等共 {count} 项")
+        } else {
+            String::new()
+        };
+        self.request_confirm(
+            OperationRequest::new(
+                "移入回收站",
+                format!("将 {count} 项移动到回收站？（可从回收站还原）"),
+                OperationRisk::Reversible,
+                false,
+            ),
+            format!("{detail}{more}"),
+            PendingAction::DeleteFiles { paths },
+        );
+    }
+
+    pub fn fm_request_delete_permanent(&mut self, paths: Vec<PathBuf>) {
+        let count = paths.len();
+        let detail = paths
+            .iter()
+            .take(5)
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let more = if count > 5 {
+            format!("\n……等共 {count} 项")
+        } else {
+            String::new()
+        };
+        self.request_confirm(
+            OperationRequest::new(
+                "彻底删除",
+                format!("将 {count} 项永久删除？此操作不可恢复！"),
+                OperationRisk::Destructive,
+                false,
+            ),
+            format!("{detail}{more}"),
+            PendingAction::DeleteFilesPermanent { paths },
+        );
     }
 
     pub fn refresh_files_page(&mut self) {
@@ -1757,6 +2016,22 @@ impl AppState {
                     }
                 }
             }
+            Outcome::FileOp(res) => {
+                if task_id != self.fm_task {
+                    return;
+                }
+                self.fm_task = 0;
+                match res {
+                    Ok(m) => {
+                        self.notify_success(m);
+                        self.fm_refresh();
+                    }
+                    Err(e) => {
+                        self.notify_error(e);
+                        self.fm_refresh();
+                    }
+                }
+            }
             Outcome::Du(res) => {
                 if task_id != self.du_task {
                     return;
@@ -2229,6 +2504,22 @@ impl AppState {
             }
             PendingAction::UndoRename { entry } => {
                 self.execute_undo_rename(entry);
+            }
+            PendingAction::DeleteFiles { paths } => {
+                let strs: Vec<String> = paths
+                    .iter()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                match crate::platform::windows::dialogs::recycle_files(&strs) {
+                    Ok(()) => {
+                        self.notify_success(format!("已将 {} 项移入回收站", strs.len()));
+                        self.fm_refresh();
+                    }
+                    Err(e) => self.notify_error(e),
+                }
+            }
+            PendingAction::DeleteFilesPermanent { paths } => {
+                self.fm_start_delete_permanent(paths);
             }
             PendingAction::DeleteDuplicates { paths } => {
                 self.delete_duplicates_direct(paths);

@@ -179,6 +179,11 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
         },
         Outcome::Diagnostics(_) => (TaskState::Succeeded, "诊断完成".into()),
         Outcome::Hardware(_) => (TaskState::Succeeded, "采集完成".into()),
+        Outcome::FileOp(res) => match res {
+            Ok(m) => (TaskState::Succeeded, m.clone()),
+            Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
+            Err(e) => (TaskState::Failed, e.clone()),
+        },
         Outcome::Failed(msg) => (TaskState::Failed, msg.clone()),
     }
 }
