@@ -69,12 +69,12 @@ hosts 预览、环境变量列表，**没有目录浏览能力**。可复用资�
 | 事项 | 本期处理 | 后续方向 |
 |---|---|---|
 | 系统级外壳集成（预览/缩略图/COM 命名空间） | 不做；「在资源管理器中定位」按钮交还系统处理 | 终身不做（超出应用职责） |
-| 文件图标 | 用类型徽章（📁/扩展名）代替 | SHGetFileInfoW→HICON→贴图，需真机验证渲染 |
+| 文件图标 | SHGetFileInfoW 提取系统小图标并按扩展名缓存为纹理（失败回退 📁/📄） | 真机验证渲染效果 |
 | 多选（Ctrl/Shift） | 单选 + 内部剪贴板 | 多选集合与批量确认 |
 | 递归搜索 | 当前目录名称过滤 | 复用「文件搜索」页或任务化全盘搜索 |
 | 长路径（>260） | 依赖 OS/应用清单兼容，错误如实提示 | `\\?\` 前缀策略（注意与显示路径换算） |
 | 大文件 SHA-256 右键项 | 不在右键菜单（避免 UI 线程阻塞） | 任务化哈希（新增 Outcome） |
-| 已知文件夹重定向（OneDrive） | %USERPROFILE% 约定布局 | SHGetKnownFolderPath（GUID 常量需逐一核对） |
+| 已知文件夹重定向（OneDrive） | SHGetKnownFolderPath 优先（官方 FOLDERID 真值），失败回退 %USERPROFILE% 布局 | — |
 
 ## 5. 验证
 
@@ -90,3 +90,7 @@ hosts 预览、环境变量列表，**没有目录浏览能力**。可复用资�
   （`TaskKind::FmSearch`，结果上限 5000，搜索模式下名称列附父路径，
   双击文件夹进入该目录）；右键「计算 SHA-256 并复制」（`TaskKind::FileHash`
   异步任务，完成回填文件工具页结果并写入剪贴板）。
+- **第三轮**：系统文件图标（`platform/windows/icons.rs`：SHGetFileInfoW→HICON→
+  GetDIBits 转 RGBA，按扩展名/目录缓存为 egui 纹理，失败回退徽章）；
+  快速访问改走 SHGetKnownFolderPath（含官方 FOLDERID 真值，自动适应
+  OneDrive 重定向，失败回退 %USERPROFILE% 布局）。

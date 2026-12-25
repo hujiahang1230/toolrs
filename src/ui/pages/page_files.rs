@@ -496,6 +496,18 @@ fn show_props(ui: &mut Ui, props: &FmProps) -> bool {
     close
 }
 
+/// 图标缓存键：目录统一一把，文件按扩展名（小写），无扩展名归 "file"。
+fn icon_key(e: &filemgr::Entry) -> String {
+    if e.is_dir {
+        return "dir".to_string();
+    }
+    e.path
+        .extension()
+        .map(|x| x.to_string_lossy().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "file".to_string())
+}
+
 fn file_table(ui: &mut Ui, state: &mut AppState) {
     let q = state.fm_query.trim().to_lowercase();
     let searching = state.fm_search_results.is_some();
@@ -516,6 +528,39 @@ fn file_table(ui: &mut Ui, state: &mut AppState) {
     let renaming = state.fm_renaming.clone();
     let mut edit_name = std::mem::take(&mut state.fm_edit_name);
     let mut act = FmAct::None;
+
+    // 图标缓存预填充：按扩展名/目录提取系统图标并建纹理（失败不缓存，回退徽章）
+    let icons = {
+        let ctx = ui.ctx().clone();
+        for e in &rows {
+            let key = icon_key(e);
+            if !state.fm_icons.contains_key(&key) && !state.fm_icon_fail.contains(&key) {
+                let made = (|| {
+                    let (w, h, rgba) =
+                        crate::platform::windows::icons::small_icon_rgba(&e.path, e.is_dir)?;
+                    if w == 0 || h == 0 || rgba.len() != (w as usize) * (h as usize) * 4 {
+                        return None;
+                    }
+                    let img =
+                        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+                    Some(ctx.load_texture(
+                        format!("fm-icon-{key}"),
+                        img,
+                        egui::TextureOptions::NEAREST,
+                    ))
+                })();
+                match made {
+                    Some(tex) => {
+                        state.fm_icons.insert(key, tex);
+                    }
+                    None => {
+                        state.fm_icon_fail.insert(key);
+                    }
+                }
+            }
+        }
+        state.fm_icons.clone()
+    };
 
     let mut builder = TableBuilder::new(ui)
         .id_salt("filemgr_table")
@@ -577,7 +622,19 @@ fn file_table(ui: &mut Ui, state: &mut AppState) {
                             }
                         } else {
                             ui.horizontal(|ui| {
-                                ui.label(if e.is_dir { "📁" } else { "📄" });
+                                match icons.get(&icon_key(e)) {
+                                    Some(tex) => {
+                                        ui.add(egui::Image::from_texture(
+                                            egui::load::SizedTexture::new(
+                                                tex.id(),
+                                                egui::vec2(16.0, 16.0),
+                                            ),
+                                        ));
+                                    }
+                                    None => {
+                                        ui.label(if e.is_dir { "📁" } else { "📄" });
+                                    }
+                                }
                                 let name_text = if searching {
                                     format!(
                                         "{}  ({})",
