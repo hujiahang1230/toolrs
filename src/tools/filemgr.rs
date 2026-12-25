@@ -57,6 +57,21 @@ pub struct DriveInfo {
     pub root: PathBuf,
     pub label: String,
     pub kind: DriveKind,
+    /// 总容量/可用容量；网络驱动器或 API 失败时为 None。
+    pub total_bytes: Option<u64>,
+    pub free_bytes: Option<u64>,
+}
+
+impl DriveInfo {
+    /// 已用比例，用于资源管理器风格的驱动器容量条。
+    pub fn used_fraction(&self) -> Option<f32> {
+        match (self.total_bytes, self.free_bytes) {
+            (Some(total), Some(free)) if total > 0 => {
+                Some((total.saturating_sub(free) as f32 / total as f32).clamp(0.0, 1.0))
+            }
+            _ => None,
+        }
+    }
 }
 
 fn io_err(ctx: &str, e: &std::io::Error) -> String {
@@ -384,10 +399,24 @@ pub fn drives() -> Vec<DriveInfo> {
                 } else {
                     String::new()
                 };
+                let (mut total_bytes, mut free_bytes) = (0u64, 0u64);
+                let space_ok = ffi::GetDiskFreeSpaceExW(
+                    root_w.as_ptr(),
+                    std::ptr::null_mut(),
+                    &mut total_bytes,
+                    &mut free_bytes,
+                );
+                let (total_bytes, free_bytes) = if space_ok != 0 && total_bytes > 0 {
+                    (Some(total_bytes), Some(free_bytes))
+                } else {
+                    (None, None)
+                };
                 out.push(DriveInfo {
                     root: PathBuf::from(root),
                     label,
                     kind,
+                    total_bytes,
+                    free_bytes,
                 });
             } else {
                 start = i + 1;
@@ -1019,6 +1048,23 @@ mod tests {
         assert!(names.contains(&"Top.TXT") && names.contains(&"inner.txt"));
         assert!(search_recursive(&root, "  ", &cancel, &mut |_| {}).is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn drive_used_fraction_handles_unknown_and_bounds() {
+        let mut drive = DriveInfo {
+            root: PathBuf::from(r"C:\"),
+            label: String::new(),
+            kind: DriveKind::Fixed,
+            total_bytes: None,
+            free_bytes: None,
+        };
+        assert_eq!(drive.used_fraction(), None);
+        drive.total_bytes = Some(100);
+        drive.free_bytes = Some(25);
+        assert_eq!(drive.used_fraction(), Some(0.75));
+        drive.free_bytes = Some(125);
+        assert_eq!(drive.used_fraction(), Some(0.0));
     }
 
     #[test]
