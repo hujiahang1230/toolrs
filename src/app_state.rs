@@ -4,6 +4,7 @@
 use crate::core::events::{
     ClipboardEvent, OperationRequest, OperationRisk, Outcome, TaskEvent, TaskKind,
 };
+use crate::core::logging;
 use crate::core::notification::NotificationCenter;
 use crate::core::settings::UserPreferences;
 use crate::core::task_manager::TaskManager;
@@ -21,6 +22,38 @@ use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// 全局搜索匹配（plan-2 §9）：按相关性排序（标签精确 > 前缀 > 包含 > 分组 > 关键词），
+/// 同级保持 PageId::ALL 顺序。空查询返回全部页面。
+pub fn match_pages(query: &str) -> Vec<PageId> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return PageId::ALL.to_vec();
+    }
+    let mut scored: Vec<(u8, usize, PageId)> = PageId::ALL
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            let label = p.label().to_lowercase();
+            let rank = if label == q {
+                0
+            } else if label.starts_with(&q) {
+                1
+            } else if label.contains(&q) {
+                2
+            } else if p.group().to_lowercase().contains(&q) {
+                3
+            } else if p.keywords().contains(&q) {
+                4
+            } else {
+                return None;
+            };
+            Some((rank, i, *p))
+        })
+        .collect();
+    scored.sort_by_key(|(rank, i, _)| (*rank, *i));
+    scored.into_iter().map(|(_, _, p)| p).collect()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PageId {
@@ -103,6 +136,78 @@ impl PageId {
 
     pub fn group(self) -> &'static str {
         self.meta().group
+    }
+
+    /// 稳定键（偏好持久化用，见 settings.recent_pages/favorite_pages）
+    pub fn key(self) -> &'static str {
+        match self {
+            PageId::Dashboard => "dashboard",
+            PageId::System => "system",
+            PageId::Hardware => "hardware",
+            PageId::Diagnostics => "diagnostics",
+            PageId::Performance => "performance",
+            PageId::Processes => "processes",
+            PageId::Services => "services",
+            PageId::Network => "network",
+            PageId::NetworkTools => "network_tools",
+            PageId::Files => "files",
+            PageId::FileSearch => "file_search",
+            PageId::DiskUsage => "disk_usage",
+            PageId::Duplicates => "duplicates",
+            PageId::FileUnlock => "file_unlock",
+            PageId::BatchRename => "batch_rename",
+            PageId::Screenshot => "screenshot",
+            PageId::Registry => "registry",
+            PageId::Startup => "startup",
+            PageId::InstalledApps => "installed_apps",
+            PageId::Users => "users",
+            PageId::HostsRules => "hosts_rules",
+            PageId::Privacy => "privacy",
+            PageId::Clipboard => "clipboard",
+            PageId::Shutdown => "shutdown",
+            PageId::ErrorCode => "error_code",
+            PageId::TextTool => "text_tool",
+            PageId::Help => "help",
+            PageId::Settings => "settings",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<PageId> {
+        PageId::ALL.into_iter().find(|p| p.key() == key)
+    }
+
+    /// 搜索关键词（全局搜索用；小写 ascii + 中文同义词，与 label/group 一起匹配）
+    pub fn keywords(self) -> &'static str {
+        match self {
+            PageId::Dashboard => "home 总览 首页",
+            PageId::System => "system 系统信息 操作系统",
+            PageId::Hardware => "hardware 硬件 设备",
+            PageId::Diagnostics => "diagnostics 诊断 健康 检查",
+            PageId::Performance => "performance monitor cpu 性能 监控 实时",
+            PageId::Processes => "process task manager 进程 任务管理器",
+            PageId::Services => "service 服务",
+            PageId::Network => "network 网络 网卡 连接",
+            PageId::NetworkTools => "ping dns 网络工具 探测",
+            PageId::Files => "hash hosts 环境变量 文件工具",
+            PageId::FileSearch => "find search 文件搜索 查找",
+            PageId::DiskUsage => "disk du 空间 占用 磁盘分析",
+            PageId::Duplicates => "duplicate dup 重复文件",
+            PageId::FileUnlock => "unlock 文件解锁 占用",
+            PageId::BatchRename => "rename batch 改名 重命名",
+            PageId::Screenshot => "screenshot shot 截图",
+            PageId::Registry => "registry regedit 注册表",
+            PageId::Startup => "startup 启动项 开机",
+            PageId::InstalledApps => "installed apps 软件 卸载 程序",
+            PageId::Users => "user users 用户 账户 组",
+            PageId::HostsRules => "hosts 规则",
+            PageId::Privacy => "privacy 清理 隐私",
+            PageId::Clipboard => "clipboard 剪贴板 历史",
+            PageId::Shutdown => "shutdown 定时 关机 重启",
+            PageId::ErrorCode => "error code 错误代码",
+            PageId::TextTool => "text 文本工具",
+            PageId::Help => "help 帮助 关于",
+            PageId::Settings => "settings prefs 设置 偏好",
+        }
     }
 
     pub fn meta(self) -> PageMeta {
@@ -376,6 +481,14 @@ pub struct AppState {
     pub current_page: PageId,
     pub sidebar_collapsed: bool,
     pub status_message: String,
+    /// 最近使用（最近在前，上限 6）与收藏页面；初始值来自偏好持久化
+    pub recent_pages: Vec<PageId>,
+    pub favorite_pages: Vec<PageId>,
+    /// 全局命令面板（Ctrl+K）与任务中心窗口开关
+    pub show_command_palette: bool,
+    pub command_query: String,
+    pub command_focus_pending: bool,
+    pub show_task_center: bool,
 
     pub clipboard_rx: Option<Receiver<ClipboardEvent>>,
     pub clipboard_watcher: Option<ClipboardWatcher>,
@@ -599,6 +712,8 @@ impl AppState {
         let mut prefs = prefs;
         prefs.normalized();
         let sidebar_collapsed = prefs.sidebar_collapsed;
+        let recent_keys = prefs.recent_pages.clone();
+        let favorite_keys = prefs.favorite_pages.clone();
         Self {
             prefs,
             prefs_dirty: false,
@@ -608,6 +723,18 @@ impl AppState {
             current_page: PageId::Dashboard,
             sidebar_collapsed,
             status_message: "就绪".into(),
+            recent_pages: recent_keys
+                .iter()
+                .filter_map(|k| PageId::from_key(k))
+                .collect(),
+            favorite_pages: favorite_keys
+                .iter()
+                .filter_map(|k| PageId::from_key(k))
+                .collect(),
+            show_command_palette: false,
+            command_query: String::new(),
+            command_focus_pending: false,
+            show_task_center: false,
             clipboard_rx: None,
             clipboard_watcher: None,
             clip_dirty: false,
@@ -911,6 +1038,54 @@ impl AppState {
             self.set_status(format!("{what}已启动…"));
             true
         }
+    }
+
+    /// 统一导航入口：切换页面并记录到“最近使用”
+    pub fn navigate_to(&mut self, page: PageId) {
+        self.current_page = page;
+        self.record_recent(page);
+    }
+
+    /// 记录最近使用（去重、最近在前、上限 6；变更后同步偏好键）
+    pub fn record_recent(&mut self, page: PageId) {
+        let before: Vec<PageId> = self.recent_pages.clone();
+        self.recent_pages.retain(|p| *p != page);
+        self.recent_pages.insert(0, page);
+        self.recent_pages.truncate(6);
+        if self.recent_pages != before {
+            self.prefs.recent_pages = self
+                .recent_pages
+                .iter()
+                .map(|p| p.key().to_string())
+                .collect();
+            self.prefs_dirty = true;
+        }
+    }
+
+    pub fn clear_recent(&mut self) {
+        if !self.recent_pages.is_empty() {
+            self.recent_pages.clear();
+            self.prefs.recent_pages.clear();
+            self.prefs_dirty = true;
+        }
+    }
+
+    pub fn is_favorite(&self, page: PageId) -> bool {
+        self.favorite_pages.contains(&page)
+    }
+
+    pub fn toggle_favorite(&mut self, page: PageId) {
+        if let Some(pos) = self.favorite_pages.iter().position(|p| *p == page) {
+            self.favorite_pages.remove(pos);
+        } else {
+            self.favorite_pages.push(page);
+        }
+        self.prefs.favorite_pages = self
+            .favorite_pages
+            .iter()
+            .map(|p| p.key().to_string())
+            .collect();
+        self.prefs_dirty = true;
     }
 
     pub fn cancel_task(&mut self, task_id: u64) {
@@ -1474,6 +1649,11 @@ impl AppState {
         }
     }
 
+    /// 清空性能图表历史（下一采样点重新开始累积）
+    pub fn perf_clear_history(&mut self) {
+        self.perf_collector.history.clear();
+    }
+
     pub fn perf_history_points(&self) -> Vec<perf::Sample> {
         self.perf_collector.history.iter().copied().collect()
     }
@@ -1842,8 +2022,29 @@ impl AppState {
                     self.notify_error("不能结束系统进程（PID 0）");
                     return;
                 }
+                // PID 复用防护（plan-2 §7.3）：执行前按当前进程表复核名称仍一致
+                let snapshot = ps::snapshot_processes();
+                match snapshot.iter().find(|p| p.pid == pid) {
+                    Some(p) if p.name.eq_ignore_ascii_case(&name) => {}
+                    Some(p) => {
+                        logging::warn(&format!(
+                            "结束进程已取消：PID {pid} 当前为 {}，与确认时的 {name} 不一致（疑似 PID 复用）",
+                            p.name
+                        ));
+                        self.notify_error(format!(
+                            "进程已变化（当前为 {}），已取消结束 PID {pid}",
+                            p.name
+                        ));
+                        return;
+                    }
+                    None => {
+                        self.notify_error(format!("进程 {name}（PID {pid}）已不存在，无需结束"));
+                        return;
+                    }
+                }
                 match ps::kill(pid) {
                     Ok(()) => {
+                        logging::info(&format!("结束进程成功：{name}（PID {pid}）"));
                         self.notify_success(format!("已结束 {name}（PID {pid}）"));
                         match source {
                             PageId::Processes => self.refresh_processes(),
@@ -1854,7 +2055,10 @@ impl AppState {
                             _ => {}
                         }
                     }
-                    Err(e) => self.notify_error(format!("结束进程失败：{e}")),
+                    Err(e) => {
+                        logging::warn(&format!("结束进程失败：{name}（PID {pid}）：{e}"));
+                        self.notify_error(format!("结束进程失败：{e}"))
+                    }
                 }
             }
             PendingAction::StopService { name } => match svc::stop(&name) {
@@ -2011,6 +2215,8 @@ impl AppState {
             PendingAction::ResetPreferences => {
                 self.prefs = UserPreferences::default();
                 self.sidebar_collapsed = false;
+                self.recent_pages.clear();
+                self.favorite_pages.clear();
                 if self.clipboard_watcher.is_some() {
                     self.set_clipboard_listening(true);
                 }
@@ -2486,6 +2692,47 @@ mod tests {
         assert_eq!(s.ping_host, "127.0.0.1");
         assert_eq!(s.errcode_input, "0x80070005");
         assert!(!s.is_elevated() || s.is_elevated());
+    }
+
+    #[test]
+    fn page_keys_roundtrip_unique() {
+        let mut keys: Vec<&str> = PageId::ALL.iter().map(|p| p.key()).collect();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), PageId::ALL.len());
+        for p in PageId::ALL {
+            assert_eq!(PageId::from_key(p.key()), Some(p));
+        }
+        assert_eq!(PageId::from_key("不存在"), None);
+    }
+
+    #[test]
+    fn match_pages_ranks_label_first() {
+        let m = match_pages("进程");
+        assert_eq!(m.first(), Some(&PageId::Processes));
+        let m2 = match_pages("ping");
+        assert!(m2.contains(&PageId::NetworkTools));
+        assert_eq!(match_pages("").len(), PageId::ALL.len());
+        assert!(match_pages("zzz不存在zzz").is_empty());
+    }
+
+    #[test]
+    fn recent_and_favorites_sync_prefs() {
+        let mut s = AppState::new(UserPreferences::default());
+        s.navigate_to(PageId::Processes);
+        s.navigate_to(PageId::Settings);
+        s.navigate_to(PageId::Processes);
+        assert_eq!(s.recent_pages.first(), Some(&PageId::Processes));
+        assert_eq!(
+            s.prefs.recent_pages.first().map(|x| x.as_str()),
+            Some("processes")
+        );
+        s.toggle_favorite(PageId::Registry);
+        assert!(s.is_favorite(PageId::Registry));
+        assert_eq!(s.prefs.favorite_pages, vec!["registry".to_string()]);
+        s.clear_recent();
+        assert!(s.recent_pages.is_empty());
+        assert!(s.prefs_dirty);
     }
 
     #[test]

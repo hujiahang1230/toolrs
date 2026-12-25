@@ -1,4 +1,5 @@
-//! 左侧导航：分组（总览/系统/进程与服务/网络/文件/系统配置/工具/帮助与设置）+ 展开/收起。
+//! 左侧导航：收藏 / 最近使用 + 分组导航 + 展开/收起（plan-2 §3.3/§9）。
+//! 收藏与最近使用持久化在偏好中（settings.recent_pages/favorite_pages）。
 
 use crate::app_state::{AppState, PageId};
 use eframe::egui::{self, Button, RichText, Ui};
@@ -28,42 +29,97 @@ pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                if !collapsed {
+                    if !state.favorite_pages.is_empty() {
+                        section_title(ui, "收藏");
+                        for page in state.favorite_pages.clone() {
+                            nav_item(ui, state, page, false);
+                        }
+                        ui.add_space(6.0);
+                    }
+                    if !state.recent_pages.is_empty() {
+                        section_title(ui, "最近使用");
+                        for page in state.recent_pages.clone() {
+                            nav_item(ui, state, page, false);
+                        }
+                        ui.add_space(6.0);
+                    }
+                }
                 let mut last_group = "";
                 for page in PageId::ALL {
                     let group = page.group();
                     if group != last_group {
                         last_group = group;
                         if !collapsed {
-                            ui.label(RichText::new(group).small().strong());
-                            ui.add_space(2.0);
+                            section_title(ui, group);
                         } else {
                             ui.separator();
                         }
                     }
-                    let selected = state.current_page == page;
-                    let label = if collapsed {
-                        page.icon().to_string()
-                    } else {
-                        format!("{}  {}", page.icon(), page.label())
-                    };
-                    let mut btn = Button::new(RichText::new(label).strong().size(if collapsed {
-                        17.0
-                    } else {
-                        14.0
-                    }));
-                    if selected {
-                        btn = btn.fill(ui.visuals().selection.bg_fill);
-                    }
-                    let resp = ui.add_sized([ui.available_width(), 30.0], btn);
-                    if collapsed {
-                        // 悬停提示页面名
-                        resp.clone().on_hover_text(page.label());
-                    }
-                    if resp.clicked() {
-                        state.current_page = page;
-                    }
-                    ui.add_space(1.0);
+                    nav_item(ui, state, page, collapsed);
                 }
             });
     });
+}
+
+fn section_title(ui: &mut Ui, text: &str) {
+    ui.label(
+        RichText::new(text)
+            .small()
+            .strong()
+            .color(ui.visuals().weak_text_color.unwrap_or(egui::Color32::GRAY)),
+    );
+    ui.add_space(2.0);
+}
+
+fn nav_item(ui: &mut Ui, state: &mut AppState, page: PageId, collapsed: bool) {
+    let selected = state.current_page == page;
+    if collapsed {
+        let mut btn = Button::new(RichText::new(page.icon()).strong().size(17.0));
+        if selected {
+            btn = btn.fill(ui.visuals().selection.bg_fill);
+        }
+        let resp = ui.add_sized([ui.available_width(), 30.0], btn);
+        resp.clone().on_hover_text(page.label());
+        if resp.clicked() {
+            state.navigate_to(page);
+        }
+    } else {
+        let mut btn = Button::new(
+            RichText::new(format!("{}  {}", page.icon(), page.label()))
+                .strong()
+                .size(14.0),
+        );
+        if selected {
+            btn = btn.fill(ui.visuals().selection.bg_fill);
+        }
+        let row_w = ui.available_width();
+        let mut clicked = false;
+        let mut toggle_fav = false;
+        ui.horizontal(|ui| {
+            let resp = ui.add_sized([(row_w - 30.0).max(40.0), 30.0], btn);
+            if resp.clicked() {
+                clicked = true;
+            }
+            let star = if state.is_favorite(page) {
+                "★"
+            } else {
+                "☆"
+            };
+            if ui
+                .small_button(star)
+                .on_hover_text("收藏/取消收藏")
+                .clicked()
+            {
+                toggle_fav = true;
+            }
+        });
+        if clicked {
+            state.navigate_to(page);
+        }
+        if toggle_fav {
+            state.toggle_favorite(page);
+        }
+    }
+    ui.add_space(1.0);
 }

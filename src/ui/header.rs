@@ -33,8 +33,12 @@ pub fn show_header(ui: &mut Ui, state: &mut AppState) {
                     ui.selectable_value(&mut state.prefs.theme, ThemeMode::Dark, "深色");
                     ui.selectable_value(&mut state.prefs.theme, ThemeMode::System, "跟随系统");
                 });
-            if ui.small_button("⌕").clicked() {
-                state.current_page = crate::app_state::PageId::FileSearch;
+            if ui.button(format!("任务 ({})", state.tasks.running_count())).clicked() {
+                state.show_task_center = !state.show_task_center;
+            }
+            if ui.button("全局搜索 (Ctrl+K)").clicked() {
+                state.show_command_palette = true;
+                state.command_focus_pending = true;
             }
         });
     });

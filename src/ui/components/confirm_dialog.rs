@@ -15,14 +15,13 @@ pub enum ConfirmAction {
     Cancel,
 }
 
-pub fn show_confirm_dialog(ctx: &egui::Context, req: &ConfirmRequest) -> Option<ConfirmAction> {
+pub fn show_confirm_dialog(
+    ctx: &egui::Context,
+    req: &ConfirmRequest,
+    palette: &crate::ui::theme::Palette,
+) -> Option<ConfirmAction> {
     let mut action: Option<ConfirmAction> = None;
-    let risk_text = match req.request.risk {
-        crate::core::events::OperationRisk::Destructive => "破坏性操作",
-        crate::core::events::OperationRisk::SystemCritical => "系统关键操作",
-        crate::core::events::OperationRisk::Reversible => "可逆操作",
-        crate::core::events::OperationRisk::ReadOnly => "只读操作",
-    };
+    let risk = req.request.risk;
     Window::new("请确认")
         .collapsible(false)
         .resizable(false)
@@ -33,7 +32,28 @@ pub fn show_confirm_dialog(ctx: &egui::Context, req: &ConfirmRequest) -> Option<
             ui.label(RichText::new(&req.request.title).strong().size(16.0));
             ui.add_space(4.0);
             ui.label(format!("影响说明：{}", req.request.description));
-            ui.label(format!("风险级别：{risk_text}"));
+            ui.horizontal(|ui| {
+                ui.label("风险级别：");
+                let (kind, text) = match risk {
+                    crate::core::events::OperationRisk::ReadOnly => (
+                        crate::ui::components::status_badge::BadgeKind::Info,
+                        format!("L0 · {}", risk.label()),
+                    ),
+                    crate::core::events::OperationRisk::Reversible => (
+                        crate::ui::components::status_badge::BadgeKind::Success,
+                        format!("L1 · {}", risk.label()),
+                    ),
+                    crate::core::events::OperationRisk::Destructive => (
+                        crate::ui::components::status_badge::BadgeKind::Warning,
+                        format!("L2 · {}", risk.label()),
+                    ),
+                    crate::core::events::OperationRisk::SystemCritical => (
+                        crate::ui::components::status_badge::BadgeKind::Danger,
+                        format!("L3 · {}", risk.label()),
+                    ),
+                };
+                crate::ui::components::status_badge::status_badge(ui, palette, kind, &text);
+            });
             if !req.detail.is_empty() {
                 ui.add_space(4.0);
                 ui.label(&req.detail);
@@ -50,8 +70,13 @@ pub fn show_confirm_dialog(ctx: &egui::Context, req: &ConfirmRequest) -> Option<
                 {
                     action = Some(ConfirmAction::Cancel);
                 }
+                let fill = if risk.needs_strong_confirm() {
+                    palette.danger
+                } else {
+                    palette.accent
+                };
                 let confirm_btn = Button::new(RichText::new("确认").color(egui::Color32::WHITE))
-                    .fill(egui::Color32::from_rgb(0xC4, 0x2B, 0x1C))
+                    .fill(fill)
                     .min_size(Vec2::new(96.0, 0.0));
                 if ui.add(confirm_btn).clicked() {
                     action = Some(ConfirmAction::Confirm);

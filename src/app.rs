@@ -89,6 +89,8 @@ impl ToolApp {
             return true;
         }
         self.state.tasks.running_count() > 0
+            || self.state.show_task_center
+            || self.state.show_command_palette
     }
 
     fn cleanup(&mut self) {
@@ -124,7 +126,7 @@ impl eframe::App for ToolApp {
         // 确认对话框
         if self.state.confirm.is_some() {
             let req = self.state.confirm.clone().unwrap();
-            match show_confirm_dialog(&ctx, &req) {
+            match show_confirm_dialog(&ctx, &req, &palette) {
                 Some(ConfirmAction::Confirm) => {
                     self.state.confirm = None;
                     self.state.execute_pending();
@@ -149,8 +151,22 @@ impl eframe::App for ToolApp {
             }
         }
 
+        // 全局搜索（Ctrl+K）与任务中心
+        if ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::K)) {
+            self.state.show_command_palette = !self.state.show_command_palette;
+            if self.state.show_command_palette {
+                self.state.command_focus_pending = true;
+            }
+        }
+        crate::ui::components::command_palette::show_command_palette(
+            &ctx,
+            &mut self.state,
+            &palette,
+        );
+        crate::ui::components::task_center::show_task_center(&ctx, &mut self.state, &palette);
+
         // Toast
-        self.state.toast.show(&ctx);
+        self.state.toast.show(&ctx, &palette);
 
         // 退出确认：有未保存偏好或运行中任务/性能采样/定时关机时询问
         if self.show_exit_confirm {

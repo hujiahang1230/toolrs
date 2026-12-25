@@ -15,6 +15,19 @@ pub const FOOTER_H: f32 = 28.0;
 pub const PAGE_MARGIN: f32 = 24.0;
 pub const CARD_PADDING: f32 = 16.0;
 pub const CARD_RADIUS: u8 = 10;
+/// 间距 Token（plan-2 §3.5）：1 图标与文字 / 2 小控件内 / 3 表单项 / 4 卡片内 / 5 区块间 / 6 页面级
+pub const SPACE_1: f32 = 4.0;
+pub const SPACE_2: f32 = 8.0;
+pub const SPACE_3: f32 = 12.0;
+pub const SPACE_4: f32 = 16.0;
+pub const SPACE_5: f32 = 20.0;
+pub const SPACE_6: f32 = 24.0;
+/// 圆角 Token：小（按钮/输入/徽标）/ 中（卡片）/ 大（窗口/弹窗）
+pub const RADIUS_SMALL: u8 = 6;
+pub const RADIUS_MEDIUM: u8 = 10;
+pub const RADIUS_LARGE: u8 = 14;
+/// 通用控件高度（导航项、工具栏按钮）
+pub const CONTROL_H: f32 = 30.0;
 
 pub struct Palette {
     pub accent: Color32,
@@ -27,7 +40,11 @@ pub struct Palette {
     pub danger: Color32,
     pub success: Color32,
     pub warning: Color32,
+    /// 信息提示语义色（plan-2 §3.4 info）
+    pub info: Color32,
     pub overlay_bg: Color32,
+    /// 弹窗/浮层底色（与 overlay_bg 同源，语义上对应 Token 表 bg_elevated）
+    pub bg_elevated: Color32,
 }
 
 impl Palette {
@@ -43,7 +60,9 @@ impl Palette {
             danger: Color32::from_rgb(0xC4, 0x2B, 0x1C),
             success: Color32::from_rgb(0x10, 0x7C, 0x10),
             warning: Color32::from_rgb(0x9D, 0x5D, 0x00),
+            info: Color32::from_rgb(0x0F, 0x6C, 0xBD),
             overlay_bg: Color32::WHITE,
+            bg_elevated: Color32::WHITE,
         }
     }
 
@@ -59,7 +78,9 @@ impl Palette {
             danger: Color32::from_rgb(0xE8, 0x8B, 0x7D),
             success: Color32::from_rgb(0x9E, 0xC6, 0x9E),
             warning: Color32::from_rgb(0xF2, 0xCB, 0x6E),
+            info: Color32::from_rgb(0x7A, 0xC7, 0xFF),
             overlay_bg: Color32::from_rgb(0x38, 0x38, 0x38),
+            bg_elevated: Color32::from_rgb(0x38, 0x38, 0x38),
         }
     }
 
@@ -88,8 +109,8 @@ pub fn visuals_for(p: &Palette, dark: bool) -> egui::Visuals {
     v.hyperlink_color = p.accent;
     v.warn_fg_color = p.warning;
     v.error_fg_color = p.danger;
-    v.window_corner_radius = CornerRadius::same(10);
-    v.menu_corner_radius = CornerRadius::same(10);
+    v.window_corner_radius = CornerRadius::same(RADIUS_LARGE);
+    v.menu_corner_radius = CornerRadius::same(RADIUS_LARGE);
     v.window_stroke = Stroke::new(1.0, p.divider);
 
     let apply = |w: &mut egui::style::WidgetVisuals, radius: u8| {
@@ -125,6 +146,32 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
         s.spacing.menu_margin = egui::Margin::same(8);
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(10.0, 4.0);
-        s.visuals.window_corner_radius = CornerRadius::same(10);
+        s.visuals.window_corner_radius = CornerRadius::same(RADIUS_LARGE);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palettes_define_all_semantic_tokens() {
+        let l = Palette::light();
+        let d = Palette::dark();
+        assert_ne!(l.accent, d.accent);
+        assert_ne!(l.page_bg, d.page_bg);
+        assert_ne!(l.info, d.info);
+        assert_eq!(l.bg_elevated, l.overlay_bg);
+        assert_eq!(d.bg_elevated, d.overlay_bg);
+    }
+
+    #[test]
+    fn spacing_tokens_increase() {
+        assert!(SPACE_1 < SPACE_2 && SPACE_2 < SPACE_3 && SPACE_3 < SPACE_4);
+        assert!(SPACE_4 < SPACE_5 && SPACE_5 < SPACE_6);
+        assert!(RADIUS_SMALL < RADIUS_MEDIUM && RADIUS_MEDIUM < RADIUS_LARGE);
+        assert_eq!(CARD_PADDING, SPACE_4);
+        assert_eq!(CARD_RADIUS, RADIUS_MEDIUM);
+        assert_eq!(PAGE_MARGIN, SPACE_6);
+    }
 }

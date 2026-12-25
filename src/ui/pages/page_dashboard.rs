@@ -4,6 +4,7 @@ use crate::app_state::{AppState, PageId};
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
+    metric_card::metric_card,
     page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
@@ -33,6 +34,85 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 }
             });
             ui.add_space(8.0);
+
+            // 关键指标卡片行（plan-2 §4.1）：内存 / 运行时间 / 磁盘卷数 / 最近使用数
+            let (mem_value, mem_sub, mem_frac, mem_color) = match state.dash_memory {
+                Some((total, avail, load)) => (
+                    format!("{load}%"),
+                    format!(
+                        "已用 {} / {}，可用 {}",
+                        crate::util::human_size(total.saturating_sub(avail)),
+                        crate::util::human_size(total),
+                        crate::util::human_size(avail)
+                    ),
+                    Some((load as f32 / 100.0).clamp(0.0, 1.0)),
+                    if load >= 85 {
+                        palette.warning
+                    } else {
+                        palette.accent
+                    },
+                ),
+                None => (
+                    "不可用".to_string(),
+                    "GlobalMemoryStatusEx 失败".to_string(),
+                    None,
+                    palette.danger,
+                ),
+            };
+            let disk_count = state.dash_disks.len();
+            let recent_count = state.recent_pages.len();
+            ui.columns(4, |cols| {
+                metric_card(
+                    &mut cols[0],
+                    palette,
+                    "内存使用率",
+                    &mem_value,
+                    &mem_sub,
+                    mem_frac,
+                    mem_color,
+                );
+                metric_card(
+                    &mut cols[1],
+                    palette,
+                    "系统运行时间",
+                    &crate::util::human_uptime(state.dash_uptime),
+                    "开机时长",
+                    None,
+                    palette.success,
+                );
+                metric_card(
+                    &mut cols[2],
+                    palette,
+                    "磁盘卷数",
+                    &disk_count.to_string(),
+                    "本地磁盘",
+                    None,
+                    palette.info,
+                );
+                metric_card(
+                    &mut cols[3],
+                    palette,
+                    "最近使用",
+                    &recent_count.to_string(),
+                    "个页面（见左侧导航）",
+                    None,
+                    palette.accent,
+                );
+            });
+
+            if !state.recent_pages.is_empty() {
+                ui.add_space(8.0);
+                card(ui, palette, |ui| {
+                    ui.strong("最近使用");
+                    ui.horizontal(|ui| {
+                        for page in state.recent_pages.clone() {
+                            if ui.button(page.label()).clicked() {
+                                state.navigate_to(page);
+                            }
+                        }
+                    });
+                });
+            }
 
             let mem_text = match state.dash_memory {
                 Some((total, avail, load)) => format!(

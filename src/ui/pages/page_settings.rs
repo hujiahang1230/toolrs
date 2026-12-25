@@ -75,6 +75,33 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             ui.add_space(8.0);
 
             card(ui, palette, |ui| {
+                ui.strong("导航（收藏与最近使用）");
+                if state.favorite_pages.is_empty() {
+                    ui.label("暂无收藏 — 在左侧导航栏点击 ☆ 可收藏页面。");
+                } else {
+                    let favs = state.favorite_pages.clone();
+                    for page in favs {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{}  {}", page.icon(), page.label()));
+                            if ui.small_button("取消收藏").clicked() {
+                                state.toggle_favorite(page);
+                            }
+                        });
+                    }
+                }
+                ui.horizontal(|ui| {
+                    ui.label(format!(
+                        "最近使用 {} 个页面（上限 6）",
+                        state.recent_pages.len()
+                    ));
+                    if ui.button("清空最近使用").clicked() {
+                        state.clear_recent();
+                    }
+                });
+            });
+            ui.add_space(8.0);
+
+            card(ui, palette, |ui| {
                 ui.strong("保存与重置");
                 ui.horizontal(|ui| {
                     if ui.button("保存设置").clicked() {
