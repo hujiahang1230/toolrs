@@ -57,15 +57,11 @@ fn file_tab_bar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     (1usize, "文件工具（哈希 · hosts · 环境变量）"),
                 ] {
                     let selected = state.files_tab == idx;
-                    let mut btn = Button::new(
-                        RichText::new(label)
-                            .strong()
-                            .color(if selected {
-                                Color32::WHITE
-                            } else {
-                                palette.text_primary
-                            }),
-                    );
+                    let mut btn = Button::new(RichText::new(label).strong().color(if selected {
+                        Color32::WHITE
+                    } else {
+                        palette.text_primary
+                    }));
                     if selected {
                         btn = btn.fill(palette.accent);
                     }
@@ -229,15 +225,11 @@ fn explorer_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 }
 
 fn view_mode_button(ui: &mut Ui, label: &str, selected: bool, palette: &Palette) -> bool {
-    let mut btn = Button::new(
-        RichText::new(label)
-            .strong()
-            .color(if selected {
-                Color32::WHITE
-            } else {
-                palette.text_primary
-            }),
-    );
+    let mut btn = Button::new(RichText::new(label).strong().color(if selected {
+        Color32::WHITE
+    } else {
+        palette.text_primary
+    }));
     if selected {
         btn = btn.fill(palette.accent);
     }
@@ -247,7 +239,10 @@ fn view_mode_button(ui: &mut Ui, label: &str, selected: bool, palette: &Palette)
 fn explorer_address_bar(ui: &mut Ui, state: &mut AppState) {
     Frame::NONE
         .fill(ui.visuals().extreme_bg_color)
-        .stroke(egui::Stroke::new(1.0, ui.visuals().widgets.inactive.bg_stroke.color))
+        .stroke(egui::Stroke::new(
+            1.0,
+            ui.visuals().widgets.inactive.bg_stroke.color,
+        ))
         .corner_radius(egui::CornerRadius::same(6))
         .inner_margin(Margin::symmetric(6, 4))
         .show(ui, |ui| {
@@ -260,10 +255,8 @@ fn explorer_address_bar(ui: &mut Ui, state: &mut AppState) {
                             .lock_focus(true),
                     );
                     if ui.input(|i| i.key_pressed(Key::Enter)) {
-                        let target = filemgr::normalize_input(
-                            &state.fm_address_text,
-                            &state.fm_current,
-                        );
+                        let target =
+                            filemgr::normalize_input(&state.fm_address_text, &state.fm_current);
                         state.fm_address_edit = false;
                         state.fm_navigate(target);
                     } else if ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -323,15 +316,14 @@ fn explorer_sidebar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     } else {
                         format!("{}  {}", d.label, d.root.display())
                     };
-                    let mut btn = Button::new(
-                        RichText::new(format!("💽  {title}"))
-                            .strong()
-                            .color(if selected {
+                    let mut btn =
+                        Button::new(RichText::new(format!("💽  {title}")).strong().color(
+                            if selected {
                                 Color32::WHITE
                             } else {
                                 palette.text_primary
-                            }),
-                    );
+                            },
+                        ));
                     if selected {
                         btn = btn.fill(palette.accent);
                     }
@@ -444,9 +436,13 @@ fn file_status_bar(ui: &mut Ui, state: &AppState, palette: &Palette) {
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
-                        RichText::new(if state.fm_large_icons { "大图标" } else { "详情" })
-                            .small()
-                            .color(palette.text_secondary),
+                        RichText::new(if state.fm_large_icons {
+                            "大图标"
+                        } else {
+                            "详情"
+                        })
+                        .small()
+                        .color(palette.text_secondary),
                     );
                 });
             });
@@ -454,21 +450,12 @@ fn file_status_bar(ui: &mut Ui, state: &AppState, palette: &Palette) {
 }
 
 /// 侧栏导航项：选中时使用强调色填充，未选中时保持普通文字。
-fn nav_side_button(
-    ui: &mut Ui,
-    label: String,
-    selected: bool,
-    palette: &Palette,
-) -> bool {
-    let mut btn = Button::new(
-        RichText::new(label)
-            .strong()
-            .color(if selected {
-                Color32::WHITE
-            } else {
-                palette.text_primary
-            }),
-    );
+fn nav_side_button(ui: &mut Ui, label: String, selected: bool, palette: &Palette) -> bool {
+    let mut btn = Button::new(RichText::new(label).strong().color(if selected {
+        Color32::WHITE
+    } else {
+        palette.text_primary
+    }));
     if selected {
         btn = btn.fill(palette.accent);
     }
@@ -743,11 +730,7 @@ fn prepare_icons(
                     return None;
                 }
                 let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-                Some(ctx.load_texture(
-                    format!("fm-icon-{key}"),
-                    img,
-                    egui::TextureOptions::NEAREST,
-                ))
+                Some(ctx.load_texture(format!("fm-icon-{key}"), img, egui::TextureOptions::NEAREST))
             })();
             match made {
                 Some(tex) => {
@@ -810,8 +793,9 @@ fn file_type_color(e: &filemgr::Entry, palette: &Palette) -> Color32 {
         "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" => palette.success,
         "mp3" | "wav" | "flac" | "ogg" | "mp4" | "mkv" | "avi" | "mov" => palette.info,
         "zip" | "rar" | "7z" | "tar" | "gz" => palette.warning,
-        "txt" | "md" | "log" | "csv" | "doc" | "docx" | "xls" | "xlsx" | "ppt"
-        | "pptx" | "pdf" => palette.info,
+        "txt" | "md" | "log" | "csv" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "pdf" => {
+            palette.info
+        }
         _ => palette.text_secondary,
     }
 }
@@ -927,7 +911,11 @@ fn file_table(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 (SortKey::Modified, "修改时间"),
             ] {
                 let arrow = if sk == key {
-                    if asc { " ▲" } else { " ▼" }
+                    if asc {
+                        " ▲"
+                    } else {
+                        " ▼"
+                    }
                 } else {
                     ""
                 };
@@ -1002,7 +990,8 @@ fn file_table(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     row.col(|ui| {
                         ui.add(
                             Label::new(
-                                RichText::new(file_type_label(e)).color(file_type_color(e, palette)),
+                                RichText::new(file_type_label(e))
+                                    .color(file_type_color(e, palette)),
                             )
                             .truncate(),
                         );
@@ -1077,7 +1066,11 @@ fn file_grid(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         })
                         .stroke(egui::Stroke::new(
                             1.0,
-                            if is_sel { palette.accent } else { palette.divider },
+                            if is_sel {
+                                palette.accent
+                            } else {
+                                palette.divider
+                            },
                         ))
                         .corner_radius(egui::CornerRadius::same(6))
                         .inner_margin(Margin::same(6))
@@ -1106,8 +1099,12 @@ fn file_grid(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                                         }
                                         None => {
                                             ui.label(
-                                                RichText::new(if e.is_dir { "📁" } else { "📄" })
-                                                    .size(28.0),
+                                                RichText::new(if e.is_dir {
+                                                    "📁"
+                                                } else {
+                                                    "📄"
+                                                })
+                                                .size(28.0),
                                             );
                                         }
                                     }
@@ -1140,7 +1137,10 @@ fn file_grid(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 }
 
 fn find_entry(state: &AppState, path: &Path) -> Option<filemgr::Entry> {
-    let entries = state.fm_search_results.as_ref().unwrap_or(&state.fm_entries);
+    let entries = state
+        .fm_search_results
+        .as_ref()
+        .unwrap_or(&state.fm_entries);
     entries.iter().find(|e| e.path == path).cloned()
 }
 
@@ -1191,9 +1191,7 @@ fn preview_pane(ui: &mut Ui, state: &AppState, palette: &Palette) {
                         )));
                     }
                     None => {
-                        ui.label(
-                            RichText::new(if entry.is_dir { "📁" } else { "📄" }).size(40.0),
-                        );
+                        ui.label(RichText::new(if entry.is_dir { "📁" } else { "📄" }).size(40.0));
                     }
                 }
                 ui.add_space(4.0);
@@ -1226,11 +1224,21 @@ fn preview_pane(ui: &mut Ui, state: &AppState, palette: &Palette) {
                         .unwrap_or_default(),
                 ),
             ] {
-                ui.label(RichText::new(key).small().strong().color(palette.text_secondary));
+                ui.label(
+                    RichText::new(key)
+                        .small()
+                        .strong()
+                        .color(palette.text_secondary),
+                );
                 ui.label(RichText::new(value).small());
                 ui.add_space(3.0);
             }
-            ui.label(RichText::new("完整路径").small().strong().color(palette.text_secondary));
+            ui.label(
+                RichText::new("完整路径")
+                    .small()
+                    .strong()
+                    .color(palette.text_secondary),
+            );
             ui.label(RichText::new(entry.path.display().to_string()).small());
         });
 }
