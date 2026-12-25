@@ -250,10 +250,7 @@ mod tests {
         p.recent_pages = vec!["a".into(), "b".into(), "a".into(), " ".into()];
         p.favorite_pages = (0..30).map(|i| format!("k{i}")).collect();
         p.normalized();
-        assert_eq!(
-            p.recent_pages,
-            vec!["a".to_string(), "b".to_string()]
-        );
+        assert_eq!(p.recent_pages, vec!["a".to_string(), "b".to_string()]);
         assert_eq!(p.favorite_pages.len(), 28);
         assert_eq!(join_keys(&p.recent_pages), "a,b");
         assert_eq!(

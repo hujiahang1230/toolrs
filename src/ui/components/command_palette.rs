@@ -60,8 +60,16 @@ pub fn show_command_palette(ctx: &egui::Context, state: &mut AppState, palette: 
                                 .small()
                                 .color(palette.text_secondary),
                         );
-                        let star = if state.is_favorite(page) { "★" } else { "☆" };
-                        if ui.small_button(star).on_hover_text("收藏/取消收藏").clicked() {
+                        let star = if state.is_favorite(page) {
+                            "★"
+                        } else {
+                            "☆"
+                        };
+                        if ui
+                            .small_button(star)
+                            .on_hover_text("收藏/取消收藏")
+                            .clicked()
+                        {
                             toggle_fav = true;
                         }
                     });

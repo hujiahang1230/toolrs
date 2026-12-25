@@ -101,7 +101,11 @@ fn nav_item(ui: &mut Ui, state: &mut AppState, page: PageId, collapsed: bool) {
             if resp.clicked() {
                 clicked = true;
             }
-            let star = if state.is_favorite(page) { "★" } else { "☆" };
+            let star = if state.is_favorite(page) {
+                "★"
+            } else {
+                "☆"
+            };
             if ui
                 .small_button(star)
                 .on_hover_text("收藏/取消收藏")

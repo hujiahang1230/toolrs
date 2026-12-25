@@ -133,7 +133,10 @@ mod tests {
             .user_text()
             .contains("管理员"));
         assert_eq!(ToolError::not_found("文件 X").user_text(), "未找到：文件 X");
-        assert_eq!(ToolError::invalid_input("PID").user_text(), "输入不合法：PID");
+        assert_eq!(
+            ToolError::invalid_input("PID").user_text(),
+            "输入不合法：PID"
+        );
         assert_eq!(ToolError::unsupported("ARM64").user_text(), "不支持：ARM64");
         assert_eq!(ToolError::cancelled().user_text(), "已取消");
     }

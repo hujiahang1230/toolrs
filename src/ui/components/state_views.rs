@@ -31,10 +31,7 @@ pub fn error_state(
         }
         ui.add_space(8.0);
         if ui
-            .add(
-                Button::new(RichText::new(retry_label).color(Color32::WHITE))
-                    .fill(palette.accent),
-            )
+            .add(Button::new(RichText::new(retry_label).color(Color32::WHITE)).fill(palette.accent))
             .clicked()
         {
             retry = true;

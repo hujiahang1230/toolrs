@@ -78,9 +78,7 @@ pub fn show_task_center(ctx: &egui::Context, state: &mut AppState, palette: &Pal
                         }
                         ui.label(format!("阶段：{} · 已用 {}", r.stage, r.elapsed_text()));
                         if let Some(p) = r.percent {
-                            ui.add(
-                                egui::ProgressBar::new(p.clamp(0.0, 1.0)).show_percentage(),
-                            );
+                            ui.add(egui::ProgressBar::new(p.clamp(0.0, 1.0)).show_percentage());
                         }
                         if !r.message.is_empty() {
                             ui.label(RichText::new(&r.message).small());

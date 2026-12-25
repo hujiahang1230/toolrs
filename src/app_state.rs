@@ -1053,8 +1053,11 @@ impl AppState {
         self.recent_pages.insert(0, page);
         self.recent_pages.truncate(6);
         if self.recent_pages != before {
-            self.prefs.recent_pages =
-                self.recent_pages.iter().map(|p| p.key().to_string()).collect();
+            self.prefs.recent_pages = self
+                .recent_pages
+                .iter()
+                .map(|p| p.key().to_string())
+                .collect();
             self.prefs_dirty = true;
         }
     }
@@ -2035,9 +2038,7 @@ impl AppState {
                         return;
                     }
                     None => {
-                        self.notify_error(format!(
-                            "进程 {name}（PID {pid}）已不存在，无需结束"
-                        ));
+                        self.notify_error(format!("进程 {name}（PID {pid}）已不存在，无需结束"));
                         return;
                     }
                 }
