@@ -29,4 +29,6 @@ opt-level = 3
 codegen-units = 1
 lto = true
 strip = "symbols"
+# 注意：core/task_manager 的 catch_unwind 任务兜底依赖 unwind；
+# 若将来改为 panic = "abort"，该兜底将失效（任务 panic 直接终止进程），改动前须同步处理。
 panic = "unwind"

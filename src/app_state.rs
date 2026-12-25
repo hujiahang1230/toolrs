@@ -1881,6 +1881,31 @@ impl AppState {
                 self.hardware_loaded = true;
                 self.set_status("硬件信息采集完成");
             }
+            Outcome::Failed(msg) => {
+                // 工作线程 panic 兜底（task_manager 的 catch_unwind）：清理对应页面的
+                // pending 标记，避免页面以为任务仍在运行；详情进通知与日志。
+                let was_perf_top = task_id == self.perf_top_task;
+                for pending in [
+                    &mut self.ping_task,
+                    &mut self.probe_task,
+                    &mut self.find_big_task,
+                    &mut self.find_name_task,
+                    &mut self.du_task,
+                    &mut self.dup_task,
+                    &mut self.shot_task,
+                    &mut self.diag_task,
+                    &mut self.hardware_task,
+                    &mut self.perf_top_task,
+                ] {
+                    if *pending == task_id {
+                        *pending = 0;
+                    }
+                }
+                if was_perf_top {
+                    self.perf_top_busy = false;
+                }
+                self.notify_error(msg);
+            }
         }
     }
 

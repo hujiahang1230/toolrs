@@ -37,6 +37,8 @@ pub const FALSE: BOOL = 0;
 
 // 错误码
 pub const ERROR_SUCCESS: u32 = 0;
+/// CreateMutexW 检测到已有实例时的 GetLastError 码
+pub const ERROR_ALREADY_EXISTS: u32 = 183;
 pub const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
 pub const ERROR_MORE_DATA: u32 = 234;
 pub const ERROR_NO_MORE_ITEMS: u32 = 259;
@@ -457,6 +459,12 @@ extern "system" {
     pub fn OpenProcess(dwDesiredAccess: DWORD, bInheritHandle: BOOL, dwProcessId: DWORD) -> HANDLE;
     pub fn TerminateProcess(hProcess: HANDLE, uExitCode: u32) -> BOOL;
     pub fn CloseHandle(hObject: HANDLE) -> BOOL;
+    pub fn CreateMutexW(
+        lpMutexAttributes: *mut c_void,
+        bInitialOwner: BOOL,
+        lpName: *const WCHAR,
+    ) -> HANDLE;
+    pub fn GetLastError() -> u32;
     pub fn K32GetProcessMemoryInfo(
         Process: HANDLE,
         ppsmemCounters: *mut PROCESS_MEMORY_COUNTERS_EX,

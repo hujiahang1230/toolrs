@@ -80,6 +80,8 @@ pub struct ProgressTx {
     tx: Sender<TaskEvent>,
     task_id: u64,
     last_report: Mutex<Instant>,
+    /// 终态幂等标记（所有克隆共享）：finish 只允许发出一次 Finished 事件
+    done: std::sync::Arc<AtomicBool>,
 }
 
 impl Clone for ProgressTx {
@@ -93,6 +95,7 @@ impl Clone for ProgressTx {
                     .map(|g| *g)
                     .unwrap_or_else(|_| Instant::now() - Duration::from_secs(1)),
             ),
+            done: self.done.clone(),
         }
     }
 }
@@ -104,6 +107,9 @@ impl ProgressTx {
 
     /// 汇报进度阶段（100ms 节流；percent 可为 None 表示不确定进度）
     pub fn report(&self, stage: impl Into<String>, percent: Option<f32>) {
+        if self.done.load(Ordering::SeqCst) {
+            return;
+        }
         {
             let mut last = match self.last_report.lock() {
                 Ok(g) => g,
@@ -121,8 +127,12 @@ impl ProgressTx {
         });
     }
 
-    /// 发出最终结果（工作线程最后调用一次）
+    /// 发出最终结果（工作线程最后调用一次；幂等：重复调用为空操作），
+    /// 与任务 panic 兜底并发发出时也只产生一个终态事件。
     pub fn finish(self, outcome: Outcome) {
+        if self.done.swap(true, Ordering::SeqCst) {
+            return;
+        }
         let _ = self.tx.send(TaskEvent::Finished {
             task_id: self.task_id,
             outcome,
@@ -169,6 +179,7 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
         },
         Outcome::Diagnostics(_) => (TaskState::Succeeded, "诊断完成".into()),
         Outcome::Hardware(_) => (TaskState::Succeeded, "采集完成".into()),
+        Outcome::Failed(msg) => (TaskState::Failed, msg.clone()),
     }
 }
 
@@ -238,9 +249,10 @@ impl TaskManager {
         if let Ok(mut g) = self.cancels.lock() {
             g.push((task_id, cancel.clone()));
         }
+        let task_name: String = name.into();
         let record = TaskRecord {
             id: task_id,
-            name: name.into(),
+            name: task_name.clone(),
             kind,
             state: TaskState::Running,
             stage: "已启动".into(),
@@ -256,9 +268,27 @@ impl TaskManager {
             tx: self.tx.clone(),
             task_id,
             last_report: Mutex::new(Instant::now() - Duration::from_secs(1)),
+            done: std::sync::Arc::new(AtomicBool::new(false)),
         };
+        // panic 兜底（plan-3 P0-2）：catch_unwind 捕获工作线程 panic，写日志并发送
+        // Failed 终态，避免记录永久 Running（needs_repaint 空转/退出阻塞）。
+        // 依赖 [profile.release] panic = "unwind"（见 Cargo.toml 注释）。
+        let panic_tx = tx.clone();
+        let panic_name = task_name.clone();
         let handle = std::thread::spawn(move || {
-            work(cancel, tx);
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(cancel, tx)));
+            if let Err(payload) = result {
+                let detail = payload
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "未知 panic".to_string());
+                crate::core::logging::error(&format!(
+                    "任务 {panic_name} panic，已安全终止：{detail}"
+                ));
+                panic_tx.finish(Outcome::Failed("任务内部错误，已安全终止".into()));
+            }
         });
         if let Ok(mut ws) = self.workers.lock() {
             ws.retain(|h| !h.is_finished());
@@ -380,12 +410,24 @@ impl TaskManager {
     /// 由工作线程的检查点尽快返回；这里阻塞等待以避免句柄泄漏）
     pub fn shutdown(&self) {
         self.cancel_all();
-        let handles: Vec<JoinHandle<()>> = match self.workers.lock() {
+        let mut pending: Vec<JoinHandle<()>> = match self.workers.lock() {
             Ok(mut ws) => ws.drain(..).collect(),
             Err(_) => Vec::new(),
         };
-        for h in handles {
-            let _ = h.join();
+        // 总超时 3 秒（plan-3 P2）：协作取消未在限期内响应的线程不再阻塞退出；
+        // 超时放行后句柄 drop 即分离线程，进程退出由系统回收。
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !pending.is_empty() && Instant::now() < deadline {
+            pending.retain(|h| !h.is_finished());
+            if !pending.is_empty() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        if !pending.is_empty() {
+            crate::core::logging::warn(&format!(
+                "退出时仍有 {} 个后台任务未在 3 秒内结束，已放行退出（线程将被分离）",
+                pending.len()
+            ));
         }
     }
 }
@@ -393,6 +435,60 @@ impl TaskManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panicking_task_finishes_as_failed() {
+        let tm = TaskManager::new();
+        let id = tm.start("boom-task", TaskKind::Ping, |_, _| panic!("boom-panic"));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut got_failed_outcome = false;
+        while Instant::now() < deadline && !got_failed_outcome {
+            for ev in tm.poll_events() {
+                if let TaskEvent::Finished { task_id, outcome } = ev {
+                    if task_id == id {
+                        assert!(
+                            matches!(outcome, Outcome::Failed(_)),
+                            "panic 任务应以 Outcome::Failed 收敛"
+                        );
+                        got_failed_outcome = true;
+                    }
+                }
+            }
+            if !got_failed_outcome {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        assert!(
+            got_failed_outcome,
+            "panic 任务 3 秒内应收到 Failed 终态事件"
+        );
+        let rec = tm
+            .snapshot()
+            .into_iter()
+            .find(|r| r.id == id)
+            .expect("任务记录应存在");
+        assert_eq!(rec.state, TaskState::Failed);
+        assert!(!tm.is_running(id));
+        tm.shutdown();
+    }
+
+    #[test]
+    fn finish_is_idempotent_across_clones() {
+        let tm = TaskManager::new();
+        let id = tm.start("twice", TaskKind::Ping, |_, tx| {
+            let tx2 = tx.clone();
+            tx.finish(Outcome::Ping(Ok(Vec::new()), false));
+            tx2.finish(Outcome::Ping(Ok(Vec::new()), false));
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let events = tm.poll_events();
+        let finished_count = events
+            .iter()
+            .filter(|e| matches!(e, TaskEvent::Finished { task_id, .. } if *task_id == id))
+            .count();
+        assert_eq!(finished_count, 1, "重复 finish 只应产生一个终态事件");
+        tm.shutdown();
+    }
 
     #[test]
     fn elapsed_text_formats() {

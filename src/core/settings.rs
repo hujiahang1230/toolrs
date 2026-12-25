@@ -162,11 +162,31 @@ pub fn save(prefs: &UserPreferences) -> Result<(), String> {
         join_keys(&p.recent_pages),
         join_keys(&p.favorite_pages),
     );
-    let path = prefs_path();
+    write_atomic(&prefs_path(), &text)
+}
+
+/// 原子写（plan-3 P2）：先写同目录临时文件，再 rename 替换目标，
+/// 强杀/断电时 prefs.toml 不会被写成半截文件。
+/// Windows 下 rename 不能覆盖已存在目标，故先删目标再 rename（窗口极小）；
+/// 若仍失败则回退直接覆写目标，保证设置可用性优先。
+fn write_atomic(path: &std::path::Path, text: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建设置目录失败: {e}"))?;
     }
-    std::fs::write(&path, text).map_err(|e| format!("写入设置失败: {e}"))
+    let mut tmp = path.to_path_buf();
+    tmp.set_extension("toml.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("写入临时设置文件失败: {e}"))?;
+    if path.exists() {
+        let _ = std::fs::remove_file(path);
+    }
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            std::fs::write(path, text)
+                .map_err(|e2| format!("写入设置失败：{e}（回退覆写亦失败：{e2}）"))
+        }
+    }
 }
 
 /// 加载偏好；文件不存在或解析失败时返回默认值（不报错打断启动）
@@ -242,6 +262,23 @@ mod tests {
         assert_eq!(ThemeMode::System.resolve(false), EffectiveTheme::Light);
         assert_eq!(ThemeMode::Dark.resolve(false), EffectiveTheme::Dark);
         assert_eq!(ThemeMode::Light.resolve(true), EffectiveTheme::Light);
+    }
+
+    #[test]
+    fn atomic_write_roundtrip_and_replace() {
+        let dir = std::env::temp_dir().join(format!("toolrs-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prefs.toml");
+        write_atomic(&path, "a = 1\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a = 1\n");
+        // 覆盖已有文件：Windows 下 rename 语义在此走“先删后 rename”分支
+        write_atomic(&path, "a = 2\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "a = 2\n");
+        assert!(
+            !dir.join("prefs.toml.tmp").exists(),
+            "临时文件应已被 rename 消费"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

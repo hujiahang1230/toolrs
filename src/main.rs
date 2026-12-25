@@ -23,6 +23,9 @@ fn main() -> eframe::Result<()> {
             .map(|s| s.to_string())
             .or_else(|| payload.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "未知错误".to_string());
+        // 同步落日志（plan-3 P0-2：此前钩子只弹窗不写日志，与既有表述不符；
+        // tools::log 仅短暂持有 context 锁，钩子内直接调用不会自锁）
+        crate::core::logging::error(&format!("panic 崩溃：{msg}"));
         unsafe {
             let text = util::wide(&format!("内部错误:\n{msg}"));
             let title = util::wide("ToolRS - 错误");
@@ -34,6 +37,41 @@ fn main() -> eframe::Result<()> {
             );
         }
     }));
+
+    // 单实例守卫（plan-3 P2）：命名互斥量随进程存活，第二个实例提示后退出，
+    // 避免双开同时写注册表/服务/偏好。--allow-multi 可跳过（调试/多开场景）。
+    // 句柄保存在本函数作用域内直至 GUI 退出，期间不主动关闭。
+    let _instance_handle: isize = {
+        #[cfg(windows)]
+        {
+            if std::env::args().any(|a| a == "--allow-multi") {
+                0
+            } else {
+                let name = util::wide("Local\\ToolRS-SingleInstance");
+                let handle = unsafe { ffi::CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr()) };
+                if handle == 0 || unsafe { ffi::GetLastError() } == ffi::ERROR_ALREADY_EXISTS {
+                    unsafe {
+                        let text =
+                            util::wide("ToolRS 已在运行。\n如需多开，请使用 --allow-multi 启动。");
+                        let title = util::wide("ToolRS");
+                        ffi::MessageBoxW(
+                            0,
+                            text.as_ptr(),
+                            title.as_ptr(),
+                            ffi::MB_OK | ffi::MB_ICONINFORMATION | ffi::MB_TASKMODAL,
+                        );
+                    }
+                    return Ok(());
+                }
+                handle
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            0
+        }
+    };
+    let _ = _instance_handle;
 
     // 逐监视器 DPI 感知 V2（必须在创建任何窗口前设置；-4 = PER_MONITOR_AWARE_V2）
     #[cfg(windows)]
