@@ -687,8 +687,7 @@ fn remove_recursive(p: &Path) -> Result<(), String> {
     if is_symlink(p) || !std::fs::metadata(&vp).map(|m| m.is_dir()).unwrap_or(false) {
         std::fs::remove_file(&vp).map_err(|e| io_err(&format!("删除失败 {}", p.display()), &e))
     } else {
-        std::fs::remove_dir_all(&vp)
-            .map_err(|e| io_err(&format!("删除失败 {}", p.display()), &e))
+        std::fs::remove_dir_all(&vp).map_err(|e| io_err(&format!("删除失败 {}", p.display()), &e))
     }
 }
 

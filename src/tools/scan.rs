@@ -137,7 +137,10 @@ pub fn api_path(p: &str) -> String {
         return p.to_string();
     }
     let bytes = p.as_bytes();
-    let drive = bytes.first().map(|b| b.is_ascii_alphabetic()).unwrap_or(false)
+    let drive = bytes
+        .first()
+        .map(|b| b.is_ascii_alphabetic())
+        .unwrap_or(false)
         && bytes.get(1) == Some(&b':');
     if !drive && !p.starts_with(r"\\") {
         return p.to_string();
