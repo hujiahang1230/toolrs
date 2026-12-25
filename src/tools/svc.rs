@@ -10,6 +10,16 @@ pub struct SvcRow {
     pub ty: String,
 }
 
+/// 显示名回退：注册表/SCM 返回的 DisplayName 常为未解析的 MUI 间接引用
+/// （如 `@%SystemRoot%\system32\bfe.dll,-1001`），未解析时回退到服务键名本身，
+/// 避免界面出现原始间接字符串（真机截图证实）。
+fn display_or_name(raw: Option<String>, name: &str) -> String {
+    match raw {
+        Some(d) if !d.starts_with('@') && !d.trim().is_empty() => d,
+        _ => name.to_string(),
+    }
+}
+
 fn state_name(s: ffi::DWORD) -> &'static str {
     match s {
         ffi::SERVICE_STOPPED => "已停止",
@@ -145,7 +155,7 @@ pub fn collect_services(filter: Option<&str>) -> Result<Vec<SvcRow>, String> {
         for i in 0..returned as usize {
             let e = unsafe { &*base.add(i) };
             let svc_name = unsafe { wstr(e.lpServiceName) };
-            let display = unsafe { wstr(e.lpDisplayName) };
+            let display = display_or_name(Some(unsafe { wstr(e.lpDisplayName) }), &svc_name);
             let include = match filter {
                 None => true,
                 Some(f) => {
@@ -427,7 +437,7 @@ pub fn autostart_rows() -> Result<Vec<AutoRow>, String> {
             );
             if interesting {
                 let delayed = read_dword(key, &name, "DelayedAutostart") == Some(1);
-                let display = read_sz(key, &name, "DisplayName").unwrap_or_else(|| name.clone());
+                let display = display_or_name(read_sz(key, &name, "DisplayName"), &name);
                 let state = state_map.get(&name).cloned().unwrap_or_default();
                 out.push(AutoRow {
                     name,
@@ -476,4 +486,23 @@ pub fn set_start_type(name: &str, auto: bool) -> Result<(), String> {
         return Err(format!("设置启动类型失败: {}", last_error()));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mui_indirect_display_falls_back_to_service_name() {
+        assert_eq!(
+            display_or_name(Some("@%SystemRoot%\\system32\\bfe.dll,-1001".into()), "BFE"),
+            "BFE"
+        );
+        assert_eq!(
+            display_or_name(Some("Base Filtering Engine".into()), "BFE"),
+            "Base Filtering Engine"
+        );
+        assert_eq!(display_or_name(None, "Dhcp"), "Dhcp");
+        assert_eq!(display_or_name(Some("  ".into()), "Dhcp"), "Dhcp");
+    }
 }

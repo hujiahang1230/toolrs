@@ -134,7 +134,11 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     ui.strong("内存概览");
                     ui.add_space(4.0);
                     ui.label(&mem_text);
-                    ui.add(egui::ProgressBar::new(mem_frac).show_percentage());
+                    ui.add(
+                        egui::ProgressBar::new(mem_frac)
+                            .desired_width(ui.available_width())
+                            .show_percentage(),
+                    );
                     ui.label(format!(
                         "系统已运行 {}",
                         crate::util::human_uptime(state.dash_uptime)
