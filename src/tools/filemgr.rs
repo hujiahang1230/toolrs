@@ -66,6 +66,30 @@ fn io_err(ctx: &str, e: &std::io::Error) -> String {
     }
 }
 
+/// 由路径构建条目（读取 symlink_metadata；is_dir 跟随解析）。
+fn entry_of(path: &Path, name: String) -> Option<Entry> {
+    let sm = std::fs::symlink_metadata(path).ok()?;
+    let attrs = {
+        use std::os::windows::fs::MetadataExt;
+        sm.file_attributes()
+    };
+    let is_dir = std::fs::metadata(path).map(|m| m.is_dir()).unwrap_or(false);
+    let modified = sm
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64);
+    Some(Entry {
+        name,
+        path: path.to_path_buf(),
+        is_dir,
+        size: if is_dir { 0 } else { sm.len() },
+        modified,
+        readonly: attrs & 0x1 != 0,
+        hidden: attrs & 0x2 != 0,
+    })
+}
+
 /// 枚举一个目录的直接子项。条目级错误（个别文件无权限）跳过；
 /// 目录本身不可读则返回 Err。
 pub fn list_dir(dir: &Path) -> Result<Vec<Entry>, String> {
@@ -73,30 +97,9 @@ pub fn list_dir(dir: &Path) -> Result<Vec<Entry>, String> {
     let mut out = Vec::new();
     for item in rd.flatten() {
         let path = item.path();
-        let Ok(sm) = std::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        let attrs = {
-            use std::os::windows::fs::MetadataExt;
-            sm.file_attributes()
-        };
-        let is_dir = std::fs::metadata(&path)
-            .map(|m| m.is_dir())
-            .unwrap_or(false);
-        let modified = sm
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs() as i64);
-        out.push(Entry {
-            name: item.file_name().to_string_lossy().into_owned(),
-            path,
-            is_dir,
-            size: if is_dir { 0 } else { sm.len() },
-            modified,
-            readonly: attrs & 0x1 != 0,
-            hidden: attrs & 0x2 != 0,
-        });
+        if let Some(e) = entry_of(&path, item.file_name().to_string_lossy().into_owned()) {
+            out.push(e);
+        }
     }
     Ok(out)
 }
@@ -656,6 +659,61 @@ pub fn delete_permanent(
     Ok(count)
 }
 
+/// 当前目录递归搜索（名称包含，不区分大小写）。跳过符号链接目录避免成环；
+/// 结果上限 5000（truncated=true 表示截断）。progress 报告已扫描条目数。
+pub fn search_recursive(
+    root: &Path,
+    query: &str,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(Vec<Entry>, bool), String> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Err("搜索关键字不能为空".into());
+    }
+    const MAX_RESULTS: usize = 5000;
+    let mut out: Vec<Entry> = Vec::new();
+    let mut truncated = false;
+    let mut visited = 0u64;
+    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("已取消".into());
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in rd.flatten() {
+            visited += 1;
+            if visited % 512 == 0 {
+                progress(visited);
+            }
+            let path = item.path();
+            let name = item.file_name().to_string_lossy().into_owned();
+            if name.to_lowercase().contains(&q) {
+                if out.len() < MAX_RESULTS {
+                    if let Some(e) = entry_of(&path, name.clone()) {
+                        out.push(e);
+                    }
+                } else {
+                    truncated = true;
+                }
+            }
+            if depth < MAX_DEPTH && !is_symlink(&path) && path.is_dir() {
+                stack.push((path, depth + 1));
+            }
+        }
+    }
+    progress(visited);
+    out.sort_by(|a, b| {
+        a.path
+            .to_string_lossy()
+            .to_lowercase()
+            .cmp(&b.path.to_string_lossy().to_lowercase())
+    });
+    Ok((out, truncated))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -791,6 +849,25 @@ mod tests {
         let n = delete_permanent(&[made], &cancel2, &mut |_, _| {}).unwrap();
         assert_eq!(n, 1);
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_recursive_matches_nested_names() {
+        let root = tempdir("search");
+        std::fs::create_dir_all(root.join("a").join("b")).unwrap();
+        std::fs::write(root.join("Top.TXT"), "1").unwrap();
+        std::fs::write(root.join("a").join("inner.txt"), "2").unwrap();
+        std::fs::write(root.join("a").join("b").join("deep.log"), "3").unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut seen = 0u64;
+        let (hits, truncated) = search_recursive(&root, "txt", &cancel, &mut |v| seen = v).unwrap();
+        assert!(!truncated);
+        assert!(seen >= 3);
+        assert_eq!(hits.len(), 2);
+        let names: Vec<&str> = hits.iter().map(|e| e.name.as_str()).collect();
+        assert!(names.contains(&"Top.TXT") && names.contains(&"inner.txt"));
+        assert!(search_recursive(&root, "  ", &cancel, &mut |_| {}).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
