@@ -495,10 +495,7 @@ mod tests {
     #[test]
     fn mui_indirect_display_falls_back_to_service_name() {
         assert_eq!(
-            display_or_name(
-                Some("@%SystemRoot%\\system32\\bfe.dll,-1001".into()),
-                "BFE"
-            ),
+            display_or_name(Some("@%SystemRoot%\\system32\\bfe.dll,-1001".into()), "BFE"),
             "BFE"
         );
         assert_eq!(
