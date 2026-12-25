@@ -4,12 +4,18 @@
 界面由 egui 即时模式直接绘制（左侧分组导航 + 28 个页面），数据操作全部经手写 Win32 绑定
 （[`src/platform/windows/ffi.rs`](src/platform/windows/ffi.rs)，结构体布局带编译期断言校验）。
 
+[![CI](https://github.com/hujiahang1230/toolrs/actions/workflows/ci.yml/badge.svg)](https://github.com/hujiahang1230/toolrs/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hujiahang1230/toolrs?label=release)](https://github.com/hujiahang1230/toolrs/releases)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 ```text
-版本:   2.0.0
+版本:   2.0.1（Releases 最新 tag）
 依赖:   eframe / egui / egui_extras 0.38.1、egui_plot 0.39.0（Cargo.lock 锁定）
 目标:   x86_64 Windows 10/11（UCRT 运行时，PE 子系统 = Windows GUI）
-产物:   toolrs.exe（release 约 9.2 MB）
+产物:   toolrs.exe（release 约 9.1 MB）
 ```
+
+**下载最新版**：[GitHub Releases](https://github.com/hujiahang1230/toolrs/releases/latest)（`toolrs.exe` + `SHA256SUMS`，绿色免安装，双击即用）。
 
 > **验证状态摘要**：编译、单元测试与发布链路已在 GitHub Actions（Windows）验证；
 > GUI 运行时行为（窗口/DPI/主题/剪贴板监听/UAC 等）尚未在真实 Windows 桌面完整验证，
@@ -34,8 +40,10 @@
 ## 快速开始
 
 1. 在 **Windows 10/11 x64** 上双击 `toolrs.exe` 启动（无控制台窗口，无需安装任何运行库）。
+   同一登录会话重复双击只会提示「已在运行」并退出（单实例互斥量）；调试多开可用 `--allow-multi` 启动。
 2. 左侧点击导航按钮切换页面（分组：总览 / 系统 / 进程与服务 / 网络 / 文件 / 系统配置 / 工具 / 帮助与设置）；
    侧栏可收起为仅图标模式，偏好会自动保存；带「刷新」按钮的页面可随时重新拉取数据。
+   导航支持 ☆ 收藏与「最近使用」自动记录，`Ctrl+K` 可全局搜索页面。
 3. 标题栏可切换主题（浅色 / 深色 / 跟随系统）、全局搜索（Ctrl+K）与任务中心；
    页脚显示状态消息、后台任务进度与关机倒计时。
 4. 涉及写操作（结束进程、停止服务、修改注册表、删除启动项、触发卸载等）会弹出确认框；
@@ -116,7 +124,14 @@
 - **自研 PNG 编码器**（[`src/png.rs`](src/png.rs)）：RFC1950/1951 —— LZ77（3 字节哈希链）
   + 定长 Huffman，CRC-32 / Adler-32 手写；已用 Python `zlib` 独立验证逐字节一致。
 - **离线交叉编译**：在无 crates.io / rustup 访问的环境中，用 PyPI 工具链 +
-  GitHub vendor 源完成 `-Zbuild-std` 全量构建（见下文[构建](#构建)）。
+  GitHub vendor 源完成 `-Zbuild-std` 全量构建（细节见 [`docs/sandbox-build.md`](docs/sandbox-build.md)）。
+- **任务健壮性**：后台任务以 `catch_unwind` 兜底 + 统一 `Failed` 终态与 `finish` 幂等
+  （工作线程 panic 不再让任务永久 Running、UI 空转）；退出时 3 秒超时收尾；
+  主 panic 钩子同时弹窗与落日志。
+- **防双开与偏好安全**：命名互斥量单实例守卫（`--allow-multi` 可跳过）；
+  偏好文件原子写（临时文件 + rename，失败回退覆写），强杀不留半截配置。
+- **门禁测试**：`tests/readme_sync.rs`（README 功能表与页面数同步）、
+  `tests/architecture.rs`（UI 不直连 tools、tools 不依赖 egui）在 CI 中作为普通测试运行，漂移即红。
 
 ## 构建
 
@@ -162,35 +177,16 @@ cargo build --release \
 
 ### 沙箱构建环境
 
-本项目在 **无 crates.io / rustup 访问权限** 的沙箱中完成交叉编译，工具链位于
-`/home/user/toolchain/`（由 [build.sh](build.sh) 的 `TOOLCHAIN_ENV` 引用）：
-
-| 组件 | 来源 | 用途 |
-|---|---|---|
-| rustc / cargo 1.100.1 | PyPI `rustc-bin` 系列 wheel | 编译器 |
-| Zig 0.17.1 | PyPI `ziglang` wheel | **链接器**（`zig cc`），自带 mingw/UCRT 导入库 |
-| `-Zbuild-std` | Rust 源码 (rust-lang/rust @1.100.1，含 `library/backtrace` 子模块) + GitHub 离线 vendor 的 std 闭包与 egui 全栈（`/home/user/toolchain/vendor-egui`、`/tmp/vendor-egui-config.toml`） | 为目标平台编译 std 及全部依赖 |
-| `.cargo/x86_64-pc-windows-gnu.json` | `rustc --print target-spec-json` 定制 | 将默认的 `-lmsvcrt` 改为 **`-lucrtbase`**（UCRT 运行时） |
-| `zig-cc-windows-gnu.sh` | 包装脚本 | 指定 Zig 为链接器，补充沙箱桩导入库搜索路径（`-L/home/user/toolchain/stublibs`，仅沙箱链接用） |
-| `rustc-wrapper.sh`（RUSTC_WRAPPER） | 包装脚本 | 注入 `-C link-self-contained=no -C linker-features=-lld`（cargo 对自定义 JSON target 会丢弃 rustflags；发行版无自包含链接组件、系统无 lld） |
-
-关键点：
-
-- **离线依赖**：2.0 起 GUI 依赖 eframe/egui 栈，沙箱构建从本地 vendor 目录
-  （`/home/user/toolchain/vendor-egui`，由 `/tmp/vendor-egui-config.toml` 指向）解析，并启用 `offline`。
-- **`sandbox.config.toml`** 设置 `-C link-self-contained=no`，链接器指向 Zig 包装脚本；它只被
-  `build.sh` 显式引用，不影响普通环境。
-- **自定义 target spec** 文件名保持 `x86_64-pc-windows-gnu`，使配置键
-  `[target.x86_64-pc-windows-gnu]` 继续生效；`late-link-args` 中的 `msvcrt`
-  全部替换为 `ucrtbase`（UCRT 为微软当前维护的 C 运行时，Win10+ 内置）。
-- **PE 子系统**：Windows GUI 目标默认链接 GUI 子系统，构建后经解析 PE 头确认 `Subsystem = 2`
-  （CI 同样校验）。
+无 crates.io / rustup 访问的沙箱中，可用 PyPI 工具链 + GitHub vendor 源做 `-Zbuild-std`
+离线交叉编译（Zig 链接器、UCRT 定制 target spec、桩导入库等全部细节见
+[`docs/sandbox-build.md`](docs/sandbox-build.md)；一键命令见上文 `build.sh` 小节）。
+普通环境不受影响：`cargo build --release` 即可，勿使用沙箱脚本。
 
 ## 项目结构
 
 ```text
 toolrs/
-├── Cargo.toml               # 2.0.0：egui/eframe 0.38.1 + egui_plot 0.39.0 + serde
+├── Cargo.toml               # egui/eframe 0.38.1 + egui_plot 0.39.0 + serde（版本以文件内为准）
 ├── Cargo.lock               # 依赖版本锁定（CI 与离线构建共用）
 ├── build.sh                 # 沙箱一键交叉编译（自动检测 egui vendor 配置）
 ├── sandbox.config.toml      # 沙箱专用链接配置（不影响普通环境）
@@ -200,7 +196,12 @@ toolrs/
 ├── docs/
 │   ├── refactor-2.0-audit.md       # 2.0 重构审计（耦合点与迁移清单）
 │   ├── audit/                      # plan-2 阶段 0：baseline / feature-matrix / known-issues
-│   └── ui/design-system.md         # 设计系统：Token 与组件规范
+│   ├── ui/design-system.md         # 设计系统：Token 与组件规范
+│   ├── plan.md                     # 历史 plan.md 引用索引（plan-2/plan-3 对照）
+│   └── sandbox-build.md            # 沙箱离线交叉构建环境说明（自 README 迁出）
+├── tests/
+│   ├── readme_sync.rs              # 文档同步门禁：README 功能表行数 vs PageId::ALL
+│   └── architecture.rs             # 分层门禁：ui 不直连 tools、tools 不依赖 egui
 └── src/
     ├── main.rs              # eframe 入口：panic→MessageBox、DPI 感知、NativeOptions
     ├── app.rs               # ToolApp：主题应用、事件轮询、shell 分发、退出确认
@@ -277,7 +278,7 @@ cargo test --release --target .cargo/x86_64-pc-windows-gnu.json \
     -Zbuild-std=std,panic_abort -Zjson-target-spec
 ```
 
-单元测试共 **137 个**（CI 在 Windows 真机执行全绿），覆盖：
+单元测试共 **143 个**（140 个 `src/` 内单测 + `tests/` 下 3 个集成门禁测试；CI 在 Windows 真机执行全绿），覆盖：
 
 - **PNG/DEFLATE**（7 个）：CRC-32、Adler-32 已知答案；块结构校验；
   deflate↔自研解码器往返（伪随机 / 重复文本 / 0~65536 字节边界）；
@@ -305,6 +306,9 @@ cargo test --release --target .cargo/x86_64-pc-windows-gnu.json \
 - **plan-2 增量**（10 个）：风险等级映射（L0–L3/强确认判定）、ToolError 分类变体展示文本、
   导航键持久化归一化（去重/上限）、页面 key 唯一往返、全局搜索匹配排序、
   最近/收藏与偏好同步、任务已用时长格式化、主题语义 Token、性能历史清空。
+- **plan-3 批次 A**（6 个）：任务 panic 兜底收敛（`Failed` 终态）、`finish` 幂等、
+  偏好原子写往返与覆盖；集成门禁测试：README 功能表与页面数同步、
+  分层约束（UI 不直连 tools〔基线白名单〕、tools 不依赖 egui）。
 
 本沙箱无法直接运行 Windows exe，测试以 `cargo check --tests` 交叉编译验证，运行结果以 CI 真机为准；
 PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/UI/噪声/重复/1920×1080
@@ -315,7 +319,7 @@ PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/
 `.github/workflows/ci.yml`（零第三方 Action 依赖，仅 `actions/checkout` + `actions/upload-artifact`）：
 
 1. **test**（`windows-latest`，GNU 工具链原生）：`cargo fmt --check` 门禁 → `cargo clippy --all-targets`
-   报告输出（存量警告不门禁）→ `cargo test` 在真机运行全部单元测试。
+   报告输出（存量警告不门禁）→ `cargo test` 在真机运行全部单元测试（含 `tests/` 文档同步与分层门禁测试）。
 2. **build**（依赖 test）：`cargo build --release` → PowerShell 校验 PE 头
    `e_lfanew → OptionalHeader.Subsystem == 2 (GUI)` → 生成 `SHA256SUMS` → 上传 artifact（exe + SHA256SUMS + Cargo.lock）。
 3. **release**：推送 `v*` tag 时创建 GitHub Release 并附 `toolrs.exe` + `SHA256SUMS`。
@@ -366,6 +370,8 @@ PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/
   结束他人拥有的进程、写入 Hosts、新增/删除本地用户。
   程序本身 **不常驻提权**（保持 `asInvoker`，双击不弹 UAC）；上述操作在非提权时
   按钮置灰，可通过标题栏「以管理员运行」经 UAC 重启后再操作（重启前提示未保存状态将丢失）。
+- **单实例**：同一登录会话内重复双击只会提示「已在运行」并退出（命名互斥量随进程存活，进程崩溃后自动失效）；
+  确需多开使用 `toolrs.exe --allow-multi`。与剪贴板历史的「仅内存」策略叠加，双开的竞态面已收敛。
 
 ## 许可证
 
