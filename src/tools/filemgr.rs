@@ -66,14 +66,51 @@ fn io_err(ctx: &str, e: &std::io::Error) -> String {
     }
 }
 
+/// 长路径适配：短路径/相对路径原样返回；过长本地/UNC 绝对路径由
+/// `scan::api_path` 加 verbatim 前缀（本地 `\\?\`、UNC `\\?\UNC\`），
+/// 绕过 MAX_PATH(260) 限制（不依赖注册表 LongPathsEnabled）。仅内部操作使用，
+/// Entry.path 仍保存普通形式供显示（ShellExecute 等场合用原路径）。
+fn vpath(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    let api = crate::tools::scan::api_path(&s);
+    if api == s {
+        p.to_path_buf()
+    } else {
+        PathBuf::from(api)
+    }
+}
+
+/// 还原 verbatim 前缀为普通显示形式（以 verbatim 根枚举时子项自带此前缀，
+/// 存入 Entry 前剥离以保持界面路径干净）。
+fn strip_v(s: &str) -> String {
+    crate::tools::scan::strip_prefix(s)
+}
+
+fn display_path(p: &Path) -> PathBuf {
+    PathBuf::from(strip_v(&p.to_string_lossy()))
+}
+
+/// 跟随符号链接读取元数据；长路径内部自动使用 verbatim 前缀。
+pub fn path_metadata(path: &Path) -> Option<std::fs::Metadata> {
+    std::fs::metadata(vpath(path)).ok()
+}
+
+pub fn path_is_dir(path: &Path) -> bool {
+    path_metadata(path).map(|m| m.is_dir()).unwrap_or(false)
+}
+
+pub fn path_exists(path: &Path) -> bool {
+    vpath(path).exists()
+}
+
 /// 由路径构建条目（读取 symlink_metadata；is_dir 跟随解析）。
 fn entry_of(path: &Path, name: String) -> Option<Entry> {
-    let sm = std::fs::symlink_metadata(path).ok()?;
+    let sm = std::fs::symlink_metadata(vpath(path)).ok()?;
     let attrs = {
         use std::os::windows::fs::MetadataExt;
         sm.file_attributes()
     };
-    let is_dir = std::fs::metadata(path).map(|m| m.is_dir()).unwrap_or(false);
+    let is_dir = path_is_dir(path);
     let modified = sm
         .modified()
         .ok()
@@ -81,7 +118,7 @@ fn entry_of(path: &Path, name: String) -> Option<Entry> {
         .map(|d| d.as_secs() as i64);
     Some(Entry {
         name,
-        path: path.to_path_buf(),
+        path: display_path(path),
         is_dir,
         size: if is_dir { 0 } else { sm.len() },
         modified,
@@ -93,7 +130,7 @@ fn entry_of(path: &Path, name: String) -> Option<Entry> {
 /// 枚举一个目录的直接子项。条目级错误（个别文件无权限）跳过；
 /// 目录本身不可读则返回 Err。
 pub fn list_dir(dir: &Path) -> Result<Vec<Entry>, String> {
-    let rd = std::fs::read_dir(dir).map_err(|e| io_err("读取目录失败", &e))?;
+    let rd = std::fs::read_dir(vpath(dir)).map_err(|e| io_err("读取目录失败", &e))?;
     let mut out = Vec::new();
     for item in rd.flatten() {
         let path = item.path();
@@ -201,7 +238,7 @@ pub fn quick_folders() -> Vec<(String, PathBuf)> {
 
     fn pick(api: Option<PathBuf>, fallback: PathBuf) -> PathBuf {
         match api {
-            Some(p) if p.is_dir() => p,
+            Some(p) if path_is_dir(&p) => display_path(&p),
             _ => fallback,
         }
     }
@@ -289,7 +326,7 @@ pub fn quick_folders() -> Vec<(String, PathBuf)> {
             };
             (label.to_string(), pick(known_folder(guid), fallback))
         })
-        .filter(|(_, p)| p.is_dir())
+        .filter(|(_, p)| path_is_dir(p))
         .collect()
 }
 
@@ -416,7 +453,7 @@ fn resolve_dots(p: PathBuf) -> PathBuf {
             other => out.push(other.as_os_str()),
         }
     }
-    out
+    display_path(&out)
 }
 
 /// 地址栏输入解析：去引号/空白、展开 %VAR%、相对路径拼到当前目录、
@@ -435,7 +472,7 @@ pub fn normalize_input(input: &str, current: &Path) -> PathBuf {
         return resolve_dots(base.join(rest.trim_start_matches('\\')));
     }
     let p = PathBuf::from(&expanded);
-    if p.is_absolute() {
+    if p.is_absolute() || expanded.starts_with(r"\\") {
         return resolve_dots(p);
     }
     if p.has_root() {
@@ -501,7 +538,7 @@ pub fn validate_name(name: &str) -> Result<(), String> {
 /// dest_dir 下首个不与现有文件冲突的目标路径（重名追加 (2)、(3)…）。
 pub fn unique_dest(dest_dir: &Path, file_name: &str) -> PathBuf {
     let first = dest_dir.join(file_name);
-    if !first.exists() {
+    if !path_exists(&first) {
         return first;
     }
     let p = Path::new(file_name);
@@ -516,7 +553,7 @@ pub fn unique_dest(dest_dir: &Path, file_name: &str) -> PathBuf {
     let mut n = 2;
     loop {
         let cand = dest_dir.join(format!("{stem} ({n}){ext}"));
-        if !cand.exists() {
+        if !path_exists(&cand) {
             return cand;
         }
         n += 1;
@@ -551,11 +588,11 @@ pub fn open_path(path: &Path) -> Result<(), String> {
 pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf, String> {
     validate_name(name)?;
     let path = parent.join(name);
-    if path.exists() {
+    if path_exists(&path) {
         return Err(format!("已存在同名项：{}", path.display()));
     }
-    std::fs::create_dir(&path).map_err(|e| io_err("新建文件夹失败", &e))?;
-    Ok(path)
+    std::fs::create_dir(vpath(&path)).map_err(|e| io_err("新建文件夹失败", &e))?;
+    Ok(display_path(&path))
 }
 
 /// 重命名（含仅大小写变化的两步法：旧名→临时名→新名）。
@@ -567,7 +604,7 @@ pub fn rename_entry(path: &Path, new_name: &str) -> Result<PathBuf, String> {
         .to_path_buf();
     let target = parent.join(new_name);
     if target == path {
-        return Ok(path.to_path_buf());
+        return Ok(display_path(path));
     }
     let old_name = path
         .file_name()
@@ -578,32 +615,34 @@ pub fn rename_entry(path: &Path, new_name: &str) -> Result<PathBuf, String> {
         let pid = std::process::id();
         let mut tmp = parent.join(format!(".toolrs-rename-{pid}-{new_name}"));
         let mut n = 2;
-        while tmp.exists() {
+        while path_exists(&tmp) {
             tmp = parent.join(format!(".toolrs-rename-{pid}-{n}-{new_name}"));
             n += 1;
         }
-        std::fs::rename(path, &tmp).map_err(|e| io_err("重命名失败", &e))?;
-        if let Err(e) = std::fs::rename(&tmp, &target) {
-            let _ = std::fs::rename(&tmp, path); // 回滚
+        std::fs::rename(vpath(path), &vpath(&tmp)).map_err(|e| io_err("重命名失败", &e))?;
+        if let Err(e) = std::fs::rename(&vpath(&tmp), &vpath(&target)) {
+            let _ = std::fs::rename(&vpath(&tmp), vpath(path)); // 回滚
             return Err(io_err("重命名失败", &e));
         }
-        return Ok(target);
+        return Ok(display_path(&target));
     }
-    if target.exists() {
+    if path_exists(&target) {
         return Err(format!("目标已存在：{}", target.display()));
     }
-    std::fs::rename(path, &target).map_err(|e| io_err("重命名失败", &e))?;
-    Ok(target)
+    std::fs::rename(vpath(path), &vpath(&target)).map_err(|e| io_err("重命名失败", &e))?;
+    Ok(display_path(&target))
 }
 
 fn is_symlink(p: &Path) -> bool {
-    std::fs::symlink_metadata(p)
+    std::fs::symlink_metadata(vpath(p))
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(false)
 }
 
 fn root_key(p: &Path) -> String {
-    p.components()
+    let plain = display_path(p);
+    plain
+        .components()
         .next()
         .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
         .unwrap_or_default()
@@ -618,7 +657,7 @@ fn dir_size_depth(path: &Path, depth: usize) -> u64 {
     if depth > MAX_DEPTH {
         return 0;
     }
-    let Ok(sm) = std::fs::symlink_metadata(path) else {
+    let Ok(sm) = std::fs::symlink_metadata(vpath(path)) else {
         return 0;
     };
     if sm.file_type().is_symlink() {
@@ -627,7 +666,7 @@ fn dir_size_depth(path: &Path, depth: usize) -> u64 {
     if !sm.is_dir() {
         return sm.len();
     }
-    let Ok(rd) = std::fs::read_dir(path) else {
+    let Ok(rd) = std::fs::read_dir(vpath(path)) else {
         return 0;
     };
     rd.flatten()
@@ -636,18 +675,19 @@ fn dir_size_depth(path: &Path, depth: usize) -> u64 {
 }
 
 fn entry_size(p: &Path) -> u64 {
-    if p.is_dir() && !is_symlink(p) {
+    if !is_symlink(p) && path_is_dir(p) {
         dir_size(p)
     } else {
-        std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+        path_metadata(p).map(|m| m.len()).unwrap_or(0)
     }
 }
 
 fn remove_recursive(p: &Path) -> Result<(), String> {
-    if is_symlink(p) || !p.is_dir() {
-        std::fs::remove_file(p).map_err(|e| io_err(&format!("删除失败 {}", p.display()), &e))
+    let vp = vpath(p);
+    if is_symlink(p) || !std::fs::metadata(&vp).map(|m| m.is_dir()).unwrap_or(false) {
+        std::fs::remove_file(&vp).map_err(|e| io_err(&format!("删除失败 {}", p.display()), &e))
     } else {
-        std::fs::remove_dir_all(p).map_err(|e| io_err(&format!("删除失败 {}", p.display()), &e))
+        std::fs::remove_dir_all(&vp).map_err(|e| io_err(&format!("删除失败 {}", p.display()), &e))
     }
 }
 
@@ -669,10 +709,10 @@ fn copy_recursive(
     if cancel.load(Ordering::Relaxed) {
         return Err("已取消".into());
     }
-    let sm = std::fs::symlink_metadata(src).map_err(|e| io_err("读取源失败", &e))?;
+    let sm = std::fs::symlink_metadata(vpath(src)).map_err(|e| io_err("读取源失败", &e))?;
     if sm.is_dir() {
-        std::fs::create_dir_all(dest).map_err(|e| io_err("创建目标目录失败", &e))?;
-        let rd = std::fs::read_dir(src).map_err(|e| io_err("读取源目录失败", &e))?;
+        std::fs::create_dir_all(vpath(dest)).map_err(|e| io_err("创建目标目录失败", &e))?;
+        let rd = std::fs::read_dir(vpath(src)).map_err(|e| io_err("读取源目录失败", &e))?;
         for item in rd.flatten() {
             let child_dest = dest.join(item.file_name());
             copy_recursive(
@@ -688,7 +728,8 @@ fn copy_recursive(
         Ok(())
     } else {
         // 符号链接经 fs::copy 跟随目标内容；链接到目录时系统报错并向上冒泡
-        std::fs::copy(src, dest).map_err(|e| io_err(&format!("复制失败 {}", src.display()), &e))?;
+        std::fs::copy(&vpath(src), &vpath(dest))
+            .map_err(|e| io_err(&format!("复制失败 {}", src.display()), &e))?;
         *done += sm.len();
         progress(*done, total);
         Ok(())
@@ -722,7 +763,7 @@ pub fn copy_entries(
             // 同卷移动：重命名即可（目标经 unique_dest 避冲突）
             let dest = unique_dest(dest_dir, &fname);
             let sz = entry_size(src);
-            std::fs::rename(src, &dest)
+            std::fs::rename(&vpath(src), &vpath(&dest))
                 .map_err(|e| io_err(&format!("移动失败 {}", src.display()), &e))?;
             done += sz;
             progress(done, total);
@@ -785,7 +826,7 @@ pub fn search_recursive(
         if cancel.load(Ordering::Relaxed) {
             return Err("已取消".into());
         }
-        let Ok(rd) = std::fs::read_dir(&dir) else {
+        let Ok(rd) = std::fs::read_dir(vpath(&dir)) else {
             continue;
         };
         for item in rd.flatten() {
@@ -804,7 +845,7 @@ pub fn search_recursive(
                     truncated = true;
                 }
             }
-            if depth < MAX_DEPTH && !is_symlink(&path) && path.is_dir() {
+            if depth < MAX_DEPTH && !is_symlink(&path) && path_is_dir(&path) {
                 stack.push((path, depth + 1));
             }
         }
@@ -880,6 +921,10 @@ mod tests {
         );
         assert_eq!(normalize_input("", &cur), cur);
         assert_eq!(normalize_input("..", &cur), PathBuf::from(r"C:\base"));
+        assert_eq!(
+            normalize_input(r"\\?\C:\base\sub\..\other", &cur),
+            PathBuf::from(r"C:\base\other")
+        );
     }
 
     #[test]
@@ -980,7 +1025,62 @@ mod tests {
     fn quick_folders_exist_and_include_home() {
         let folders = quick_folders();
         assert!(!folders.is_empty());
-        assert!(folders.iter().all(|(_, p)| p.is_dir()));
+        assert!(folders.iter().all(|(_, p)| path_is_dir(p)));
         assert!(folders.iter().any(|(label, _)| label == "主文件夹"));
+    }
+
+    #[test]
+    fn vpath_only_wraps_long_absolute_paths() {
+        let short = PathBuf::from(r"C:\short\file.txt");
+        assert_eq!(vpath(&short), short);
+        let rel = PathBuf::from(r"relative\path");
+        assert_eq!(vpath(&rel), rel);
+        let long_rel = PathBuf::from(format!("relative\\{}", "r".repeat(250)));
+        assert_eq!(vpath(&long_rel), long_rel);
+        let device = PathBuf::from(r"\\.\PhysicalDrive0");
+        assert_eq!(vpath(&device), device);
+        let long = PathBuf::from(format!(r"C:\{}", "a".repeat(250)));
+        assert!(long.to_string_lossy().len() > 240);
+        assert_eq!(
+            vpath(&long).to_string_lossy(),
+            format!(r"\\?\{}", long.display())
+        );
+        // 幂等：已带前缀不变
+        assert_eq!(vpath(&vpath(&long)), vpath(&long));
+        let unc = PathBuf::from(format!(r"\\server\share\{}", "b".repeat(240)));
+        assert_eq!(
+            vpath(&unc).to_string_lossy(),
+            format!(r"\\?\UNC\server\share\{}", "b".repeat(240))
+        );
+    }
+
+    #[test]
+    fn strip_v_roundtrips_verbatim() {
+        assert_eq!(strip_v(r"\\?\C:\foo\bar"), r"C:\foo\bar");
+        assert_eq!(strip_v(r"\\?\UNC\srv\sh\x"), r"\\srv\sh\x");
+        assert_eq!(strip_v(r"C:\plain"), r"C:\plain");
+    }
+
+    #[test]
+    fn long_path_verbatim_roundtrip() {
+        let root = tempdir("long");
+        // 每个组件均小于 Windows 的 255 字符限制，但完整路径超过 MAX_PATH。
+        let base = root.join(format!("base-{}", "x".repeat(240)));
+        let deep = base.join(format!("deep-{}", "y".repeat(80)));
+        let file = deep.join("payload.txt");
+        std::fs::create_dir_all(vpath(&deep)).unwrap();
+        std::fs::write(vpath(&file), b"long path").unwrap();
+
+        assert!(path_is_dir(&deep));
+        assert!(path_exists(&file));
+        let entries = list_dir(&deep).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].path, file);
+        assert_eq!(dir_size(&deep), 9);
+        let digest = crate::tools::hash::hash_file(&file.to_string_lossy()).unwrap();
+        assert_eq!(digest.len(), 64);
+
+        let _ = std::fs::remove_dir_all(vpath(&base));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -72,7 +72,7 @@ hosts 预览、环境变量列表，**没有目录浏览能力**。可复用资�
 | 文件图标 | SHGetFileInfoW 提取系统小图标并按扩展名缓存为纹理（失败回退 📁/📄） | 真机验证渲染效果 |
 | 多选（Ctrl/Shift） | 单选 + 内部剪贴板 | 多选集合与批量确认 |
 | 递归搜索 | 当前目录名称过滤 | 复用「文件搜索」页或任务化全盘搜索 |
-| 长路径（>260） | 依赖 OS/应用清单兼容，错误如实提示 | `\\?\` 前缀策略（注意与显示路径换算） |
+| 长路径（>260） | std::fs/哈希/属性经 `scan::api_path` 在 >240 UTF-16 代码单元时加 verbatim 前缀 | 回收站、ShellExecute 与 Explorer 等 legacy Shell API 仍可能受 MAX_PATH 限制，需真机复验 |
 | 大文件 SHA-256 右键项 | 不在右键菜单（避免 UI 线程阻塞） | 任务化哈希（新增 Outcome） |
 | 已知文件夹重定向（OneDrive） | SHGetKnownFolderPath 优先（官方 FOLDERID 真值），失败回退 %USERPROFILE% 布局 | — |
 
@@ -94,3 +94,8 @@ hosts 预览、环境变量列表，**没有目录浏览能力**。可复用资�
   GetDIBits 转 RGBA，按扩展名/目录缓存为 egui 纹理，失败回退徽章）；
   快速访问改走 SHGetKnownFolderPath（含官方 FOLDERID 真值，自动适应
   OneDrive 重定向，失败回退 %USERPROFILE% 布局）。
+- **第四轮**：长路径支持——`scan::api_path()` 为 >240 UTF-16 代码单元的本地/UNC
+  绝对路径添加 verbatim 前缀（本地 `\\?\`、UNC `\\?\UNC\`），已有前缀/
+  device 路径保持原样；`filemgr` 的枚举、复制/移动/删除/测大小/搜索、属性与
+  异步 SHA-256 共用该转换，`strip_v()` 保持显示路径干净。回收站与
+  ShellExecute/Explorer 等 legacy Shell API 仍可能受 MAX_PATH 限制，错误会如实提示。
