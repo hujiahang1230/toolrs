@@ -48,8 +48,7 @@ fn main() -> eframe::Result<()> {
                 0
             } else {
                 let name = util::wide("Local\\ToolRS-SingleInstance");
-                let handle =
-                    unsafe { ffi::CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr()) };
+                let handle = unsafe { ffi::CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr()) };
                 if handle == 0 || unsafe { ffi::GetLastError() } == ffi::ERROR_ALREADY_EXISTS {
                     unsafe {
                         let text =

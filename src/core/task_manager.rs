@@ -458,7 +458,10 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        assert!(got_failed_outcome, "panic 任务 3 秒内应收到 Failed 终态事件");
+        assert!(
+            got_failed_outcome,
+            "panic 任务 3 秒内应收到 Failed 终态事件"
+        );
         let rec = tm
             .snapshot()
             .into_iter()

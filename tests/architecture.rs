@@ -27,8 +27,8 @@ const KNOWN_UI_TOOLS_FILES: &[&str] = &[
 ];
 
 fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
-    let entries = std::fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("读取 {} 失败：{e}", dir.display()));
+    let entries =
+        std::fs::read_dir(dir).unwrap_or_else(|e| panic!("读取 {} 失败：{e}", dir.display()));
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {

@@ -274,7 +274,10 @@ mod tests {
         // 覆盖已有文件：Windows 下 rename 语义在此走“先删后 rename”分支
         write_atomic(&path, "a = 2\n").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "a = 2\n");
-        assert!(!dir.join("prefs.toml.tmp").exists(), "临时文件应已被 rename 消费");
+        assert!(
+            !dir.join("prefs.toml.tmp").exists(),
+            "临时文件应已被 rename 消费"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

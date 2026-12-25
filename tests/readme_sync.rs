@@ -6,19 +6,22 @@
 
 fn manifest_file(rel: &str) -> String {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("读取 {} 失败：{e}", path.display()))
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("读取 {} 失败：{e}", path.display()))
 }
 
 fn count_all_pages(app_state_src: &str) -> usize {
-    let start = app_state_src.find("pub const ALL").expect("PageId::ALL 定义缺失");
+    let start = app_state_src
+        .find("pub const ALL")
+        .expect("PageId::ALL 定义缺失");
     let after = &app_state_src[start..];
     let end = after.find("];").expect("PageId::ALL 未闭合");
     after[..end].matches("PageId::").count()
 }
 
 fn count_readme_feature_rows(readme: &str) -> usize {
-    let start = readme.find("## 界面与功能").expect("README 界面与功能章节缺失");
+    let start = readme
+        .find("## 界面与功能")
+        .expect("README 界面与功能章节缺失");
     let after = &readme[start..];
     let end = after.find("### plan-2 增量").unwrap_or(after.len());
     after[..end]
