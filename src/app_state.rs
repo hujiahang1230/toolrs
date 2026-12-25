@@ -10,9 +10,9 @@ use crate::core::settings::UserPreferences;
 use crate::core::task_manager::TaskManager;
 use crate::platform::windows::{clipboard::ClipboardWatcher, elevation};
 use crate::tools::{
-    batchrename, cliphist, disk, dns, du, dup, env, errcode, filemgr, find, hash, hosts, net, netstat, perf,
-    ping, port, privacy::Pv, ps, reg, shot, shutdown, startup, svc, sysinfo, texttool, unlock,
-    users, whoami,
+    batchrename, cliphist, disk, dns, du, dup, env, errcode, filemgr, find, hash, hosts, net,
+    netstat, perf, ping, port, privacy::Pv, ps, reg, shot, shutdown, startup, svc, sysinfo,
+    texttool, unlock, users, whoami,
 };
 use crate::ui::components::{
     confirm_dialog::ConfirmRequest, input_dialog::InputDialogState, toast::ToastState,
@@ -1353,10 +1353,7 @@ impl AppState {
             }
             Err(e) => {
                 self.fm_entries.clear();
-                self.notify_error(format!(
-                    "无法打开目录 {}：{e}",
-                    self.fm_current.display()
-                ));
+                self.notify_error(format!("无法打开目录 {}：{e}", self.fm_current.display()));
             }
         }
         let stale = match &self.fm_selected {
@@ -1442,23 +1439,17 @@ impl AppState {
             return;
         }
         let tasks = self.tasks.clone();
-        let id = tasks.start(
-            "彻底删除文件",
-            TaskKind::FileOp,
-            move |cancel, tx| {
-                let r = filemgr::delete_permanent(&paths, &cancel, &mut |done, total| {
-                    let pct = if total > 0 {
-                        (done as f32 / total as f32).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    tx.report("正在删除文件…", Some(pct));
-                });
-                tx.finish(Outcome::FileOp(
-                    r.map(|n| format!("已彻底删除 {n} 项")),
-                ));
-            },
-        );
+        let id = tasks.start("彻底删除文件", TaskKind::FileOp, move |cancel, tx| {
+            let r = filemgr::delete_permanent(&paths, &cancel, &mut |done, total| {
+                let pct = if total > 0 {
+                    (done as f32 / total as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                tx.report("正在删除文件…", Some(pct));
+            });
+            tx.finish(Outcome::FileOp(r.map(|n| format!("已彻底删除 {n} 项"))));
+        });
         if self.begin_task(id, "彻底删除") {
             self.fm_task = id;
         }

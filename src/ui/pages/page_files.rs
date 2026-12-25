@@ -10,7 +10,9 @@ use crate::ui::components::{
     page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
-use eframe::egui::{self, Align, Button, Color32, Key, Label, Layout, RichText, Sense, TextEdit, Ui};
+use eframe::egui::{
+    self, Align, Button, Color32, Key, Label, Layout, RichText, Sense, TextEdit, Ui,
+};
 use egui_extras::{Column, TableBuilder};
 use std::path::{Path, PathBuf};
 
@@ -113,8 +115,7 @@ fn file_manager(ui: &mut Ui, state: &mut AppState) {
                     .lock_focus(true),
             );
             if ui.input(|i| i.key_pressed(Key::Enter)) {
-                let target =
-                    filemgr::normalize_input(&state.fm_address_text, &state.fm_current);
+                let target = filemgr::normalize_input(&state.fm_address_text, &state.fm_current);
                 state.fm_address_edit = false;
                 state.fm_navigate(target);
             } else if ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -340,7 +341,8 @@ fn make_props(p: &Path) -> FmProps {
         .map(|d| crate::util::local_time_string(d.as_secs() as i64))
         .unwrap_or_else(|| "—".to_string());
     FmProps {
-        name: p.file_name()
+        name: p
+            .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| p.display().to_string()),
         path: p.to_path_buf(),

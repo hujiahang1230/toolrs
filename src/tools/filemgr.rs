@@ -80,7 +80,9 @@ pub fn list_dir(dir: &Path) -> Result<Vec<Entry>, String> {
             use std::os::windows::fs::MetadataExt;
             sm.file_attributes()
         };
-        let is_dir = std::fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
+        let is_dir = std::fs::metadata(&path)
+            .map(|m| m.is_dir())
+            .unwrap_or(false);
         let modified = sm
             .modified()
             .ok()
@@ -100,9 +102,7 @@ pub fn list_dir(dir: &Path) -> Result<Vec<Entry>, String> {
 }
 
 fn name_cmp(a: &Entry, b: &Entry) -> std::cmp::Ordering {
-    a.name
-        .to_lowercase()
-        .cmp(&b.name.to_lowercase())
+    a.name.to_lowercase().cmp(&b.name.to_lowercase())
 }
 
 /// 排序：文件夹恒置前，其余按 key（ascending 决定是否反转）；
@@ -361,9 +361,28 @@ pub fn validate_name(name: &str) -> Result<(), String> {
     let stem = name.split('.').next().unwrap_or(name).to_uppercase();
     let reserved = matches!(
         stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL"
-            | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6" | "COM7" | "COM8" | "COM9"
-            | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6" | "LPT7" | "LPT8" | "LPT9"
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
     );
     if reserved {
         return Err(format!("「{stem}」是保留设备名，不能用作文件名"));
@@ -520,8 +539,7 @@ fn remove_recursive(p: &Path) -> Result<(), String> {
     if is_symlink(p) || !p.is_dir() {
         std::fs::remove_file(p).map_err(|e| io_err(&format!("删除失败 {}", p.display()), &e))
     } else {
-        std::fs::remove_dir_all(p)
-            .map_err(|e| io_err(&format!("删除失败 {}", p.display()), &e))
+        std::fs::remove_dir_all(p).map_err(|e| io_err(&format!("删除失败 {}", p.display()), &e))
     }
 }
 
@@ -535,7 +553,10 @@ fn copy_recursive(
     depth: usize,
 ) -> Result<(), String> {
     if depth > MAX_DEPTH {
-        return Err(format!("路径层级过深（可能存在循环符号链接）：{}", src.display()));
+        return Err(format!(
+            "路径层级过深（可能存在循环符号链接）：{}",
+            src.display()
+        ));
     }
     if cancel.load(Ordering::Relaxed) {
         return Err("已取消".into());
@@ -546,7 +567,15 @@ fn copy_recursive(
         let rd = std::fs::read_dir(src).map_err(|e| io_err("读取源目录失败", &e))?;
         for item in rd.flatten() {
             let child_dest = dest.join(item.file_name());
-            copy_recursive(&item.path(), &child_dest, cancel, done, total, progress, depth + 1)?;
+            copy_recursive(
+                &item.path(),
+                &child_dest,
+                cancel,
+                done,
+                total,
+                progress,
+                depth + 1,
+            )?;
         }
         Ok(())
     } else {
@@ -708,10 +737,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let p = std::env::temp_dir().join(format!(
-            "toolrs-fm-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
+        let p =
+            std::env::temp_dir().join(format!("toolrs-fm-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&p).unwrap();
         p
     }
@@ -730,13 +757,9 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut last = (0u64, 0u64);
         // 复制整个 src 目录到 dst
-        let n = copy_entries(
-            &[src_dir.clone()],
-            &dst_dir,
-            false,
-            &cancel,
-            &mut |d, t| last = (d, t),
-        )
+        let n = copy_entries(&[src_dir.clone()], &dst_dir, false, &cancel, &mut |d, t| {
+            last = (d, t)
+        })
         .unwrap();
         assert_eq!(n, 1);
         assert_eq!(last, (12, 12));
@@ -756,8 +779,7 @@ mod tests {
         assert!(!f.exists() || renamed != f);
 
         // 剪切移动单文件到 dst 根（跨目录同卷 rename 快路径）
-        let n = copy_entries(&[renamed.clone()], &dst_dir, true, &cancel, &mut |_, _| {})
-            .unwrap();
+        let n = copy_entries(&[renamed.clone()], &dst_dir, true, &cancel, &mut |_, _| {}).unwrap();
         assert_eq!(n, 1);
         assert!(!renamed.exists());
         assert!(dst_dir.join("A.TXT").exists());
