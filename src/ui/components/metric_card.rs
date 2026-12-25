@@ -24,7 +24,9 @@ pub fn metric_card(
         }
         if let Some(f) = fraction {
             ui.add_space(SPACE_2);
-            ui.add(egui::ProgressBar::new(f.clamp(0.0, 1.0)));
+            ui.add(
+                egui::ProgressBar::new(f.clamp(0.0, 1.0)).desired_width(ui.available_width()),
+            );
         }
     });
 }

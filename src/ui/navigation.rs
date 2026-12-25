@@ -93,11 +93,14 @@ fn nav_item(ui: &mut Ui, state: &mut AppState, page: PageId, collapsed: bool) {
         if selected {
             btn = btn.fill(ui.visuals().selection.bg_fill);
         }
-        let row_w = ui.available_width();
         let mut clicked = false;
         let mut toggle_fav = false;
         ui.horizontal(|ui| {
-            let resp = ui.add_sized([(row_w - 30.0).max(40.0), 30.0], btn);
+            // 在行内实测可用宽度并为星标预留 40px（按钮约 28px + 间距）：
+            // 此前在 horizontal 之外测宽，ScrollArea 内容宽度可超出侧栏面板，
+            // 导致主按钮与星标被面板边缘截断（真机截图证实）。
+            let avail = ui.available_width();
+            let resp = ui.add_sized([(avail - 40.0).max(40.0), 30.0], btn);
             if resp.clicked() {
                 clicked = true;
             }

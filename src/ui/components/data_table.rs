@@ -40,11 +40,13 @@ pub enum ColSpec {
 }
 
 impl ColSpec {
-    fn to_column(&self, clip: bool) -> Column {
+    fn to_column(&self) -> Column {
+        // 全部列裁剪：单元格文本不得溢出到邻列（真机截图证实未裁剪列会互相重叠）；
+        // 完整文本仍可通过右键复制整行 / 导出获得，不受裁剪影响。
         match self {
-            ColSpec::Exact(w) => Column::exact(*w).clip(clip).resizable(true),
-            ColSpec::Auto => Column::auto().clip(clip),
-            ColSpec::Remainder(_w) => Column::remainder().clip(clip),
+            ColSpec::Exact(w) => Column::exact(*w).clip(true).resizable(true),
+            ColSpec::Auto => Column::auto().clip(true),
+            ColSpec::Remainder(_w) => Column::remainder().clip(true),
         }
     }
 }
@@ -73,8 +75,8 @@ where
         .resizable(true)
         .sense(Sense::click())
         .cell_layout(Layout::left_to_right(Align::Center));
-    for (i, spec) in columns.iter().enumerate() {
-        builder = builder.column(spec.to_column(i + 1 == columns.len()));
+    for spec in columns.iter() {
+        builder = builder.column(spec.to_column());
     }
 
     let headers_vec: Vec<String> = headers.iter().map(|h| h.to_string()).collect();
@@ -96,7 +98,8 @@ where
                     for c in 0..columns.len() {
                         let text = cell_ref(r, c);
                         let (_rect, resp) = row.col(|ui| {
-                            ui.label(text);
+                            // 单行截断：固定行高下禁止换行（换行会与相邻行重叠，真机截图证实）
+                            ui.add(egui::Label::new(text).truncate());
                         });
                         if resp.clicked() {
                             *selected_ref = Some(r);
