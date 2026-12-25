@@ -149,10 +149,7 @@ fn file_manager(ui: &mut Ui, state: &mut AppState) {
             ui.set_width(168.0);
             ui.strong("快速访问");
             for (label, p) in filemgr::quick_folders() {
-                if ui
-                    .add(egui::SelectableLabel::new(state.fm_current == p, label))
-                    .clicked()
-                {
+                if nav_side_button(ui, label, state.fm_current == p) {
                     state.fm_navigate(p);
                 }
             }
@@ -164,10 +161,7 @@ fn file_manager(ui: &mut Ui, state: &mut AppState) {
                 } else {
                     format!("{}  {}", d.label, d.root.display())
                 };
-                if ui
-                    .add(egui::SelectableLabel::new(state.fm_current == d.root, text))
-                    .clicked()
-                {
+                if nav_side_button(ui, text, state.fm_current == d.root) {
                     state.fm_navigate(d.root.clone());
                 }
             }
@@ -210,6 +204,19 @@ fn file_manager(ui: &mut Ui, state: &mut AppState) {
     if !renaming_at_start {
         keyboard_shortcuts(ui, state);
     }
+}
+
+/// 侧栏导航项：选中时填充选择色（与导航栏一致的视觉语言）
+fn nav_side_button(ui: &mut Ui, label: String, selected: bool) -> bool {
+    let mut b = if selected {
+        Button::new(RichText::new(label).color(Color32::WHITE))
+    } else {
+        Button::new(RichText::new(label))
+    };
+    if selected {
+        b = b.fill(ui.visuals().selection.bg_fill);
+    }
+    ui.add(b).clicked()
 }
 
 fn fm_paste(state: &mut AppState) {

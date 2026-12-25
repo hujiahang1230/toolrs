@@ -254,7 +254,7 @@ pub fn drives() -> Vec<DriveInfo> {
 
 /// 面包屑：从根到当前路径的每一段 (显示名, 路径)。
 pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
-    let mut chain: Vec<PathBuf> = path.ancestors().collect();
+    let mut chain: Vec<PathBuf> = path.ancestors().map(|p| p.to_path_buf()).collect();
     chain.reverse();
     chain
         .iter()
