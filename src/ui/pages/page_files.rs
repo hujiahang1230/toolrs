@@ -291,7 +291,7 @@ fn fm_paste(state: &mut AppState) {
 }
 
 fn open_entry(state: &mut AppState, p: &Path) {
-    if p.is_dir() {
+    if filemgr::path_is_dir(p) {
         state.fm_navigate(p.to_path_buf());
     } else if let Err(e) = filemgr::open_path(p) {
         state.notify_error(e);
@@ -422,7 +422,7 @@ fn commit_rename(state: &mut AppState) {
 }
 
 fn make_props(p: &Path) -> FmProps {
-    let meta = std::fs::metadata(p).ok();
+    let meta = filemgr::path_metadata(p);
     let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
     let (kind_label, size_label) = if is_dir {
         (

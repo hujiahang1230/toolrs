@@ -126,6 +126,25 @@ pub fn add_prefix(p: &str) -> String {
     }
 }
 
+/// 文件系统 API 用路径：短路径、相对路径、已有 verbatim/device 前缀保持原样；
+/// 超过 240 UTF-16 代码单元的本地盘符/UNC 绝对路径添加 verbatim 前缀，
+/// 以绕过 MAX_PATH，而不依赖系统的 LongPathsEnabled 开关。
+pub fn api_path(p: &str) -> String {
+    if p.starts_with(r"\\?\") || p.starts_with(r"\\.\") {
+        return p.to_string();
+    }
+    if p.encode_utf16().count() <= 240 {
+        return p.to_string();
+    }
+    let bytes = p.as_bytes();
+    let drive = bytes.first().map(|b| b.is_ascii_alphabetic()).unwrap_or(false)
+        && bytes.get(1) == Some(&b':');
+    if !drive && !p.starts_with(r"\\") {
+        return p.to_string();
+    }
+    add_prefix(p)
+}
+
 /// 云占位属性判定 (纯函数)
 pub fn is_cloud_placeholder(attrs: u32) -> bool {
     attrs & ffi::FILE_ATTRIBUTE_OFFLINE != 0

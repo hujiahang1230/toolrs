@@ -1416,7 +1416,7 @@ impl AppState {
                     self.fm_refresh();
                     return;
                 }
-                Err(_) if parent.join(&name).exists() => {
+                Err(_) if filemgr::path_exists(&parent.join(&name)) => {
                     name = format!("新建文件夹 ({n})");
                     n += 1;
                     if n > 100 {
