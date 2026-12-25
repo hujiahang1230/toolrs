@@ -278,7 +278,7 @@ cargo test --release --target .cargo/x86_64-pc-windows-gnu.json \
     -Zbuild-std=std,panic_abort -Zjson-target-spec
 ```
 
-单元测试共 **149 个**（146 个 `src/` 内单测 + `tests/` 下 3 个集成门禁测试；CI 在 Windows 真机执行全绿），覆盖：
+单元测试共 **150 个**（147 个 `src/` 内单测 + `tests/` 下 3 个集成门禁测试；CI 在 Windows 真机执行全绿），覆盖：
 
 - **PNG/DEFLATE**（7 个）：CRC-32、Adler-32 已知答案；块结构校验；
   deflate↔自研解码器往返（伪随机 / 重复文本 / 0~65536 字节边界）；

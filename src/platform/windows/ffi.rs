@@ -816,6 +816,34 @@ pub struct BITMAPINFO {
     pub bmiColors: [DWORD; 1],
 }
 
+#[repr(C)]
+pub struct SHFILEINFOW {
+    pub hIcon: HANDLE,
+    pub iIcon: i32,
+    pub dwAttributes: DWORD,
+    pub szDisplayName: [u16; 260],
+    pub szTypeName: [u16; 80],
+}
+
+#[repr(C)]
+pub struct BITMAP {
+    pub bmType: i32,
+    pub bmWidth: i32,
+    pub bmHeight: i32,
+    pub bmWidthBytes: i32,
+    pub bmPlanes: WORD,
+    pub bmBitsPixel: WORD,
+    pub bmBits: *mut core::ffi::c_void,
+    pub bmSizeImage: DWORD,
+    pub bmReserved1: DWORD,
+    pub bmReserved2: DWORD,
+}
+
+pub const SHGFI_ICON: u32 = 0x0000_0100;
+pub const SHGFI_SMALLICON: u32 = 0x0000_0001;
+pub const SHGFI_USEFILEATTRIBUTES: u32 = 0x0000_0010;
+pub const DIB_RGB_COLORS: u32 = 0;
+
 /// 与 Windows SDK 一致：#pragma pack(2)，总大小14字节
 #[repr(C, packed(2))]
 #[derive(Clone, Copy)]
@@ -898,6 +926,7 @@ extern "system" {
     pub fn IsClipboardFormatAvailable(format: u32) -> BOOL;
     pub fn GetCursorInfo(pci: *mut CURSORINFO) -> BOOL;
     pub fn GetIconInfo(hIcon: HANDLE, piconinfo: *mut ICONINFO) -> BOOL;
+    pub fn DestroyIcon(hIcon: HANDLE) -> BOOL;
     pub fn DrawIconEx(
         hdc: isize,
         xLeft: i32,
@@ -917,6 +946,16 @@ extern "system" {
     pub fn CreateCompatibleBitmap(hdc: isize, cx: i32, cy: i32) -> isize;
     pub fn DeleteDC(hdc: isize) -> BOOL;
     pub fn DeleteObject(hObject: isize) -> BOOL;
+    pub fn GetObjectW(hObject: HANDLE, c: i32, pvBuffer: *mut core::ffi::c_void) -> i32;
+    pub fn GetDIBits(
+        hdc: isize,
+        hbmp: HANDLE,
+        uStartScan: u32,
+        cScanLines: u32,
+        lpvBits: *mut core::ffi::c_void,
+        lpbi: *mut BITMAPINFO,
+        uUsage: u32,
+    ) -> i32;
     pub fn SelectObject(hdc: isize, h: isize) -> isize;
     pub fn BitBlt(
         hdc: isize,
@@ -1446,6 +1485,19 @@ extern "system" {
     pub fn SHBrowseForFolderW(lpbi: *const BROWSEINFOW) -> *mut c_void;
     pub fn SHFileOperationW(lpFileOp: *mut SHFILEOPSTRUCTW) -> i32;
     pub fn SHGetPathFromIDListW(pidl: *const c_void, pszPath: *mut WCHAR) -> BOOL;
+    pub fn SHGetFileInfoW(
+        pszPath: *const WCHAR,
+        dwFileAttributes: DWORD,
+        psfi: *mut SHFILEINFOW,
+        cbFileInfo: DWORD,
+        uFlags: u32,
+    ) -> usize;
+    pub fn SHGetKnownFolderPath(
+        rfid: *const GUID,
+        dwFlags: DWORD,
+        hToken: HANDLE,
+        ppszPath: *mut *mut WCHAR,
+    ) -> i32;
 }
 
 #[link(name = "ole32")]

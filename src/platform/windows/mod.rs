@@ -5,3 +5,4 @@ pub mod clipboard;
 pub mod dialogs;
 pub mod elevation;
 pub mod ffi;
+pub mod icons; // SHGetFileInfoW 文件图标提取（HICON → RGBA）

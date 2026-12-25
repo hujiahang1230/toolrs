@@ -608,6 +608,8 @@ pub struct AppState {
     pub fm_search_root: PathBuf,
     pub fm_search_task: u64,
     pub fm_hash_task: u64,
+    pub fm_icons: HashMap<String, egui::TextureHandle>,
+    pub fm_icon_fail: HashSet<String>,
 
     // —— 启动项 / 已安装 ——
     pub startup_items: Vec<startup::Item>,
@@ -868,6 +870,8 @@ impl AppState {
             fm_search_root: filemgr::home_dir(),
             fm_search_task: 0,
             fm_hash_task: 0,
+            fm_icons: HashMap::new(),
+            fm_icon_fail: HashSet::new(),
 
             startup_items: Vec::new(),
             startup_cat_idx: 0,

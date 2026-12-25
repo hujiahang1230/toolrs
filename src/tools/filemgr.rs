@@ -172,20 +172,125 @@ pub fn home_dir() -> PathBuf {
     PathBuf::from("C:\\\\")
 }
 
-/// 快速访问：主文件夹与标准 Shell 文件夹（%USERPROFILE% 约定布局，
+/// 快速访问：经 SHGetKnownFolderPath 取标准 Shell 文件夹（自动适应
+/// OneDrive 重定向），失败回退 %USERPROFILE% 约定布局；只保留存在的目录。
 /// 只保留实际存在的目录；OneDrive 重定向场景下以驱动器栏兜底）。
 pub fn quick_folders() -> Vec<(String, PathBuf)> {
+    use crate::platform::windows::ffi;
     let home = home_dir();
-    let cand: Vec<(String, PathBuf)> = vec![
-        ("主文件夹".into(), home.clone()),
-        ("桌面".into(), home.join("Desktop")),
-        ("文档".into(), home.join("Documents")),
-        ("下载".into(), home.join("Downloads")),
-        ("图片".into(), home.join("Pictures")),
-        ("音乐".into(), home.join("Music")),
-        ("视频".into(), home.join("Videos")),
+
+    fn known_folder(guid: ffi::GUID) -> Option<PathBuf> {
+        unsafe {
+            let mut psz: *mut u16 = std::ptr::null_mut();
+            if ffi::SHGetKnownFolderPath(&guid, 0, 0, &mut psz) != 0 || psz.is_null() {
+                return None;
+            }
+            let mut len = 0usize;
+            while *psz.add(len) != 0 {
+                len += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(psz, len));
+            ffi::CoTaskMemFree(psz as *mut core::ffi::c_void);
+            if s.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(s))
+            }
+        }
+    }
+
+    fn pick(api: Option<PathBuf>, fallback: PathBuf) -> PathBuf {
+        match api {
+            Some(p) if p.is_dir() => p,
+            _ => fallback,
+        }
+    }
+
+    // FOLDERID 真值（官方头文件）：Profile/Desktop/Documents/Downloads/Pictures/Music/Videos
+    let specs: Vec<(&str, ffi::GUID, &str)> = vec![
+        (
+            "主文件夹",
+            ffi::GUID {
+                Data1: 0x5E6C858F,
+                Data2: 0x0E22,
+                Data3: 0x4760,
+                Data4: [0x9A, 0xFE, 0xEA, 0x93, 0xCE, 0xB4, 0x66, 0xA9],
+            },
+            "",
+        ),
+        (
+            "桌面",
+            ffi::GUID {
+                Data1: 0xB4BFCC3A,
+                Data2: 0xDB2C,
+                Data3: 0x424C,
+                Data4: [0xB0, 0x29, 0x7F, 0xE9, 0x9A, 0x87, 0xC6, 0x41],
+            },
+            "Desktop",
+        ),
+        (
+            "文档",
+            ffi::GUID {
+                Data1: 0xFDD39AD0,
+                Data2: 0x238F,
+                Data3: 0x46AF,
+                Data4: [0xAD, 0xB4, 0x6C, 0x85, 0x41, 0xFF, 0x9C, 0x00],
+            },
+            "Documents",
+        ),
+        (
+            "下载",
+            ffi::GUID {
+                Data1: 0x374DE290,
+                Data2: 0x123F,
+                Data3: 0x4565,
+                Data4: [0x91, 0x64, 0x39, 0xC1, 0x3E, 0x6E, 0x4B, 0xA2],
+            },
+            "Downloads",
+        ),
+        (
+            "图片",
+            ffi::GUID {
+                Data1: 0x33EAFD81,
+                Data2: 0x11A5,
+                Data3: 0x4BDF,
+                Data4: [0x8C, 0x99, 0x3A, 0x25, 0x06, 0x99, 0x52, 0x33],
+            },
+            "Pictures",
+        ),
+        (
+            "音乐",
+            ffi::GUID {
+                Data1: 0x4BD8D571,
+                Data2: 0x6D19,
+                Data3: 0x48D3,
+                Data4: [0xBE, 0x97, 0x42, 0x22, 0x20, 0x08, 0x0E, 0x43],
+            },
+            "Music",
+        ),
+        (
+            "视频",
+            ffi::GUID {
+                Data1: 0x18989B1D,
+                Data2: 0x99B5,
+                Data3: 0x455B,
+                Data4: [0x84, 0x1C, 0xAB, 0x7C, 0x74, 0xE4, 0xDD, 0xFC],
+            },
+            "Videos",
+        ),
     ];
-    cand.into_iter().filter(|(_, p)| p.is_dir()).collect()
+    specs
+        .into_iter()
+        .map(|(label, guid, sub)| {
+            let fallback = if sub.is_empty() {
+                home.clone()
+            } else {
+                home.join(sub)
+            };
+            (label.to_string(), pick(known_folder(guid), fallback))
+        })
+        .filter(|(_, p)| p.is_dir())
+        .collect()
 }
 
 /// 逻辑驱动器枚举（卷标可能为空，由界面层回退类型名）。
@@ -869,5 +974,13 @@ mod tests {
         assert!(names.contains(&"Top.TXT") && names.contains(&"inner.txt"));
         assert!(search_recursive(&root, "  ", &cancel, &mut |_| {}).is_err());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn quick_folders_exist_and_include_home() {
+        let folders = quick_folders();
+        assert!(!folders.is_empty());
+        assert!(folders.iter().all(|(_, p)| p.is_dir()));
+        assert!(folders.iter().any(|(label, _)| label == "主文件夹"));
     }
 }
