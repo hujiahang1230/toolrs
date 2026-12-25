@@ -93,7 +93,10 @@ fn file_manager(ui: &mut Ui, state: &mut AppState) {
             fm_paste(state);
         }
         let eff_now = effective_selection(state);
-        if ui.add_enabled(!eff_now.is_empty(), Button::new("删除…")).clicked() {
+        if ui
+            .add_enabled(!eff_now.is_empty(), Button::new("删除…"))
+            .clicked()
+        {
             state.fm_request_delete_bin(eff_now.clone());
         }
         if ui
@@ -192,7 +195,11 @@ fn file_manager(ui: &mut Ui, state: &mut AppState) {
                     ui.label(format!(
                         "递归搜索结果（根目录：{}，共 {} 项；双击文件夹进入）",
                         state.fm_search_root.display(),
-                        state.fm_search_results.as_ref().map(|v| v.len()).unwrap_or(0)
+                        state
+                            .fm_search_results
+                            .as_ref()
+                            .map(|v| v.len())
+                            .unwrap_or(0)
                     ));
                     if ui.button("清除搜索").clicked() {
                         state.fm_search_results = None;
@@ -547,8 +554,7 @@ fn file_table(ui: &mut Ui, state: &mut AppState) {
         })
         .body(|mut body| {
             for e in &rows {
-                let is_sel =
-                    selected.as_ref() == Some(&e.path) || checked.contains(&e.path);
+                let is_sel = selected.as_ref() == Some(&e.path) || checked.contains(&e.path);
                 let multi: Vec<PathBuf> = if checked.contains(&e.path) && checked.len() > 1 {
                     checked.clone()
                 } else {

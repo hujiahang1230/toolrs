@@ -1557,14 +1557,10 @@ impl AppState {
     pub fn fm_start_hash(&mut self, path: PathBuf) {
         let path_s = path.to_string_lossy().into_owned();
         let tasks = self.tasks.clone();
-        let id = tasks.start(
-            "SHA-256 校验",
-            TaskKind::FileHash,
-            move |_cancel, tx| {
-                let r = hash::hash_file(&path_s);
-                tx.finish(Outcome::FileHash(path, r));
-            },
-        );
+        let id = tasks.start("SHA-256 校验", TaskKind::FileHash, move |_cancel, tx| {
+            let r = hash::hash_file(&path_s);
+            tx.finish(Outcome::FileHash(path, r));
+        });
         if self.begin_task(id, "SHA-256 校验") {
             self.fm_hash_task = id;
         }
@@ -2113,7 +2109,11 @@ impl AppState {
                         self.fm_checked.clear();
                         self.notify_success(format!(
                             "递归搜索完成：找到 {n} 项{}",
-                            if truncated { "（结果过多已截断至 5000 项）" } else { "" }
+                            if truncated {
+                                "（结果过多已截断至 5000 项）"
+                            } else {
+                                ""
+                            }
                         ));
                     }
                     Err(e) => self.notify_error(e),

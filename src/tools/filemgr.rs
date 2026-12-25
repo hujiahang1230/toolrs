@@ -861,8 +861,7 @@ mod tests {
         std::fs::write(root.join("a").join("b").join("deep.log"), "3").unwrap();
         let cancel = AtomicBool::new(false);
         let mut seen = 0u64;
-        let (hits, truncated) =
-            search_recursive(&root, "txt", &cancel, &mut |v| seen = v).unwrap();
+        let (hits, truncated) = search_recursive(&root, "txt", &cancel, &mut |v| seen = v).unwrap();
         assert!(!truncated);
         assert!(seen >= 3);
         assert_eq!(hits.len(), 2);
