@@ -1,16 +1,26 @@
 //! 文件图标提取：SHGetFileInfoW 取 HICON → GetIconInfo → GetDIBits 转 RGBA。
-//! 任意一步失败返回 None，界面层回退文字徽章；句柄/位图用后即毁，无泄漏。
+//! 支持小图标和大图标；任意一步失败返回 None，界面层回退文字徽章；
+//! 句柄/位图用后即毁，无泄漏。不涉及 Shell 缩略图处理器或 COM 扩展。
 
 use crate::platform::windows::ffi;
 use crate::util;
 use std::path::{Path, PathBuf};
 
 /// 取小图标的 RGBA 像素（alpha 不预乘，行序自上而下）。
+pub fn small_icon_rgba(path: &Path, is_dir: bool) -> Option<(u32, u32, Vec<u8>)> {
+    icon_rgba(path, is_dir, ffi::SHGFI_SMALLICON)
+}
+
+/// 取大图标的 RGBA 像素；与小图标共用同一句柄/位图释放链路。
+pub fn large_icon_rgba(path: &Path, is_dir: bool) -> Option<(u32, u32, Vec<u8>)> {
+    icon_rgba(path, is_dir, ffi::SHGFI_LARGEICON)
+}
+
 /// 文件按扩展名取图标（SHGFI_USEFILEATTRIBUTES，文件不存在也可）；
 /// 目录用真实路径取系统文件夹图标。
-pub fn small_icon_rgba(path: &Path, is_dir: bool) -> Option<(u32, u32, Vec<u8>)> {
+fn icon_rgba(path: &Path, is_dir: bool, size_flag: u32) -> Option<(u32, u32, Vec<u8>)> {
     let (target, flags) = if is_dir {
-        (path.to_path_buf(), ffi::SHGFI_ICON | ffi::SHGFI_SMALLICON)
+        (path.to_path_buf(), ffi::SHGFI_ICON | size_flag)
     } else {
         let ext = path
             .extension()
@@ -18,7 +28,7 @@ pub fn small_icon_rgba(path: &Path, is_dir: bool) -> Option<(u32, u32, Vec<u8>)>
             .unwrap_or_default();
         (
             PathBuf::from(format!("dummy{ext}")),
-            ffi::SHGFI_ICON | ffi::SHGFI_SMALLICON | ffi::SHGFI_USEFILEATTRIBUTES,
+            ffi::SHGFI_ICON | size_flag | ffi::SHGFI_USEFILEATTRIBUTES,
         )
     };
     let target_w = util::wide(&target.to_string_lossy());

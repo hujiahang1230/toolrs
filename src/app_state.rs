@@ -610,6 +610,9 @@ pub struct AppState {
     pub fm_hash_task: u64,
     pub fm_icons: HashMap<String, egui::TextureHandle>,
     pub fm_icon_fail: HashSet<String>,
+    /// 大图标独立于小图标缓存，避免在详情列表中提取不必要的大图。
+    pub fm_large_icon_cache: HashMap<String, egui::TextureHandle>,
+    pub fm_large_icon_fail: HashSet<String>,
     /// 文件列表显示模式：false = 详情列表，true = 大图标。
     pub fm_large_icons: bool,
 
@@ -874,6 +877,8 @@ impl AppState {
             fm_hash_task: 0,
             fm_icons: HashMap::new(),
             fm_icon_fail: HashSet::new(),
+            fm_large_icon_cache: HashMap::new(),
+            fm_large_icon_fail: HashSet::new(),
             fm_large_icons: false,
 
             startup_items: Vec::new(),

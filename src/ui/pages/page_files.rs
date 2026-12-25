@@ -713,36 +713,82 @@ fn visible_entries(state: &AppState) -> Vec<filemgr::Entry> {
         .collect()
 }
 
-/// 提取并缓存当前可见条目的系统图标；失败进入负缓存，避免每帧重复调用 Shell。
+/// 提取并缓存当前可见条目的小图标；失败进入负缓存，避免每帧重复调用 Shell。
 fn prepare_icons(
     ui: &Ui,
     state: &mut AppState,
     rows: &[filemgr::Entry],
 ) -> HashMap<String, egui::TextureHandle> {
     let ctx = ui.ctx().clone();
+    prepare_icon_set(
+        &ctx,
+        rows,
+        false,
+        &mut state.fm_icons,
+        &mut state.fm_icon_fail,
+    );
+    state.fm_icons.clone()
+}
+
+/// 大图标独立缓存，只在大图标模式下提取，避免详情列表产生多余开销。
+fn prepare_large_icons(
+    ui: &Ui,
+    state: &mut AppState,
+    rows: &[filemgr::Entry],
+) -> HashMap<String, egui::TextureHandle> {
+    let ctx = ui.ctx().clone();
+    prepare_icon_set(
+        &ctx,
+        rows,
+        true,
+        &mut state.fm_large_icon_cache,
+        &mut state.fm_large_icon_fail,
+    );
+    state.fm_large_icon_cache.clone()
+}
+
+fn prepare_icon_set(
+    ctx: &egui::Context,
+    rows: &[filemgr::Entry],
+    large: bool,
+    cache: &mut HashMap<String, egui::TextureHandle>,
+    fail: &mut std::collections::HashSet<String>,
+) {
     for e in rows {
         let key = icon_key(e);
-        if !state.fm_icons.contains_key(&key) && !state.fm_icon_fail.contains(&key) {
-            let made = (|| {
-                let (w, h, rgba) =
-                    crate::platform::windows::icons::small_icon_rgba(&e.path, e.is_dir)?;
-                if w == 0 || h == 0 || rgba.len() != (w as usize) * (h as usize) * 4 {
-                    return None;
-                }
-                let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-                Some(ctx.load_texture(format!("fm-icon-{key}"), img, egui::TextureOptions::NEAREST))
-            })();
-            match made {
-                Some(tex) => {
-                    state.fm_icons.insert(key, tex);
-                }
-                None => {
-                    state.fm_icon_fail.insert(key);
-                }
+        if cache.contains_key(&key) || fail.contains(&key) {
+            continue;
+        }
+        let made = (|| {
+            let (w, h, rgba) = if large {
+                crate::platform::windows::icons::large_icon_rgba(&e.path, e.is_dir)?
+            } else {
+                crate::platform::windows::icons::small_icon_rgba(&e.path, e.is_dir)?
+            };
+            if w == 0 || h == 0 || rgba.len() != (w as usize) * (h as usize) * 4 {
+                return None;
+            }
+            let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+            let texture = if large {
+                ctx.load_texture(
+                    format!("fm-large-icon-{key}"),
+                    img,
+                    egui::TextureOptions::LINEAR,
+                )
+            } else {
+                ctx.load_texture(format!("fm-icon-{key}"), img, egui::TextureOptions::NEAREST)
+            };
+            Some(texture)
+        })();
+        match made {
+            Some(tex) => {
+                cache.insert(key, tex);
+            }
+            None => {
+                fail.insert(key);
             }
         }
     }
-    state.fm_icons.clone()
 }
 
 fn file_view(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
@@ -1031,7 +1077,7 @@ fn file_table(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 /// 大图标模式：按可用宽度分行排列，保留相同的选中、重命名和右键操作。
 fn file_grid(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     let rows = visible_entries(state);
-    let icons = prepare_icons(ui, state, &rows);
+    let icons = prepare_large_icons(ui, state, &rows);
     let checked = state.fm_checked.clone();
     let (ctrl_down, shift_down) = ui.input(|i| (i.modifiers.ctrl, i.modifiers.shift));
     let selected = state.fm_selected.clone();
@@ -1076,7 +1122,7 @@ fn file_grid(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         .inner_margin(Margin::same(6))
                         .show(ui, |ui| {
                             ui.set_width(112.0);
-                            ui.set_min_height(88.0);
+                            ui.set_min_height(112.0);
                             ui.vertical_centered(|ui| {
                                 if is_renaming {
                                     let r = ui.add(TextEdit::singleline(&mut edit_name));
@@ -1093,7 +1139,7 @@ fn file_grid(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                                             ui.add(egui::Image::from_texture(
                                                 egui::load::SizedTexture::new(
                                                     tex.id(),
-                                                    egui::vec2(32.0, 32.0),
+                                                    egui::vec2(48.0, 48.0),
                                                 ),
                                             ));
                                         }
@@ -1182,8 +1228,14 @@ fn preview_pane(ui: &mut Ui, state: &AppState, palette: &Palette) {
                 ui.label("无法读取所选项的详情");
                 return;
             };
+            let key = icon_key(&entry);
+            let icon_cache = if state.fm_large_icons {
+                &state.fm_large_icon_cache
+            } else {
+                &state.fm_icons
+            };
             ui.vertical_centered(|ui| {
-                match state.fm_icons.get(&icon_key(&entry)) {
+                match icon_cache.get(&key) {
                     Some(tex) => {
                         ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(
                             tex.id(),

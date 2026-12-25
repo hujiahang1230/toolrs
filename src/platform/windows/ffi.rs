@@ -840,6 +840,7 @@ pub struct BITMAP {
 }
 
 pub const SHGFI_ICON: u32 = 0x0000_0100;
+pub const SHGFI_LARGEICON: u32 = 0x0000_0000;
 pub const SHGFI_SMALLICON: u32 = 0x0000_0001;
 pub const SHGFI_USEFILEATTRIBUTES: u32 = 0x0000_0010;
 
