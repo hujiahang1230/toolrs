@@ -60,6 +60,8 @@ pub enum Outcome {
     Shot(Result<shot::Shot, String>),
     Diagnostics(Vec<DiagnosticItem>),
     Hardware(Vec<HardwareRow>),
+    /// 任务兜底失败（工作线程 panic 被 catch_unwind 捕获后由 TaskManager 发送）
+    Failed(String),
 }
 
 /// 任务通道事件
