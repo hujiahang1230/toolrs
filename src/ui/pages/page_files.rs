@@ -624,10 +624,12 @@ fn file_table(ui: &mut Ui, state: &mut AppState) {
                             ui.horizontal(|ui| {
                                 match icons.get(&icon_key(e)) {
                                     Some(tex) => {
-                                        ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(
-                                            tex.id(),
-                                            egui::vec2(16.0, 16.0),
-                                        )));
+                                        ui.add(egui::Image::from_texture(
+                                            egui::load::SizedTexture::new(
+                                                tex.id(),
+                                                egui::vec2(16.0, 16.0),
+                                            ),
+                                        ));
                                     }
                                     None => {
                                         ui.label(if e.is_dir { "📁" } else { "📄" });
