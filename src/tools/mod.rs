@@ -24,6 +24,7 @@ pub mod ps;
 pub mod reg;
 pub mod scan; // v0.3 4.1 统一扫描器 (§2.5 约定唯一实现)
 pub mod shot;
+pub mod shot_edit;
 pub mod shutdown; // 3.11 定时关机/重启
 pub mod startup;
 pub mod svc;

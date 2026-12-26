@@ -23,7 +23,7 @@
 | 重复文件 duplicates | 文件 | 三级漏斗找重复、标记删除走回收站 | B |
 | 文件解锁 file_unlock | 文件 | Restart Manager 占用进程列举/结束 | B |
 | 批量改名 batch_rename | 文件 | 规则预览、冲突检测、两阶段改名、回滚与撤销 | B |
-| 截图 screenshot | 文件 | 全屏/窗口/框选/显示器截图，PNG/BMP 保存或复制剪贴板 | B |
+| 截图 screenshot | 文件 | 全屏/其他活动窗口/框选/显示器截图，缩放预览、裁剪/旋转/翻转、矩形/箭头/文字标注、撤销与会话历史，PNG/BMP 保存或复制带标注图片到剪贴板 | B |
 | 注册表 registry | 系统配置 | 键树浏览、新建字符串/DWORD、删除值（确认） | B |
 | 启动项 startup | 系统配置 | 多来源枚举、一键启停（Run 镜像键/.disabled/schtasks/服务启动类型）、删除 | B |
 | 已安装程序 installed_apps | 系统配置 | 卸载注册表枚举、启动卸载程序 | A |

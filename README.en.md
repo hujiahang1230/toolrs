@@ -16,11 +16,11 @@ no runtime dependencies — just `toolrs.exe`.
 - **Overview / System** — dashboard, system info, hardware inventory, read-only diagnostics with a 0–100 health score and HTML report export.
 - **Performance & processes** — live CPU/memory/network/disk charts, process list with detail panel and confirm-guarded termination (with PID-reuse revalidation), services management via SCM.
 - **Network** — adapters, TCP connection table, port probe, ping and DNS lookup tools.
-- **Files** — SHA-256 hashing, big-file / filename search, disk-usage analysis, duplicate finder (size → partial hash → full SHA-256, deletes go to the Recycle Bin), file-unlock via Restart Manager, batch rename with preview/conflict detection/two-phase rename/undo, multi-mode screenshots (full screen / window / region / monitor, PNG/BMP/clipboard).
+- **Files** — SHA-256 hashing, big-file / filename search, disk-usage analysis, duplicate finder (size → partial hash → full SHA-256, deletes go to the Recycle Bin), file-unlock via Restart Manager, batch rename with preview/conflict detection/two-phase rename/undo, and a screenshot editor (full screen / other active window / region / monitor, zoomable preview, crop, rotate/flip, rectangle/arrow/text annotations, undo, session history, quick PNG save, PNG/BMP export and annotated clipboard copy).
 - **System configuration** — registry browser/editor, startup-item manager (registry, folders, scheduled tasks, services, browser extensions), installed-program uninstall launcher, local users & groups, visual Hosts rules editor, privacy cleanup (10 categories), in-memory clipboard history, timed shutdown/reboot with countdown.
 - **Utilities & settings** — Windows error-code lookup, text tools (SHA-256/Base64/UUID/password generation), light/dark/system themes, persisted preferences.
 
-Productivity touches: **`Ctrl+K` global search** across all pages, favorites & recent-pages in the sidebar, a **task center** for background jobs (progress/cancel), an L0–L3 risk model with strong confirmations for destructive actions, and CSV/TSV export from every table (right-click).
+Productivity touches: **`Ctrl+K` global search** across all pages, eight collapsible sidebar modules with optional favorites/recent shortcuts, a customizable preferences file path, a **task center** for background jobs (progress/cancel), an L0–L3 risk model with strong confirmations for destructive actions, and CSV/TSV export from every table (right-click).
 
 ## Architecture
 

@@ -11,8 +11,8 @@ use crate::core::task_manager::TaskManager;
 use crate::platform::windows::{clipboard::ClipboardWatcher, elevation};
 use crate::tools::{
     batchrename, cliphist, disk, dns, du, dup, env, errcode, filemgr, find, hash, hosts, net,
-    netstat, perf, ping, port, privacy::Pv, ps, reg, shot, shutdown, startup, svc, sysinfo,
-    texttool, unlock, users, whoami,
+    netstat, perf, ping, port, privacy::Pv, ps, reg, shot, shot_edit, shutdown, startup, svc,
+    sysinfo, texttool, unlock, users, whoami,
 };
 use crate::ui::components::{
     confirm_dialog::ConfirmRequest, input_dialog::InputDialogState, toast::ToastState,
@@ -185,8 +185,8 @@ impl PageId {
             PageId::Hardware => "hardware 硬件 设备",
             PageId::Diagnostics => "diagnostics 诊断 健康 检查",
             PageId::Performance => "performance monitor cpu 性能 监控 实时",
-            PageId::Processes => "process task manager 进程 任务管理器",
-            PageId::Services => "service 服务",
+            PageId::Processes => "process task manager 进程 任务管理器 进程与服务",
+            PageId::Services => "service 服务 进程与服务",
             PageId::Network => "network 网络 网卡 连接",
             PageId::NetworkTools => "ping dns 网络工具 探测",
             PageId::Files => "hash hosts 环境变量 文件工具",
@@ -247,13 +247,13 @@ impl PageId {
                 id: self,
                 label: "进程",
                 icon: "≣",
-                group: "进程与服务",
+                group: "进程和服务",
             },
             PageId::Services => PageMeta {
                 id: self,
                 label: "服务",
                 icon: "⚙",
-                group: "进程与服务",
+                group: "进程和服务",
             },
             PageId::Network => PageMeta {
                 id: self,
@@ -494,11 +494,17 @@ pub struct DupRow {
 pub struct AppState {
     pub prefs: UserPreferences,
     pub prefs_dirty: bool,
+    /// 当前有效偏好文件及设置页中的待保存路径。
+    pub prefs_path: PathBuf,
+    pub prefs_path_edit: String,
     pub notifications: NotificationCenter,
     pub toast: ToastState,
     pub tasks: Arc<TaskManager>,
     pub current_page: PageId,
     pub sidebar_collapsed: bool,
+    /// 模块导航仅展开一个模块；快捷入口单独收起，避免左侧一次罗列全部页面。
+    pub expanded_nav_group: Option<String>,
+    pub nav_shortcuts_open: bool,
     pub status_message: String,
     /// 最近使用（最近在前，上限 6）与收藏页面；初始值来自偏好持久化
     pub recent_pages: Vec<PageId>,
@@ -718,6 +724,7 @@ pub struct AppState {
     pub shot_info: String,
     pub shot_texture: Option<egui::TextureHandle>,
     pub shot_texture_dirty: bool,
+    pub shot_editor: shot_edit::EditorState,
 
     // —— 解锁 ——
     pub unlock_path: String,
@@ -763,16 +770,21 @@ impl AppState {
         let mut prefs = prefs;
         prefs.normalized();
         let sidebar_collapsed = prefs.sidebar_collapsed;
+        let initial_prefs_path = crate::core::settings::prefs_path();
         let recent_keys = prefs.recent_pages.clone();
         let favorite_keys = prefs.favorite_pages.clone();
         Self {
             prefs,
             prefs_dirty: false,
+            prefs_path: initial_prefs_path.clone(),
+            prefs_path_edit: initial_prefs_path.to_string_lossy().into_owned(),
             notifications: NotificationCenter::new(),
             toast: ToastState::default(),
             tasks: Arc::new(TaskManager::new()),
             current_page: PageId::Dashboard,
             sidebar_collapsed,
+            expanded_nav_group: Some(PageId::Dashboard.group().to_string()),
+            nav_shortcuts_open: false,
             status_message: "就绪".into(),
             recent_pages: recent_keys
                 .iter()
@@ -971,6 +983,7 @@ impl AppState {
             shot_info: "尚未截图 — 点击上方按钮开始".into(),
             shot_texture: None,
             shot_texture_dirty: false,
+            shot_editor: shot_edit::EditorState::new(),
 
             unlock_path: String::new(),
             lockers: Vec::new(),
@@ -1120,9 +1133,21 @@ impl AppState {
         }
     }
 
+    /// 设置当前有效的偏好文件路径，并同步设置页编辑框。
+    pub fn set_prefs_path(&mut self, path: PathBuf) {
+        self.prefs_path_edit = path.to_string_lossy().into_owned();
+        self.prefs_path = path;
+    }
+
+    /// 页面变化后自动展开其所属模块，兼容仪表盘等直接改 current_page 的入口。
+    pub fn reveal_nav_group(&mut self, page: PageId) {
+        self.expanded_nav_group = Some(page.group().to_string());
+    }
+
     /// 统一导航入口：切换页面并记录到“最近使用”
     pub fn navigate_to(&mut self, page: PageId) {
         self.current_page = page;
+        self.reveal_nav_group(page);
         self.record_recent(page);
     }
 
@@ -1832,36 +1857,32 @@ impl AppState {
     }
 
     pub fn start_shot(&mut self, kind: ShotKind) {
-        let delay: u64 = self.shot_delay.trim().parse().unwrap_or(0);
+        let delay: u64 = match self.shot_delay.trim().parse() {
+            Ok(value) => value,
+            Err(_) => {
+                self.notify_error("截图延迟必须是大于或等于 0 的整数");
+                return;
+            }
+        };
+        if delay > 3600 {
+            self.notify_error("截图延迟不能超过 3600 秒");
+            return;
+        }
         let with_cursor = self.shot_cursor;
         if delay > 0 {
             self.shot_info = format!("{delay} 秒后开始截图…");
         }
         let tasks = self.tasks.clone();
         let id = tasks.start("截图", TaskKind::Shot, move |cancel, tx| {
-            if delay > 0 {
-                let mut waited = 0u64;
-                while waited < delay {
-                    if cancel.load(std::sync::atomic::Ordering::SeqCst) {
-                        tx.finish(Outcome::Shot(Err("已取消".into())));
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(200));
-                    waited = (waited + 200).min(delay * 1000);
-                    if waited >= 1000 {
-                        break;
-                    }
+            let mut remaining_ms = delay.saturating_mul(1000);
+            while remaining_ms > 0 {
+                if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    tx.finish(Outcome::Shot(Err("已取消".into())));
+                    return;
                 }
-                // 继续补足不足 1 秒的片段（保持旧版整秒语义的近似）
-                let mut rest_ms = delay * 1000;
-                while rest_ms > 0 {
-                    if cancel.load(std::sync::atomic::Ordering::SeqCst) {
-                        tx.finish(Outcome::Shot(Err("已取消".into())));
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(200));
-                    rest_ms = rest_ms.saturating_sub(200);
-                }
+                let step = remaining_ms.min(200);
+                std::thread::sleep(Duration::from_millis(step));
+                remaining_ms -= step;
             }
             let r = match kind {
                 ShotKind::Full => shot::capture_full(with_cursor),
@@ -2237,9 +2258,10 @@ impl AppState {
                                 self.shot_info.push_str(&format!(" — {t}"));
                             }
                         }
+                        self.shot_editor.record_capture(&s);
                         self.shot = Some(s);
                         self.shot_texture_dirty = true;
-                        self.set_status("截图完成");
+                        self.set_status("截图完成，可在下方裁剪或添加标注");
                     }
                     Err(e) => {
                         if e == "已取消" {
@@ -2650,10 +2672,11 @@ impl AppState {
                 self.sidebar_collapsed = false;
                 self.recent_pages.clear();
                 self.favorite_pages.clear();
+                self.set_prefs_path(crate::core::settings::prefs_path());
                 if self.clipboard_watcher.is_some() {
                     self.set_clipboard_listening(true);
                 }
-                match crate::core::settings::save(&self.prefs) {
+                match crate::core::settings::save_with_path(&self.prefs_path, &self.prefs) {
                     Ok(()) => {
                         self.prefs_dirty = false;
                         self.notify_success("已恢复默认设置并保存（主题：浅色）");
@@ -3122,6 +3145,8 @@ mod tests {
     fn new_state_defaults() {
         let s = AppState::new(UserPreferences::default());
         assert_eq!(s.current_page, PageId::Dashboard);
+        assert_eq!(s.expanded_nav_group.as_deref(), Some("总览"));
+        assert!(!s.nav_shortcuts_open);
         assert_eq!(s.ping_host, "127.0.0.1");
         assert_eq!(s.errcode_input, "0x80070005");
         assert!(!s.is_elevated() || s.is_elevated());
@@ -3154,6 +3179,7 @@ mod tests {
         let mut s = AppState::new(UserPreferences::default());
         s.navigate_to(PageId::Processes);
         s.navigate_to(PageId::Settings);
+        assert_eq!(s.expanded_nav_group.as_deref(), Some("帮助与设置"));
         s.navigate_to(PageId::Processes);
         assert_eq!(s.recent_pages.first(), Some(&PageId::Processes));
         assert_eq!(

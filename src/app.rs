@@ -22,15 +22,18 @@ pub struct ToolApp {
 
 impl ToolApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        // 偏好：本机 prefs.toml（设置页保存）；eframe storage 作兜底恢复
-        let mut prefs = crate::core::settings::load();
-        if let Some(storage) = cc.storage {
-            if let Some(saved) = eframe::get_value::<UserPreferences>(storage, "toolrs_prefs") {
-                prefs = saved;
+        // 偏好：默认 prefs.toml 或用户指定的自定义文件；仅在没有设置文件时使用 eframe storage 兜底。
+        let (mut prefs, prefs_path, loaded_from_file) = crate::core::settings::load_with_path();
+        if !loaded_from_file {
+            if let Some(storage) = cc.storage {
+                if let Some(saved) = eframe::get_value::<UserPreferences>(storage, "toolrs_prefs") {
+                    prefs = saved;
+                }
             }
         }
         prefs.normalized();
-        let mut state = AppState::new(prefs.clone());
+        let mut state = AppState::new(prefs);
+        state.set_prefs_path(prefs_path);
         // 剪贴板独立监听线程（事件经 mpsc 投递；有效开关由 shell 按页面切换）
         let (tx, rx) = channel();
         let watcher = ClipboardWatcher::start(tx, false);
@@ -99,7 +102,10 @@ impl ToolApp {
             self.state.on_exit_cleanup();
             // 关闭时若偏好有变更则落盘（设置页另有显式保存按钮）
             if self.state.prefs_dirty {
-                let _ = crate::core::settings::save(&self.state.prefs);
+                let _ = crate::core::settings::save_with_path(
+                    &self.state.prefs_path,
+                    &self.state.prefs,
+                );
                 self.state.prefs_dirty = false;
             }
         }

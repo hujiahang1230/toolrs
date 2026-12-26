@@ -18,6 +18,8 @@ use std::os::raw::c_void;
 // ---------------------------------------------------------------------------
 pub type BOOL = i32;
 pub type DWORD = u32;
+/// NetAPI 的 PDWORD_PTR：指针宽度值，x64 上不能使用 32 位 DWORD。
+pub type DWORD_PTR = usize;
 pub type ULONG = u32;
 pub type WORD = u16;
 pub type BYTE = u8;
@@ -863,6 +865,11 @@ extern "system" {
     pub fn GetDC(hWnd: isize) -> isize;
     pub fn ReleaseDC(hWnd: isize, hdc: isize) -> i32;
     pub fn GetForegroundWindow() -> isize;
+    pub fn EnumWindows(
+        lpEnumFunc: Option<extern "system" fn(isize, isize) -> BOOL>,
+        lParam: isize,
+    ) -> BOOL;
+    pub fn GetWindowThreadProcessId(hWnd: isize, lpdwProcessId: *mut u32) -> u32;
     pub fn GetWindowTextW(hWnd: isize, lpString: *mut WCHAR, nMaxCount: i32) -> i32;
     pub fn GetWindowTextLengthW(hWnd: isize) -> i32;
     pub fn GetWindowRect(hWnd: isize, lpRect: *mut RECT) -> BOOL;
@@ -1581,6 +1588,7 @@ pub struct LOCALGROUP_MEMBERS_INFO_3 {
     pub lgrmi3_domainandname: *mut WCHAR,
 }
 
+// NetAPI 枚举接口的 resume_handle 是 PDWORD_PTR（指针宽度）。
 #[link(name = "netapi32")]
 extern "system" {
     pub fn NetUserEnum(
@@ -1591,7 +1599,7 @@ extern "system" {
         prefmaxlen: DWORD,
         entriesread: *mut DWORD,
         totalentries: *mut DWORD,
-        resume_handle: *mut DWORD,
+        resume_handle: *mut DWORD_PTR,
     ) -> NET_API_STATUS;
     pub fn NetUserAdd(
         servername: *const WCHAR,
@@ -1614,7 +1622,7 @@ extern "system" {
         prefmaxlen: DWORD,
         entriesread: *mut DWORD,
         totalentries: *mut DWORD,
-        resume_handle: *mut DWORD,
+        resume_handle: *mut DWORD_PTR,
     ) -> NET_API_STATUS;
     pub fn NetLocalGroupGetMembers(
         servername: *const WCHAR,
@@ -1624,7 +1632,7 @@ extern "system" {
         prefmaxlen: DWORD,
         entriesread: *mut DWORD,
         totalentries: *mut DWORD,
-        resume_handle: *mut DWORD,
+        resume_handle: *mut DWORD_PTR,
     ) -> NET_API_STATUS;
     pub fn NetLocalGroupAddMembers(
         servername: *const WCHAR,

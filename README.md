@@ -9,7 +9,7 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ```text
-版本:   2.0.2（Releases 最新 tag）
+版本:   2.0.3（Releases 最新 tag）
 依赖:   eframe / egui / egui_extras 0.38.1、egui_plot 0.39.0（Cargo.lock 锁定）
 目标:   x86_64 Windows 10/11（UCRT 运行时，PE 子系统 = Windows GUI）
 产物:   toolrs.exe（release 约 9.1 MB）
@@ -41,7 +41,7 @@
 
 1. 在 **Windows 10/11 x64** 上双击 `toolrs.exe` 启动（无控制台窗口，无需安装任何运行库）。
    同一登录会话重复双击只会提示「已在运行」并退出（单实例互斥量）；调试多开可用 `--allow-multi` 启动。
-2. 左侧点击导航按钮切换页面（分组：总览 / 系统 / 进程与服务 / 网络 / 文件 / 系统配置 / 工具 / 帮助与设置）；
+2. 左侧按八个可折叠模块组织导航（总览 / 系统 / 进程和服务 / 网络 / 文件 / 系统配置 / 工具 / 帮助与设置），当前模块自动展开，快捷入口默认收起；
    侧栏可收起为仅图标模式，偏好会自动保存；带「刷新」按钮的页面可随时重新拉取数据。
    导航支持 ☆ 收藏与「最近使用」自动记录，`Ctrl+K` 可全局搜索页面。
 3. 标题栏可切换主题（浅色 / 深色 / 跟随系统）、全局搜索（Ctrl+K）与任务中心；
@@ -80,10 +80,10 @@
 | **隐私清理** | 10 类痕迹勾选清理：最近文档、运行对话框历史、地址栏、文件打开/保存对话框历史、剪贴板、临时 Internet 文件、系统临时文件、回收站（`SHEmptyRecycleBinW`）、任务栏跳转列表、DNS 缓存（`DnsFlushResolverCache`）；可先「扫描所选」估算条目/体积，清理二次确认后逐项报告结果 |
 | **剪贴板历史** | 仅内存历史：50 条 × 4KB 文本，进程退出即消失；自动跳过排除格式（`ExcludeClipboardContentFromMonitorProcessing` → `Clipboard Viewer Ignore` → `CanIncludeInClipboardHistory=0`，固定顺序）；双击复制回剪贴板；「清空剪贴板+历史」离开前彻底清除 |
 | **定时关机** | 关机/重启倒计时；**自行每秒计时**，取消 = 停自己的计时器（无系统任务残留）；触发前 `AdjustTokenPrivileges(SeShutdownPrivilege)`；有进行中的扫描任务先询问；默认 `EWX_FORCEIFHUNG`，`EWX_FORCE` 需显式勾选 |
-| **截图** | 全屏（多显示器拼接）/ 活动窗口 / 框选区域 / 指定显示器；可设延迟秒数、可选绘制鼠标指针；等比缩放实时预览；保存为 PNG（无损）/ BMP，或一键复制到剪贴板 |
+| **截图** | 全屏（多显示器拼接）/ 排除 ToolRS 自身的活动窗口 / 框选区域 / 指定显示器；可设延迟秒数、可选绘制鼠标指针；大图适应/100%缩放与滚动预览；裁剪、90°旋转、水平/垂直翻转、矩形/箭头/文字标注、多步撤销和 6 张会话历史；快速保存到 `Pictures\\ToolRS\\Screenshots`、PNG/BMP 另存、复制带标注图片到剪贴板；`Ctrl+S`/`Ctrl+C`/`Ctrl+Z` 快捷操作（输入框内不触发） |
 | **错误代码** | 输入十进制 / `0x` 十六进制错误码；`0x8007xxxx` 自动剥低 16 位按 Win32 查询，NTSTATUS 经 `ntdll!RtlNtStatusToDosError` 转换（**待真机实测**）；常见代码中文小表优先 |
 | **文本工具** | 文本 SHA-256（UTF-8）、Base64 编码/解码（手写 RFC 4648，单测覆盖）、UUID v4、密码生成；随机源一律 `BCryptGenRandom` + 拒绝采样（模 256 无偏），密码不落盘、不进日志 |
-| **设置** | 主题（浅色/深色/跟随系统）、侧栏收起、状态栏显隐、采样间隔（250–5000ms）、磁盘剩余/内存占用/运行时长警告阈值；偏好持久化到 `%LOCALAPPDATA%\ToolRS\prefs.toml`（含收藏与最近使用页面），可恢复默认 |
+| **设置** | 主题（浅色/深色/跟随系统）、侧栏收起、状态栏显隐、采样间隔（250–5000ms）、磁盘剩余/内存占用/运行时长警告阈值；偏好可保存到默认 `%LOCALAPPDATA%\ToolRS\prefs.toml` 或自定义完整文件路径（含目录浏览），可恢复默认 |
 | **帮助** | 中文功能说明与使用提示 |
 
 ### plan-2 增量（阶段 1–4）
@@ -91,7 +91,7 @@
 - **设计系统**：主题 Token（浅/深语义色 + 间距/圆角梯度，见 `docs/ui/design-system.md`）、
   MetricCard / StatusBadge / Loading·Error 状态视图等统一组件；Toast 与确认框颜色全部取自 Token，不再硬编码。
 - **全局搜索**：`Ctrl+K` 命令面板，按名称/分组/关键词搜索 28 页并跳转（Enter 跳首个匹配），可在面板内收藏。
-- **收藏与最近使用**：左侧导航 ☆ 收藏置顶区、最近使用（上限 6）自动记录，均持久化到 `prefs.toml`；设置页可管理收藏与清空最近使用。
+- **收藏与最近使用**：左侧“快捷入口”默认收起，展开后可访问 ☆ 收藏与最近使用（上限 6），均持久化到当前偏好文件；设置页可管理收藏与清空最近使用。
 - **任务中心**：页脚任务按钮或标题栏「任务 (n)」打开，统一查看后台任务状态、阶段、进度、已用时间并可取消，下方回看最近通知。
 - **风险模型**：操作按 L0 只读 / L1 可恢复 / L2 破坏 / L3 系统关键分级；确认框展示等级徽标，L2/L3 强确认（危险色按钮）。
 - **进程详情与 PID 复用防护**：进程页选中行展示名称/PID/父PID/线程/工作集与结束入口；结束进程执行前按当前进程表复核 PID 对应名称，不一致则取消。
@@ -219,7 +219,7 @@ toolrs/
     └── tools/               # 数据层: collect/query/kill/set_value 等纯数据 API
         ├── sysinfo.rs  disk.rs   env.rs    whoami.rs  hosts.rs
         ├── ps.rs       svc.rs    net.rs    netstat.rs port.rs
-        ├── reg.rs      hash.rs   shot.rs   startup.rs apps.rs
+        ├── reg.rs      hash.rs   shot.rs   shot_edit.rs   startup.rs apps.rs
         ├── ping.rs     dns.rs    find.rs    tasks.rs  browsext.rs
         ├── users.rs    privacy.rs
         └── mod.rs
@@ -234,9 +234,10 @@ toolrs/
   (SCM)、`GetAdaptersAddresses`（网卡与 IP）、`GetTcpTable2` / `GetTcp6Table2`
   （TCP 表，PID 经进程快照交叉查询进程名），全部以数据结构返回、由页面填充数据表。
 - **截图**：`CreateDIBSection`（top-down 32bpp）+ `BitBlt`，坐标支持负值（虚拟屏幕）；
-  活动窗口优先 `DwmGetWindowAttribute` 可见边界 + `PrintWindow(PW_RENDERFULLCONTENT)`；
+  活动窗口优先 `DwmGetWindowAttribute` 可见边界 + `PrintWindow(PW_RENDERFULLCONTENT)`，并排除 ToolRS 自身进程；
   交互框选为顶层 `WS_POPUP` 覆盖窗口（冻结画面 + 拖拽 + `SetCapture` + ESC 取消）；
-  预览经 egui 纹理（`TextureHandle`）等比缩放显示。
+  编辑器在 `tools/shot_edit.rs` 中完成像素变换、标注合成与撤销，文字通过 Windows GDI 渲染；
+  预览经 egui 纹理（`TextureHandle`）等比缩放显示，保存/复制前统一合成标注。
 - **PNG 编码**：自研 RFC1950/1951 —— LZ77（3 字节哈希链，32KB 窗口）+ 定长 Huffman；
   典型桌面截图压缩至原始数据的约 1%。
 - **注册表**：`RegOpenKeyExW(KEY_WOW64_64KEY)` 统一 64 位视图；
