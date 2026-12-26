@@ -94,7 +94,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     palette,
                     "最近使用",
                     &recent_count.to_string(),
-                    "个页面（见左侧导航）",
+                    "个页面（见侧栏快捷入口）",
                     None,
                     palette.accent,
                 );

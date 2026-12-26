@@ -254,6 +254,65 @@ fn window_title(hwnd: isize) -> String {
     }
 }
 
+struct ActiveWindowSearch {
+    own_pid: u32,
+    found: isize,
+}
+
+extern "system" fn enum_active_window_proc(hwnd: isize, data: isize) -> ffi::BOOL {
+    let search = unsafe { &mut *(data as *mut ActiveWindowSearch) };
+    if search.found != 0 || hwnd == 0 {
+        return if search.found != 0 {
+            ffi::FALSE
+        } else {
+            ffi::TRUE
+        };
+    }
+    unsafe {
+        if ffi::IsWindowVisible(hwnd) == 0 || ffi::IsIconic(hwnd) != 0 {
+            return ffi::TRUE;
+        }
+        let mut pid = 0u32;
+        ffi::GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == search.own_pid || ffi::GetWindowTextLengthW(hwnd) <= 0 {
+            return ffi::TRUE;
+        }
+        let mut rect: ffi::RECT = std::mem::zeroed();
+        if ffi::GetWindowRect(hwnd, &mut rect) == 0
+            || rect.right - rect.left <= 0
+            || rect.bottom - rect.top <= 0
+        {
+            return ffi::TRUE;
+        }
+        search.found = hwnd;
+        // EnumWindows遇到 FALSE 会停止枚举。
+        ffi::FALSE
+    }
+}
+
+/// 点击“活动窗口”后 ToolRS 自己可能已经是前台窗口，因此显式排除本进程。
+fn active_window() -> isize {
+    unsafe {
+        let foreground = ffi::GetForegroundWindow();
+        if foreground != 0 {
+            let mut pid = 0u32;
+            ffi::GetWindowThreadProcessId(foreground, &mut pid);
+            if pid != ffi::GetCurrentProcessId() {
+                return foreground;
+            }
+        }
+        let mut search = ActiveWindowSearch {
+            own_pid: ffi::GetCurrentProcessId(),
+            found: 0,
+        };
+        ffi::EnumWindows(
+            Some(enum_active_window_proc),
+            &mut search as *mut ActiveWindowSearch as isize,
+        );
+        search.found
+    }
+}
+
 /// 截取整块虚拟屏幕 (所有显示器)
 pub fn capture_full(with_cursor: bool) -> Result<Shot, String> {
     let v = virtual_rect();
@@ -277,9 +336,9 @@ pub fn capture_rect(x: i32, y: i32, w: i32, h: i32, with_cursor: bool) -> Result
 
 pub fn capture_active(with_cursor: bool) -> Result<Shot, String> {
     unsafe {
-        let hwnd = ffi::GetForegroundWindow();
+        let hwnd = active_window();
         if hwnd == 0 {
-            return Err("无法获取前台窗口".into());
+            return Err("无法获取其他应用的前台窗口，请先切换到目标窗口".into());
         }
         if ffi::IsWindowVisible(hwnd) == 0 {
             return Err("前台窗口不可见".into());
@@ -310,10 +369,8 @@ pub fn capture_active(with_cursor: bool) -> Result<Shot, String> {
 
         // PrintWindow 可捕获被遮挡的窗口；失败或全黑则保留屏幕截取
         let printed = ffi::PrintWindow(hwnd, cap.mem_dc, ffi::PW_RENDERFULLCONTENT);
-        if printed != 0 && cap.is_all_black() {
+        if printed == 0 || cap.is_all_black() {
             cap.refill_from_screen(rc.left, rc.top);
-        } else if printed == 0 {
-            // BitBlt 已在 Capture::new 中完成，无需额外处理
         }
 
         if with_cursor {

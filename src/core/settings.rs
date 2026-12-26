@@ -2,6 +2,7 @@
 //! 本结构仅保存可序列化偏好；页面、选中行、搜索框等临时状态保存在 AppState，不落盘。
 
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeMode {
@@ -130,71 +131,31 @@ fn split_keys(s: &str) -> Vec<String> {
         .collect()
 }
 
-/// 偏好文件路径：%LOCALAPPDATA%\ToolRS\prefs.toml（无环境变量时回退到当前目录）
-pub fn prefs_path() -> std::path::PathBuf {
+/// 默认偏好文件路径：%LOCALAPPDATA%\ToolRS\prefs.toml（无环境变量时回退到当前目录）
+pub fn prefs_path() -> PathBuf {
     let base = std::env::var("LOCALAPPDATA")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| ".".into());
-    std::path::PathBuf::from(base)
-        .join("ToolRS")
-        .join("prefs.toml")
+    PathBuf::from(base).join("ToolRS").join("prefs.toml")
 }
 
-/// 保存偏好（TOML 子集手写，避免引入额外依赖；load 对应解析）
-pub fn save(prefs: &UserPreferences) -> Result<(), String> {
-    let mut p = prefs.clone();
-    p.normalized();
-    let text = format!(
-        "theme = \"{}\"\nsidebar_collapsed = {}\nshow_status_bar = {}\nrefresh_interval_ms = {}\nclipboard_listening = {}\ndisk_low_warn_pct = {}\nmem_warn_pct = {}\nuptime_warn_days = {}\nrecent_pages = \"{}\"\nfavorite_pages = \"{}\"\n",
-        match p.theme {
-            ThemeMode::Light => "Light",
-            ThemeMode::Dark => "Dark",
-            ThemeMode::System => "System",
-        },
-        p.sidebar_collapsed,
-        p.show_status_bar,
-        p.refresh_interval_ms,
-        p.clipboard_listening,
-        p.disk_low_warn_pct,
-        p.mem_warn_pct,
-        p.uptime_warn_days,
-        join_keys(&p.recent_pages),
-        join_keys(&p.favorite_pages),
-    );
-    write_atomic(&prefs_path(), &text)
+/// 自定义路径通过同目录的小型指针文件记住；不改写默认 prefs.toml 的完整设置。
+fn pointer_path(default_path: &Path) -> PathBuf {
+    default_path.with_file_name("prefs-path.txt")
 }
 
-/// 原子写（plan-3 P2）：先写同目录临时文件，再 rename 替换目标，
-/// 强杀/断电时 prefs.toml 不会被写成半截文件。
-/// Windows 下 rename 不能覆盖已存在目标，故先删目标再 rename（窗口极小）；
-/// 若仍失败则回退直接覆写目标，保证设置可用性优先。
-fn write_atomic(path: &std::path::Path, text: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建设置目录失败: {e}"))?;
-    }
-    let mut tmp = path.to_path_buf();
-    tmp.set_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("写入临时设置文件失败: {e}"))?;
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
-    match std::fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            std::fs::write(path, text)
-                .map_err(|e2| format!("写入设置失败：{e}（回退覆写亦失败：{e2}）"))
-        }
+fn read_pointer(path: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let value = text.trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(value))
     }
 }
 
-/// 加载偏好；文件不存在或解析失败时返回默认值（不报错打断启动）
-pub fn load() -> UserPreferences {
-    let path = prefs_path();
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return UserPreferences::default();
-    };
+fn parse(text: &str) -> UserPreferences {
     let mut p = UserPreferences::default();
     for line in text.lines() {
         let Some((k, v)) = line.split_once('=') else {
@@ -242,6 +203,128 @@ pub fn load() -> UserPreferences {
     p
 }
 
+/// 从指定文件加载偏好；文件不存在或解析失败时返回默认值。
+pub fn load_from(path: &Path) -> UserPreferences {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return UserPreferences::default();
+    };
+    parse(&text)
+}
+
+/// 加载偏好并返回（偏好, 实际文件路径, 是否读到过设置文件）。
+/// 默认文件同目录的 prefs-path.txt 指向自定义位置；自定义文件缺失时回退默认设置。
+pub fn load_with_path() -> (UserPreferences, PathBuf, bool) {
+    load_with_path_from(&prefs_path())
+}
+
+fn load_with_path_from(default_path: &Path) -> (UserPreferences, PathBuf, bool) {
+    let default_path = default_path.to_path_buf();
+    let custom = read_pointer(&pointer_path(&default_path)).filter(|path| path != &default_path);
+    let target = custom.unwrap_or_else(|| default_path.clone());
+
+    if target != default_path {
+        if let Ok(text) = std::fs::read_to_string(&target) {
+            return (parse(&text), target, true);
+        }
+        if let Ok(text) = std::fs::read_to_string(&default_path) {
+            return (parse(&text), target, true);
+        }
+        return (UserPreferences::default(), target, false);
+    }
+
+    match std::fs::read_to_string(&default_path) {
+        Ok(text) => (parse(&text), target, true),
+        Err(_) => (UserPreferences::default(), target, false),
+    }
+}
+
+/// 兼容原 API：加载当前有效偏好（包括自定义路径指向的文件）。
+pub fn load() -> UserPreferences {
+    load_with_path().0
+}
+
+/// 保存到指定文件，不修改路径指针；供明确指定存储位置的调用方使用。
+pub fn save_to(path: &Path, prefs: &UserPreferences) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err("偏好文件路径不能为空".into());
+    }
+    let mut p = prefs.clone();
+    p.normalized();
+    let text = format!(
+        "theme = \"{}\"\nsidebar_collapsed = {}\nshow_status_bar = {}\nrefresh_interval_ms = {}\nclipboard_listening = {}\ndisk_low_warn_pct = {}\nmem_warn_pct = {}\nuptime_warn_days = {}\nrecent_pages = \"{}\"\nfavorite_pages = \"{}\"\n",
+        match p.theme {
+            ThemeMode::Light => "Light",
+            ThemeMode::Dark => "Dark",
+            ThemeMode::System => "System",
+        },
+        p.sidebar_collapsed,
+        p.show_status_bar,
+        p.refresh_interval_ms,
+        p.clipboard_listening,
+        p.disk_low_warn_pct,
+        p.mem_warn_pct,
+        p.uptime_warn_days,
+        join_keys(&p.recent_pages),
+        join_keys(&p.favorite_pages),
+    );
+    write_atomic(path, &text)
+}
+
+/// 保存到指定位置，并更新默认目录中的路径指针；切回默认位置时删除指针。
+pub fn save_with_path(path: &Path, prefs: &UserPreferences) -> Result<(), String> {
+    save_with_path_and_pointer(path, prefs, &prefs_path())
+}
+
+fn save_with_path_and_pointer(
+    path: &Path,
+    prefs: &UserPreferences,
+    default_path: &Path,
+) -> Result<(), String> {
+    let pointer = pointer_path(default_path);
+    if path == pointer.as_path() {
+        return Err("不能将偏好文件保存为路径指针文件".into());
+    }
+    save_to(path, prefs)?;
+    if path == default_path {
+        return match std::fs::remove_file(&pointer) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("无法清除旧的偏好路径指针: {e}")),
+        };
+    }
+    let text = format!("{}\n", path.to_string_lossy());
+    write_atomic(&pointer, &text).map_err(|e| format!("设置已写入，但无法保存偏好路径指针: {e}"))
+}
+
+/// 兼容原 API：保存到默认位置，并清除自定义路径指针。
+pub fn save(prefs: &UserPreferences) -> Result<(), String> {
+    save_with_path(&prefs_path(), prefs)
+}
+
+/// 原子写（plan-3 P2）：先写同目录临时文件，再 rename 替换目标，
+/// 强杀/断电时 prefs.toml 不会被写成半截文件。
+/// Windows 下 rename 不能覆盖已存在目标，故先删目标再 rename（窗口极小）；
+/// 若仍失败则回退直接覆写目标，保证设置可用性优先。
+fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建设置目录失败: {e}"))?;
+    }
+    let mut tmp = path.to_path_buf();
+    tmp.set_extension("toml.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("写入临时设置文件失败: {e}"))?;
+    if path.exists() {
+        let _ = std::fs::remove_file(path);
+    }
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            std::fs::write(path, text)
+                .map_err(|e2| format!("写入设置失败：{e}（回退覆写亦失败：{e2}）"))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,6 +361,34 @@ mod tests {
             !dir.join("prefs.toml.tmp").exists(),
             "临时文件应已被 rename 消费"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_prefs_location_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("toolrs-custom-test-{}", std::process::id()));
+        let default_path = dir.join("prefs.toml");
+        let custom_path = dir.join("custom location").join("prefs.toml");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut prefs = UserPreferences::default();
+        prefs.theme = ThemeMode::Dark;
+        prefs.refresh_interval_ms = 1234;
+
+        save_with_path_and_pointer(&custom_path, &prefs, &default_path).unwrap();
+        let (loaded, path, from_file) = load_with_path_from(&default_path);
+        assert_eq!(path, custom_path);
+        assert!(from_file);
+        assert_eq!(loaded.theme, ThemeMode::Dark);
+        assert_eq!(loaded.refresh_interval_ms, 1234);
+        assert!(pointer_path(&default_path).exists());
+
+        // 切回默认位置后应删除指针，并继续读取默认文件。
+        save_with_path_and_pointer(&default_path, &prefs, &default_path).unwrap();
+        assert!(!pointer_path(&default_path).exists());
+        let (loaded, path, from_file) = load_with_path_from(&default_path);
+        assert_eq!(path, default_path);
+        assert!(from_file);
+        assert_eq!(loaded.theme, ThemeMode::Dark);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -59,7 +59,7 @@ fn wstr(p: *const u16) -> String {
 /// 本地用户列表 (含已禁用账户)
 pub fn list_users() -> Result<Vec<UserRow>, String> {
     let mut out = Vec::new();
-    let mut resume: ffi::DWORD = 0;
+    let mut resume: ffi::DWORD_PTR = 0;
     loop {
         let mut buf: *mut u8 = std::ptr::null_mut();
         let mut read: ffi::DWORD = 0;
@@ -104,7 +104,7 @@ pub fn list_users() -> Result<Vec<UserRow>, String> {
 /// 本地组列表
 pub fn list_groups() -> Result<Vec<GroupRow>, String> {
     let mut out = Vec::new();
-    let mut resume: ffi::DWORD = 0;
+    let mut resume: ffi::DWORD_PTR = 0;
     loop {
         let mut buf: *mut u8 = std::ptr::null_mut();
         let mut read: ffi::DWORD = 0;
@@ -150,7 +150,7 @@ pub fn list_members(group: &str) -> Result<Vec<MemberRow>, String> {
     let mut buf: *mut u8 = std::ptr::null_mut();
     let mut read: ffi::DWORD = 0;
     let mut total: ffi::DWORD = 0;
-    let mut resume: ffi::DWORD = 0;
+    let mut resume: ffi::DWORD_PTR = 0;
     let mut out = Vec::new();
     loop {
         let st = unsafe {
@@ -352,5 +352,14 @@ mod tests {
         assert!(net_err(5, "创建用户").contains("管理员"));
         assert!(net_err(2224, "创建用户").contains("已存在"));
         assert!(net_err(4242, "创建用户").contains("4242"));
+    }
+
+    #[test]
+    fn netapi_resume_handle_is_pointer_sized() {
+        assert_eq!(
+            std::mem::size_of::<ffi::DWORD_PTR>(),
+            std::mem::size_of::<*mut u8>(),
+            "NetAPI resume_handle 必须与指针同宽，避免 x64 越界写入"
+        );
     }
 }

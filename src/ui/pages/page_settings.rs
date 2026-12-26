@@ -1,17 +1,17 @@
-//! 设置页：主题 / 侧栏 / 状态栏 / 采样间隔 / 诊断阈值（保存于本机 %LOCALAPPDATA%）。
+//! 设置页：主题 / 侧栏 / 状态栏 / 采样间隔 / 诊断阈值，支持自定义偏好文件路径。
 
 use crate::app_state::{AppState, PageId, PendingAction};
 use crate::core::events::OperationRequest;
 use crate::core::settings::ThemeMode;
 use crate::ui::components::{card::card, page_scaffold::page_scaffold};
 use crate::ui::theme::{self, Palette};
-use eframe::egui::{ComboBox, DragValue, Ui};
+use eframe::egui::{ComboBox, DragValue, TextEdit, Ui};
 
 pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     page_scaffold(
         ui,
         "设置",
-        "偏好保存在本机（%LOCALAPPDATA%\\ToolRS\\prefs.toml）；主题与侧栏即时生效，采样间隔与诊断阈值按新值用于后续采样/诊断。",
+        "偏好默认保存在 %LOCALAPPDATA%\\ToolRS\\prefs.toml，也可自定义完整文件路径；主题与侧栏即时生效。",
         |ui| {
             card(ui, palette, |ui| {
                 ui.strong("外观与布局");
@@ -34,6 +34,35 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 if ui.checkbox(&mut state.prefs.show_status_bar, "显示底部状态栏").changed() {
                     state.prefs_dirty = true;
                 }
+            });
+            ui.add_space(8.0);
+
+            card(ui, palette, |ui| {
+                ui.strong("偏好文件位置");
+                ui.label("默认位置：%LOCALAPPDATA%\\ToolRS\\prefs.toml");
+                ui.label("自定义完整文件路径（保存设置后生效）：");
+                ui.add(
+                    TextEdit::singleline(&mut state.prefs_path_edit).desired_width(520.0),
+                );
+                ui.horizontal(|ui| {
+                    if ui.button("浏览目录…").clicked() {
+                        if let Some(dir) = crate::platform::windows::dialogs::pick_folder(
+                            "选择偏好文件保存目录",
+                        ) {
+                            state.prefs_path_edit = std::path::Path::new(&dir)
+                                .join("prefs.toml")
+                                .to_string_lossy()
+                                .into_owned();
+                        }
+                    }
+                    if ui.button("填入默认路径").clicked() {
+                        state.prefs_path_edit = crate::core::settings::prefs_path()
+                            .to_string_lossy()
+                            .into_owned();
+                    }
+                });
+                ui.label(format!("当前生效位置：{}", state.prefs_path.display()));
+                ui.label("修改路径后请点击下方“保存设置”；该位置会在下次启动时自动恢复。");
             });
             ui.add_space(8.0);
 
@@ -123,7 +152,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         state.request_confirm(
                             OperationRequest::new(
                                 "恢复默认设置",
-                                "将主题、侧栏、采样间隔与诊断阈值恢复为默认值并立即保存。",
+                                "将主题、侧栏、采样间隔、诊断阈值和偏好文件路径恢复为默认值并立即保存。",
                                 crate::core::events::OperationRisk::Reversible,
                                 false,
                             ),
@@ -159,10 +188,19 @@ fn theme_label(m: ThemeMode) -> &'static str {
 fn save_prefs(state: &mut AppState) {
     state.prefs.normalized();
     state.sidebar_collapsed = state.prefs.sidebar_collapsed;
-    match crate::core::settings::save(&state.prefs) {
+    let path_text = state.prefs_path_edit.trim().to_string();
+    if path_text.is_empty() {
+        state.notify_error("偏好文件路径不能为空");
+        return;
+    }
+    let path = std::path::PathBuf::from(path_text);
+    let prefs = state.prefs.clone();
+    match crate::core::settings::save_with_path(&path, &prefs) {
         Ok(()) => {
+            state.set_prefs_path(path);
             state.prefs_dirty = false;
-            state.notify_success("设置已保存");
+            let saved_path = state.prefs_path.display().to_string();
+            state.notify_success(format!("设置已保存到 {saved_path}"));
         }
         Err(e) => state.notify_error(format!("保存设置失败：{e}")),
     }

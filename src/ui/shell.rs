@@ -71,6 +71,7 @@ pub fn show_shell(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 
     // 页面切换钩子
     if prev_page != state.current_page {
+        state.reveal_nav_group(state.current_page);
         state.record_recent(state.current_page);
         if prev_page == PageId::Performance {
             state.perf_leave();
