@@ -16,7 +16,11 @@ use platform::windows::ffi;
 
 fn main() -> eframe::Result<()> {
     // 崩溃 → 对话框（GUI 子系统无控制台，不依赖 println）
-    std::panic::set_hook(Box::new(|info| {
+    // catch_unwind 会先执行 panic hook，再捕获 panic。若后台任务在工作线程
+    // 里同步弹 MessageBox，UI 线程会一直等待任务事件，表现为卡死。
+    // 只在主线程弹窗；工作线程 panic 由任务管理器转成失败通知。
+    let main_thread_id = std::thread::current().id();
+    std::panic::set_hook(Box::new(move |info| {
         let payload = info.payload();
         let msg = payload
             .downcast_ref::<&str>()
@@ -26,6 +30,9 @@ fn main() -> eframe::Result<()> {
         // 同步落日志（plan-3 P0-2：此前钩子只弹窗不写日志，与既有表述不符；
         // tools::log 仅短暂持有 context 锁，钩子内直接调用不会自锁）
         crate::core::logging::error(&format!("panic 崩溃：{msg}"));
+        if std::thread::current().id() != main_thread_id {
+            return;
+        }
         unsafe {
             let text = util::wide(&format!("内部错误:\n{msg}"));
             let title = util::wide("ToolRS - 错误");

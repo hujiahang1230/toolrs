@@ -18,7 +18,7 @@ use std::os::raw::c_void;
 // ---------------------------------------------------------------------------
 pub type BOOL = i32;
 pub type DWORD = u32;
-/// NetAPI 的 PDWORD_PTR：指针宽度值，x64 上不能使用 32 位 DWORD。
+/// 本地组 NetAPI 使用的 PDWORD_PTR：指针宽度值，x64 上不能使用 32 位 DWORD。
 pub type DWORD_PTR = usize;
 pub type ULONG = u32;
 pub type WORD = u16;
@@ -1543,6 +1543,7 @@ pub const SERVICE_DISABLED: DWORD = 4;
 // Net* (netapi32)
 pub type NET_API_STATUS = DWORD;
 pub const MAX_PREFERRED_LENGTH: DWORD = 0xFFFF_FFFF;
+pub const USER_PRIV_USER: DWORD = 1;
 pub const UF_SCRIPT: DWORD = 0x0001;
 pub const UF_ACCOUNTDISABLE: DWORD = 0x0002;
 pub const UF_PASSWD_NOTREQD: DWORD = 0x0008;
@@ -1562,6 +1563,9 @@ pub const HRESULT_ACCESS_DENIED: i32 = 0x8007_0005u32 as i32;
 pub struct USER_INFO_1 {
     pub usri1_name: *mut WCHAR,
     pub usri1_password: *mut WCHAR,
+    pub usri1_password_age: DWORD,
+    pub usri1_priv: DWORD,
+    pub usri1_home_dir: *mut WCHAR,
     pub usri1_comment: *mut WCHAR,
     pub usri1_flags: DWORD,
     pub usri1_script_path: *mut WCHAR,
@@ -1588,7 +1592,8 @@ pub struct LOCALGROUP_MEMBERS_INFO_3 {
     pub lgrmi3_domainandname: *mut WCHAR,
 }
 
-// NetAPI 枚举接口的 resume_handle 是 PDWORD_PTR（指针宽度）。
+// NetUserEnum 使用 PDWORD；本地组枚举接口使用 PDWORD_PTR（指针宽度）。
+// 不要把三者的 resume_handle 类型混用，x64 上会产生 ABI 不匹配。
 #[link(name = "netapi32")]
 extern "system" {
     pub fn NetUserEnum(
@@ -1599,7 +1604,7 @@ extern "system" {
         prefmaxlen: DWORD,
         entriesread: *mut DWORD,
         totalentries: *mut DWORD,
-        resume_handle: *mut DWORD_PTR,
+        resume_handle: *mut DWORD,
     ) -> NET_API_STATUS;
     pub fn NetUserAdd(
         servername: *const WCHAR,
@@ -1680,7 +1685,13 @@ extern "system" {
 
 // 结构体布局断言 (x64)
 const _: () = {
-    assert!(std::mem::size_of::<USER_INFO_1>() == 40);
+    assert!(std::mem::size_of::<USER_INFO_1>() == 56);
+    assert!(std::mem::offset_of!(USER_INFO_1, usri1_password_age) == 16);
+    assert!(std::mem::offset_of!(USER_INFO_1, usri1_priv) == 20);
+    assert!(std::mem::offset_of!(USER_INFO_1, usri1_home_dir) == 24);
+    assert!(std::mem::offset_of!(USER_INFO_1, usri1_comment) == 32);
+    assert!(std::mem::offset_of!(USER_INFO_1, usri1_flags) == 40);
+    assert!(std::mem::offset_of!(USER_INFO_1, usri1_script_path) == 48);
     assert!(std::mem::size_of::<USER_INFO_1003>() == 8);
     assert!(std::mem::size_of::<USER_INFO_1008>() == 4);
     assert!(std::mem::size_of::<LOCALGROUP_INFO_1>() == 16);

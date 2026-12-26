@@ -24,13 +24,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     state.refresh_dashboard();
                 }
                 if ui.button("硬件信息").clicked() {
-                    state.current_page = PageId::Hardware;
+                    state.navigate_to(PageId::Hardware);
                 }
                 if ui.button("系统诊断").clicked() {
-                    state.current_page = PageId::Diagnostics;
+                    state.navigate_to(PageId::Diagnostics);
                 }
                 if ui.button("实时性能").clicked() {
-                    state.current_page = PageId::Performance;
+                    state.navigate_to(PageId::Performance);
                 }
             });
             ui.add_space(8.0);
@@ -156,7 +156,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         ("文件搜索", PageId::FileSearch),
                     ] {
                         if ui.button(label).clicked() {
-                            state.current_page = page;
+                            state.navigate_to(page);
                         }
                     }
                 });

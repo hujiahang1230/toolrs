@@ -65,6 +65,33 @@ pub fn data_table<F>(
 where
     F: Fn(usize, usize) -> String,
 {
+    data_table_with_context(
+        ui,
+        id_salt,
+        headers,
+        columns,
+        row_count,
+        selected,
+        cell,
+        |_, _| {},
+    )
+}
+
+/// 与 data_table 相同，但额外提供行级右键菜单；默认复制整行仍保留。
+pub fn data_table_with_context<F, M>(
+    ui: &mut Ui,
+    id_salt: impl egui::AsIdSalt,
+    headers: &[&str],
+    columns: &[ColSpec],
+    row_count: usize,
+    selected: &mut Option<usize>,
+    cell: F,
+    mut context_menu: M,
+) -> bool
+where
+    F: Fn(usize, usize) -> String,
+    M: FnMut(usize, &mut Ui),
+{
     if columns.is_empty() || headers.is_empty() {
         return false;
     }
@@ -116,6 +143,7 @@ where
                         clicked = true;
                     }
                     row_resp.context_menu(|ui| {
+                        context_menu(r, ui);
                         if ui.button("复制整行 (TSV)").clicked() {
                             let line = (0..columns.len())
                                 .map(|c| cell_ref(r, c))
@@ -153,6 +181,36 @@ pub fn data_table_rows(
                 .cloned()
                 .unwrap_or_default()
         },
+    )
+}
+
+/// 以已有行数据渲染表格，并附加页面特定的右键操作。
+pub fn data_table_rows_with_context<M>(
+    ui: &mut Ui,
+    id_salt: impl egui::AsIdSalt,
+    headers: &[&str],
+    columns: &[ColSpec],
+    rows: &[Vec<String>],
+    selected: &mut Option<usize>,
+    context_menu: M,
+) -> bool
+where
+    M: FnMut(usize, &mut Ui),
+{
+    data_table_with_context(
+        ui,
+        id_salt,
+        headers,
+        columns,
+        rows.len(),
+        selected,
+        |r, c| {
+            rows.get(r)
+                .and_then(|row| row.get(c))
+                .cloned()
+                .unwrap_or_default()
+        },
+        context_menu,
     )
 }
 

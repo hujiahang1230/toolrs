@@ -5,12 +5,19 @@ use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::perf;
 use crate::ui::components::{
     card::card,
-    data_table::{data_table_rows, ColSpec},
+    data_table::{data_table_rows_with_context, ColSpec},
     page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
 use eframe::egui::{Color32, Ui};
 use egui_plot::{Line, Plot, PlotPoint, PlotPoints};
+
+#[derive(Clone, Copy)]
+enum ProcessMenuAction {
+    Kill,
+    CopyPid,
+    CopyName,
+}
 
 fn points<F>(samples: &[perf::Sample], get: F) -> Vec<PlotPoint>
 where
@@ -173,6 +180,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             ui.add_space(8.0);
             card(ui, palette, |ui| {
                 ui.strong("进程 CPU Top 10（每 3 秒刷新）");
+                ui.label("右键进程可结束进程，或复制 PID / 进程名。");
                 let rows: Vec<Vec<String>> = state
                     .perf_top_rows
                     .iter()
@@ -189,8 +197,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         ]
                     })
                     .collect();
+                let menu_rows = state.perf_top_rows.clone();
                 let mut sel = state.perf_selected;
-                data_table_rows(
+                let mut menu_action = None;
+                data_table_rows_with_context(
                     ui,
                     "perf_top",
                     &["进程", "PID", "CPU", "内存", "状态"],
@@ -203,8 +213,50 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     ],
                     &rows,
                     &mut sel,
+                    |row, ui| {
+                        if ui.button("结束进程").clicked() {
+                            menu_action = Some((row, ProcessMenuAction::Kill));
+                            ui.close();
+                        } else if ui.button("复制 PID").clicked() {
+                            menu_action = Some((row, ProcessMenuAction::CopyPid));
+                            ui.close();
+                        } else if ui.button("复制进程名").clicked() {
+                            menu_action = Some((row, ProcessMenuAction::CopyName));
+                            ui.close();
+                        }
+                    },
                 );
                 state.perf_selected = sel;
+                if let Some((row, action)) = menu_action {
+                    state.perf_selected = Some(row);
+                    match action {
+                        ProcessMenuAction::Kill => kill_selected(state),
+                        ProcessMenuAction::CopyPid => {
+                            if let Some(process) = menu_rows.get(row) {
+                                match crate::platform::windows::clipboard::set_text(
+                                    &process.pid.to_string(),
+                                ) {
+                                    Ok(()) => {
+                                        state.notify_success(format!("已复制 PID {}", process.pid))
+                                    }
+                                    Err(e) => {
+                                        state.notify_error(format!("复制 PID 失败：{e}"))
+                                    }
+                                }
+                            }
+                        }
+                        ProcessMenuAction::CopyName => {
+                            if let Some(process) = menu_rows.get(row) {
+                                match crate::platform::windows::clipboard::set_text(&process.name) {
+                                    Ok(()) => state.notify_success("已复制进程名"),
+                                    Err(e) => {
+                                        state.notify_error(format!("复制进程名失败：{e}"))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             });
         },
     );

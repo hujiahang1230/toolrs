@@ -640,6 +640,12 @@ pub struct AppState {
     pub group_selected: Option<usize>,
     pub member_selected: Option<usize>,
     pub users_loaded: bool,
+    pub users_task: u64,
+    pub users_status: String,
+    pub users_refresh_requested: bool,
+    pub group_members_task: u64,
+    pub group_members_status: String,
+    pub group_members_refresh_requested: bool,
 
     // —— 隐私 ——
     pub pv_checked: [bool; 10],
@@ -909,6 +915,12 @@ impl AppState {
             group_selected: None,
             member_selected: None,
             users_loaded: false,
+            users_task: 0,
+            users_status: "点击刷新以读取本地用户和组。".into(),
+            users_refresh_requested: false,
+            group_members_task: 0,
+            group_members_status: "选择组后点击“查询成员”。".into(),
+            group_members_refresh_requested: false,
 
             pv_checked: [true; 10],
             privacy_output: "勾选类别后可先扫描估算，再清理（清理前会二次确认）。".into(),
@@ -1627,33 +1639,77 @@ impl AppState {
         }
     }
 
+    /// 用户与组枚举可能访问本地 SAM 数据库，统一放到后台任务，避免阻塞 UI。
     pub fn refresh_users(&mut self) {
-        match users::list_users() {
-            Ok(rows) => self.users = rows,
-            Err(e) => self.notify_error(e),
+        if self.task_running(self.users_task) {
+            // 合并期间的刷新请求；当前任务结束后会自动启动一次新任务，
+            // 避免 mutation 后的刷新被旧任务覆盖。
+            self.users_refresh_requested = true;
+            return;
         }
-        self.refresh_groups();
+        self.users_refresh_requested = false;
+        // 标记为已初始化，避免每个 UI 帧重复启动同一个任务；失败后可手动刷新。
         self.users_loaded = true;
+        self.users_status = "正在后台读取本地用户和组…".into();
+        let tasks = self.tasks.clone();
+        let id = tasks.start("用户与组", TaskKind::Users, move |cancel, tx| {
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                tx.finish(Outcome::Users(Err("已取消".into())));
+                return;
+            }
+            let user_result = users::list_users();
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                tx.finish(Outcome::Users(Err("已取消".into())));
+                return;
+            }
+            let group_result = users::list_groups();
+            let result = match (user_result, group_result) {
+                (Ok(user_rows), Ok(group_rows)) => Ok((user_rows, group_rows)),
+                (Err(e), _) => Err(e),
+                (_, Err(e)) => Err(e),
+            };
+            tx.finish(Outcome::Users(result));
+        });
+        if self.begin_task(id, "用户与组") {
+            self.users_task = id;
+        }
     }
 
+    /// 组刷新复用同一后台任务，避免同时发起两次 NetAPI 枚举。
     pub fn refresh_groups(&mut self) {
-        match users::list_groups() {
-            Ok(rows) => self.groups = rows,
-            Err(e) => self.notify_error(e),
-        }
+        self.refresh_users();
     }
 
     pub fn query_group_members(&mut self) {
-        let Some(g) = self.selected_group_name() else {
+        let Some(group) = self.selected_group_name() else {
             self.notify_info("请先在左侧选中一个组");
             return;
         };
-        match users::list_members(&g) {
-            Ok(rows) => {
-                self.members = rows.into_iter().map(|r| r.account).collect();
-                self.member_selected = None;
+        if self.task_running(self.group_members_task) {
+            self.group_members_refresh_requested = true;
+            return;
+        }
+        self.group_members_refresh_requested = false;
+        self.members.clear();
+        self.member_selected = None;
+        self.group_members_status = format!("正在后台读取“{group}”的成员…");
+        let tasks = self.tasks.clone();
+        let task_group = group.clone();
+        let id = tasks.start("组员查询", TaskKind::GroupMembers, move |cancel, tx| {
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                tx.finish(Outcome::GroupMembers(Err("已取消".into())));
+                return;
             }
-            Err(e) => self.notify_error(e),
+            let result = users::list_members(&task_group).map(|rows| {
+                (
+                    task_group.clone(),
+                    rows.into_iter().map(|r| r.account).collect(),
+                )
+            });
+            tx.finish(Outcome::GroupMembers(result));
+        });
+        if self.begin_task(id, "组员查询") {
+            self.group_members_task = id;
         }
     }
 
@@ -2028,7 +2084,7 @@ impl AppState {
     }
 
     fn is_current_pending(&self, task_id: u64) -> bool {
-        matches!(task_id, id if id == self.ping_task || id == self.probe_task || id == self.find_big_task || id == self.find_name_task || id == self.du_task || id == self.dup_task || id == self.shot_task || id == self.diag_task || id == self.hardware_task)
+        matches!(task_id, id if id == self.ping_task || id == self.probe_task || id == self.find_big_task || id == self.find_name_task || id == self.du_task || id == self.dup_task || id == self.shot_task || id == self.diag_task || id == self.hardware_task || id == self.users_task || id == self.group_members_task)
             && task_id != 0
     }
 
@@ -2074,6 +2130,77 @@ impl AppState {
                         self.probe_output = format!("探测失败：{e}");
                         self.notify_error(e);
                     }
+                }
+            }
+            Outcome::Users(res) => {
+                if task_id != self.users_task {
+                    return;
+                }
+                self.users_task = 0;
+                let refresh_requested = std::mem::take(&mut self.users_refresh_requested);
+                match res {
+                    Ok((user_rows, group_rows)) => {
+                        self.users = user_rows;
+                        self.groups = group_rows;
+                        self.user_selected = None;
+                        self.group_selected = None;
+                        self.member_selected = None;
+                        self.members.clear();
+                        if !self.task_running(self.group_members_task) {
+                            self.group_members_status = "选择组后点击“查询成员”。".into();
+                        }
+                        self.users_status = format!(
+                            "已加载 {} 个用户、{} 个本地组。",
+                            self.users.len(),
+                            self.groups.len()
+                        );
+                        self.set_status(self.users_status.clone());
+                    }
+                    Err(e) if e == "已取消" => {
+                        self.users_status = "用户与组加载已取消。".into();
+                        self.set_status(self.users_status.clone());
+                    }
+                    Err(e) => {
+                        self.users_status = format!("用户与组加载失败：{e}");
+                        self.set_status(self.users_status.clone());
+                        self.notify_error(e);
+                    }
+                }
+                if refresh_requested {
+                    self.refresh_users();
+                }
+            }
+            Outcome::GroupMembers(res) => {
+                if task_id != self.group_members_task {
+                    return;
+                }
+                self.group_members_task = 0;
+                let refresh_requested = std::mem::take(&mut self.group_members_refresh_requested);
+                match res {
+                    Ok((group, rows)) => {
+                        if self.selected_group_name().as_deref() == Some(group.as_str()) {
+                            self.members = rows;
+                            self.member_selected = None;
+                            self.group_members_status =
+                                format!("“{group}”：{} 个成员。", self.members.len());
+                        } else {
+                            self.group_members_status =
+                                format!("“{group}”查询完成（当前已选择其他组）");
+                        }
+                        self.set_status(self.group_members_status.clone());
+                    }
+                    Err(e) if e == "已取消" => {
+                        self.group_members_status = "组员查询已取消。".into();
+                        self.set_status(self.group_members_status.clone());
+                    }
+                    Err(e) => {
+                        self.group_members_status = format!("组员查询失败：{e}");
+                        self.set_status(self.group_members_status.clone());
+                        self.notify_error(e);
+                    }
+                }
+                if refresh_requested && self.selected_group_name().is_some() {
+                    self.query_group_members();
                 }
             }
             Outcome::FindBig(res) => {
@@ -2297,6 +2424,18 @@ impl AppState {
                 // 工作线程 panic 兜底（task_manager 的 catch_unwind）：清理对应页面的
                 // pending 标记，避免页面以为任务仍在运行；详情进通知与日志。
                 let was_perf_top = task_id == self.perf_top_task;
+                let was_users = task_id == self.users_task;
+                let was_group_members = task_id == self.group_members_task;
+                let users_refresh_requested = if was_users {
+                    std::mem::take(&mut self.users_refresh_requested)
+                } else {
+                    false
+                };
+                let group_members_refresh_requested = if was_group_members {
+                    std::mem::take(&mut self.group_members_refresh_requested)
+                } else {
+                    false
+                };
                 for pending in [
                     &mut self.ping_task,
                     &mut self.probe_task,
@@ -2308,6 +2447,8 @@ impl AppState {
                     &mut self.diag_task,
                     &mut self.hardware_task,
                     &mut self.perf_top_task,
+                    &mut self.users_task,
+                    &mut self.group_members_task,
                 ] {
                     if *pending == task_id {
                         *pending = 0;
@@ -2316,7 +2457,21 @@ impl AppState {
                 if was_perf_top {
                     self.perf_top_busy = false;
                 }
+                if was_users {
+                    self.users_status = "用户与组加载内部错误，请刷新重试。".into();
+                    self.set_status(self.users_status.clone());
+                }
+                if was_group_members {
+                    self.group_members_status = "组员查询内部错误，请重试。".into();
+                    self.set_status(self.group_members_status.clone());
+                }
                 self.notify_error(msg);
+                if users_refresh_requested {
+                    self.refresh_users();
+                }
+                if group_members_refresh_requested && self.selected_group_name().is_some() {
+                    self.query_group_members();
+                }
             }
         }
     }
