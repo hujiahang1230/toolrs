@@ -1,6 +1,6 @@
 //! eframe 应用入口：主题解析、事件泵（任务/剪贴板/倒计时）、确认与输入对话框、退出确认与持久化。
 
-use crate::app_state::{AppState, PageId};
+use crate::app_state::{AppState, PageId, ShotKind};
 use crate::core::settings::{ThemeMode, UserPreferences};
 use crate::platform::windows::clipboard::ClipboardWatcher;
 use crate::ui::components::confirm_dialog::{show_confirm_dialog, ConfirmAction};
@@ -128,6 +128,30 @@ impl eframe::App for ToolApp {
         self.poll_events();
 
         crate::ui::shell::show_shell(ui, &mut self.state, &palette);
+
+        // 全局截图快捷键：Ctrl+Shift+S / PrintScreen 直接捕获全屏并打开截图编辑页。
+        // 普通 Ctrl+S 仍保留在截图页用于保存，输入框聚焦时不触发全局快捷键。
+        let capture_shortcut = ui.input(|i| {
+            (i.modifiers.ctrl
+                && i.modifiers.shift
+                && !i.modifiers.alt
+                && i.key_pressed(egui::Key::S))
+                || i.key_pressed(egui::Key::PrintScreen)
+        });
+        let modal_open = self.state.confirm.is_some()
+            || self.state.input_dialog.open
+            || self.state.show_command_palette
+            || self.state.show_task_center
+            || self.show_exit_confirm;
+        // 只屏蔽文本输入框；按钮获得焦点不应禁用全局截图快捷键。
+        if capture_shortcut && !modal_open && !ctx.text_edit_focused() {
+            if self.state.task_running(self.state.shot_task) {
+                self.state.notify_info("截图任务已在进行中");
+            } else {
+                self.state.navigate_to(PageId::Screenshot);
+                self.state.start_shot(ShotKind::Full);
+            }
+        }
 
         // 确认对话框
         if self.state.confirm.is_some() {

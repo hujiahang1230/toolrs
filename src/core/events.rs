@@ -1,7 +1,7 @@
 //! 任务与剪贴板事件（plan.md §9.2）：后台线程只经此通道向 UI 汇报，
 //! 不得直接访问任何 GUI 控件。`Outcome` 复用旧 `gui::task::Outcome` 的结果类型。
 
-use crate::tools::{du, dup, filemgr, find, perf, shot};
+use crate::tools::{du, dup, filemgr, find, perf, shot, users};
 use std::path::PathBuf;
 
 /// 任务种类（任务中心展示与并发限制使用）
@@ -20,6 +20,8 @@ pub enum TaskKind {
     FileOp,
     FmSearch,
     FileHash,
+    Users,
+    GroupMembers,
 }
 
 impl TaskKind {
@@ -38,6 +40,8 @@ impl TaskKind {
             TaskKind::FileOp => "文件操作",
             TaskKind::FmSearch => "递归搜索",
             TaskKind::FileHash => "SHA-256 校验",
+            TaskKind::Users => "用户与组采集",
+            TaskKind::GroupMembers => "组员查询",
         }
     }
 
@@ -76,6 +80,10 @@ pub enum Outcome {
     FmSearch(Result<(PathBuf, Vec<filemgr::Entry>, bool), String>),
     /// 文件管理器异步 SHA-256 完成（文件路径, 十六进制摘要）
     FileHash(PathBuf, Result<String, String>),
+    /// 本地用户和本地组枚举完成。
+    Users(Result<(Vec<users::UserRow>, Vec<users::GroupRow>), String>),
+    /// 指定本地组的成员查询完成（组名, 成员账户）。
+    GroupMembers(Result<(String, Vec<String>), String>),
     /// 任务兜底失败（工作线程 panic 被 catch_unwind 捕获后由 TaskManager 发送）
     Failed(String),
 }

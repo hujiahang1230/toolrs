@@ -47,14 +47,51 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 }
 
 fn handle_shortcuts(ui: &Ui, state: &mut AppState) {
-    if state.shot.is_none() || ui.ctx().egui_wants_keyboard_input() {
+    // 与全局快捷键一致：只有文本输入框聚焦时才屏蔽编辑快捷键。
+    if state.shot.is_none() || ui.ctx().text_edit_focused() {
         return;
     }
-    let (save, copy, undo) = ui.input(|i| {
+    let (save, copy, undo, tool, rotate_cw, rotate_ccw, flip_h, flip_v, clear) = ui.input(|i| {
+        let plain = !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.shift;
+        let shifted = !i.modifiers.ctrl && !i.modifiers.alt && i.modifiers.shift;
+        let tool = if plain && i.key_pressed(egui::Key::Num1) {
+            Some(ShotTool::Select)
+        } else if plain && i.key_pressed(egui::Key::Num2) {
+            Some(ShotTool::Crop)
+        } else if plain && i.key_pressed(egui::Key::Num3) {
+            Some(ShotTool::Rectangle)
+        } else if plain && i.key_pressed(egui::Key::Num4) {
+            Some(ShotTool::Arrow)
+        } else if plain && i.key_pressed(egui::Key::Num5) {
+            Some(ShotTool::Text)
+        } else if plain && i.key_pressed(egui::Key::Num6) {
+            Some(ShotTool::Brush)
+        } else if plain && i.key_pressed(egui::Key::Num7) {
+            Some(ShotTool::Line)
+        } else if plain && i.key_pressed(egui::Key::Num8) {
+            Some(ShotTool::Ellipse)
+        } else {
+            None
+        };
         (
-            i.modifiers.ctrl && i.key_pressed(egui::Key::S),
-            i.modifiers.ctrl && i.key_pressed(egui::Key::C),
-            i.modifiers.ctrl && i.key_pressed(egui::Key::Z),
+            i.modifiers.ctrl
+                && !i.modifiers.shift
+                && !i.modifiers.alt
+                && i.key_pressed(egui::Key::S),
+            i.modifiers.ctrl
+                && !i.modifiers.shift
+                && !i.modifiers.alt
+                && i.key_pressed(egui::Key::C),
+            i.modifiers.ctrl
+                && !i.modifiers.shift
+                && !i.modifiers.alt
+                && i.key_pressed(egui::Key::Z),
+            tool,
+            plain && i.key_pressed(egui::Key::R),
+            shifted && i.key_pressed(egui::Key::R),
+            plain && i.key_pressed(egui::Key::H),
+            plain && i.key_pressed(egui::Key::V),
+            plain && i.key_pressed(egui::Key::Delete),
         )
     });
     if save {
@@ -63,6 +100,20 @@ fn handle_shortcuts(ui: &Ui, state: &mut AppState) {
         copy_shot(state);
     } else if undo {
         undo_shot(state);
+    }
+    if let Some(tool) = tool {
+        state.shot_editor.set_tool(tool);
+    }
+    if rotate_cw {
+        transform_shot(state, ShotTransform::RotateClockwise);
+    } else if rotate_ccw {
+        transform_shot(state, ShotTransform::RotateCounterclockwise);
+    } else if flip_h {
+        transform_shot(state, ShotTransform::FlipHorizontal);
+    } else if flip_v {
+        transform_shot(state, ShotTransform::FlipVertical);
+    } else if clear {
+        clear_annotations(state);
     }
 }
 
@@ -180,7 +231,7 @@ fn show_capture_card(
         );
         ui.label(
             RichText::new(
-                "框选操作：拖动选择区域；Esc / 右键取消。覆盖层会遮挡本窗口，无需先最小化。",
+                "Ctrl+Shift+S / PrintScreen 可直接全屏截图并进入编辑；框选操作：拖动选择区域，Esc / 右键取消。",
             )
             .small()
             .color(palette.text_secondary),
@@ -193,11 +244,14 @@ fn show_editor_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("编辑").strong());
             let tools = [
-                (ShotTool::Select, "选择"),
-                (ShotTool::Crop, "裁剪"),
-                (ShotTool::Rectangle, "矩形"),
-                (ShotTool::Arrow, "箭头"),
-                (ShotTool::Text, "文字"),
+                (ShotTool::Select, "选择 (1)"),
+                (ShotTool::Crop, "裁剪 (2)"),
+                (ShotTool::Rectangle, "矩形 (3)"),
+                (ShotTool::Arrow, "箭头 (4)"),
+                (ShotTool::Text, "文字 (5)"),
+                (ShotTool::Brush, "画笔 (6)"),
+                (ShotTool::Line, "直线 (7)"),
+                (ShotTool::Ellipse, "椭圆 (8)"),
             ];
             for (tool, label) in tools {
                 if ui
@@ -384,13 +438,23 @@ fn show_preview(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             state.shot_editor.drag_start = Some(point);
                             state.shot_editor.drag_current = Some(point);
                             state.shot_editor.crop = None;
+                            state.shot_editor.brush_points.clear();
+                            if tool == ShotTool::Brush {
+                                state.shot_editor.brush_points.push(point);
+                            }
                         }
                     }
                     if response.dragged() {
                         if let Some(pos) = response.interact_pointer_pos() {
                             if state.shot_editor.drag_start.is_some() {
-                                state.shot_editor.drag_current =
-                                    Some(image_point(&response, pos, zoom, w, h));
+                                let point = image_point(&response, pos, zoom, w, h);
+                                state.shot_editor.drag_current = Some(point);
+                                if tool == ShotTool::Brush
+                                    && state.shot_editor.brush_points.len() < 4096
+                                    && state.shot_editor.brush_points.last() != Some(&point)
+                                {
+                                    state.shot_editor.brush_points.push(point);
+                                }
                             }
                         }
                     }
@@ -429,11 +493,45 @@ fn show_preview(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                                         });
                                     }
                                 }
+                                ShotTool::Brush => {
+                                    let mut points = state.shot_editor.brush_points.clone();
+                                    if points.last() != Some(&end) {
+                                        points.push(end);
+                                    }
+                                    if !points.is_empty() {
+                                        finished_annotation = Some(ShotAnnotation::Brush {
+                                            points,
+                                            color: state.shot_editor.color,
+                                            thickness: state.shot_editor.thickness,
+                                        });
+                                    }
+                                }
+                                ShotTool::Line => {
+                                    if start != end {
+                                        finished_annotation = Some(ShotAnnotation::Line {
+                                            from: start,
+                                            to: end,
+                                            color: state.shot_editor.color,
+                                            thickness: state.shot_editor.thickness,
+                                        });
+                                    }
+                                }
+                                ShotTool::Ellipse => {
+                                    let rect = EditRect::new(start.x, start.y, end.x, end.y);
+                                    if rect.width() >= 2 && rect.height() >= 2 {
+                                        finished_annotation = Some(ShotAnnotation::Ellipse {
+                                            rect,
+                                            color: state.shot_editor.color,
+                                            thickness: state.shot_editor.thickness,
+                                        });
+                                    }
+                                }
                                 ShotTool::Select | ShotTool::Text => {}
                             }
                         }
                         state.shot_editor.drag_start = None;
                         state.shot_editor.drag_current = None;
+                        state.shot_editor.brush_points.clear();
                     }
                 }
 
@@ -459,6 +557,29 @@ fn show_preview(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         ShotTool::Arrow => Some(ShotAnnotation::Arrow {
                             from: start,
                             to: end,
+                            color: state.shot_editor.color,
+                            thickness: state.shot_editor.thickness,
+                        }),
+                        ShotTool::Brush => {
+                            let points = state.shot_editor.brush_points.clone();
+                            if points.is_empty() {
+                                None
+                            } else {
+                                Some(ShotAnnotation::Brush {
+                                    points,
+                                    color: state.shot_editor.color,
+                                    thickness: state.shot_editor.thickness,
+                                })
+                            }
+                        }
+                        ShotTool::Line => Some(ShotAnnotation::Line {
+                            from: start,
+                            to: end,
+                            color: state.shot_editor.color,
+                            thickness: state.shot_editor.thickness,
+                        }),
+                        ShotTool::Ellipse => Some(ShotAnnotation::Ellipse {
+                            rect: EditRect::new(start.x, start.y, end.x, end.y),
                             color: state.shot_editor.color,
                             thickness: state.shot_editor.thickness,
                         }),
@@ -530,6 +651,26 @@ fn annotation_color(rgb: [u8; 3]) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
 }
 
+fn paint_ellipse(painter: &egui::Painter, origin: Pos2, rect: EditRect, zoom: f32, stroke: Stroke) {
+    let a = screen_point(origin, Point::new(rect.left, rect.top), zoom);
+    let b = screen_point(
+        origin,
+        Point::new(rect.right.saturating_sub(1), rect.bottom.saturating_sub(1)),
+        zoom,
+    );
+    let center = a + (b - a) * 0.5;
+    let radius = Vec2::new((b.x - a.x).abs() * 0.5, (b.y - a.y).abs() * 0.5);
+    let mut previous: Option<Pos2> = None;
+    for i in 0..=64 {
+        let angle = i as f32 / 64.0 * std::f32::consts::TAU;
+        let point = center + Vec2::new(radius.x * angle.cos(), radius.y * angle.sin());
+        if let Some(previous) = previous {
+            painter.line_segment([previous, point], stroke.clone());
+        }
+        previous = Some(point);
+    }
+}
+
 fn paint_annotations(
     painter: &egui::Painter,
     origin: Pos2,
@@ -577,6 +718,50 @@ fn paint_annotations(
                 );
                 painter.text(p, Align2::LEFT_TOP, text.clone(), font, color);
             }
+            ShotAnnotation::Brush {
+                points, thickness, ..
+            } => {
+                let stroke = Stroke::new((*thickness).max(1) as f32 * zoom.max(0.25), color);
+                if points.len() == 1 {
+                    let p = screen_point(origin, points[0], zoom);
+                    let radius = stroke.width * 0.5;
+                    painter
+                        .line_segment([p - Vec2::splat(radius), p + Vec2::splat(radius)], stroke);
+                } else {
+                    for segment in points.windows(2) {
+                        painter.line_segment(
+                            [
+                                screen_point(origin, segment[0], zoom),
+                                screen_point(origin, segment[1], zoom),
+                            ],
+                            stroke.clone(),
+                        );
+                    }
+                }
+            }
+            ShotAnnotation::Line {
+                from,
+                to,
+                thickness,
+                ..
+            } => {
+                painter.line_segment(
+                    [
+                        screen_point(origin, *from, zoom),
+                        screen_point(origin, *to, zoom),
+                    ],
+                    Stroke::new((*thickness).max(1) as f32 * zoom.max(0.25), color),
+                );
+            }
+            ShotAnnotation::Ellipse {
+                rect, thickness, ..
+            } => paint_ellipse(
+                painter,
+                origin,
+                *rect,
+                zoom,
+                Stroke::new((*thickness).max(1) as f32 * zoom.max(0.25), color),
+            ),
         }
     }
 }
@@ -588,6 +773,9 @@ fn tool_hint(tool: ShotTool) -> &'static str {
         ShotTool::Rectangle => "按住并拖动绘制矩形；松开鼠标后自动添加，可随时撤销。",
         ShotTool::Arrow => "按住并拖动绘制箭头；松开鼠标后自动添加。",
         ShotTool::Text => "先点击图片选择位置，输入文字后点击“添加文字”。",
+        ShotTool::Brush => "按住并拖动自由绘制；松开鼠标后自动添加笔迹，可随时撤销。",
+        ShotTool::Line => "按住并拖动绘制直线；松开鼠标后自动添加。",
+        ShotTool::Ellipse => "按住并拖动绘制椭圆；松开鼠标后自动添加。",
     }
 }
 
@@ -631,7 +819,7 @@ fn show_export_card(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             }
         });
         ui.label(
-            RichText::new("快速保存到 Pictures\\ToolRS\\Screenshots；快捷键：Ctrl+S 保存、Ctrl+C 复制、Ctrl+Z 撤销（输入框内不触发）。标注会随图片一起导出。")
+            RichText::new("快速保存到 Pictures\\ToolRS\\Screenshots；快捷键：1–8 切换工具，R / Shift+R 旋转，H / V 翻转，Delete 清空标注；Ctrl+S 保存、Ctrl+C 复制、Ctrl+Z 撤销（输入框内不触发）。标注会随图片一起导出。")
                 .small()
                 .color(palette.text_secondary),
         );

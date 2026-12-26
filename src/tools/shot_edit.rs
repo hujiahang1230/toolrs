@@ -83,6 +83,9 @@ pub enum ShotTool {
     Rectangle,
     Arrow,
     Text,
+    Brush,
+    Line,
+    Ellipse,
 }
 
 #[derive(Clone, Debug)]
@@ -103,6 +106,22 @@ pub enum ShotAnnotation {
         text: String,
         color: [u8; 3],
     },
+    Brush {
+        points: Vec<Point>,
+        color: [u8; 3],
+        thickness: i32,
+    },
+    Line {
+        from: Point,
+        to: Point,
+        color: [u8; 3],
+        thickness: i32,
+    },
+    Ellipse {
+        rect: EditRect,
+        color: [u8; 3],
+        thickness: i32,
+    },
 }
 
 impl ShotAnnotation {
@@ -110,7 +129,10 @@ impl ShotAnnotation {
         match self {
             Self::Rectangle { color, .. }
             | Self::Arrow { color, .. }
-            | Self::Text { color, .. } => *color,
+            | Self::Text { color, .. }
+            | Self::Brush { color, .. }
+            | Self::Line { color, .. }
+            | Self::Ellipse { color, .. } => *color,
         }
     }
 }
@@ -137,6 +159,7 @@ pub struct EditorState {
     pub zoom: f32,
     pub drag_start: Option<Point>,
     pub drag_current: Option<Point>,
+    pub brush_points: Vec<Point>,
     pub crop: Option<EditRect>,
     pub text_input: String,
     pub text_position: Option<Point>,
@@ -156,6 +179,7 @@ impl EditorState {
             zoom: 0.0,
             drag_start: None,
             drag_current: None,
+            brush_points: Vec::new(),
             crop: None,
             text_input: String::new(),
             text_position: None,
@@ -215,6 +239,7 @@ impl EditorState {
     fn clear_transient(&mut self) {
         self.drag_start = None;
         self.drag_current = None;
+        self.brush_points.clear();
         self.crop = None;
         self.text_position = None;
     }
@@ -284,6 +309,35 @@ fn buffer_len(shot: &Shot) -> Result<usize, String> {
     Ok(len)
 }
 
+/// 判断线段或点是否可能影响裁剪区域。包围盒判断保守保留相交线段，
+/// 后续光栅化仍会按像素裁剪，避免把越界点之间的笔迹错误连接。
+fn segment_intersects_bounds(from: Point, to: Point, bounds: EditRect, thickness: i32) -> bool {
+    let padding = ((thickness.max(1) - 1) / 2).max(0) as i64;
+    let min_x = from.x.min(to.x) as i64 - padding;
+    let max_x = from.x.max(to.x) as i64 + padding;
+    let min_y = from.y.min(to.y) as i64 - padding;
+    let max_y = from.y.max(to.y) as i64 + padding;
+    let left = bounds.left as i64;
+    let right = bounds.right as i64;
+    let top = bounds.top as i64;
+    let bottom = bounds.bottom as i64;
+    !(max_x < left || min_x >= right || max_y < top || min_y >= bottom)
+}
+
+/// 矩形/椭圆先做保守的带线宽包围盒判断；实际 outline 是否相交由光栅化决定。
+fn rect_intersects_bounds(rect: EditRect, bounds: EditRect, thickness: i32) -> bool {
+    let padding = ((thickness.max(1) - 1) / 2).max(0) as i64;
+    let min_x = rect.left as i64 - padding;
+    let max_x = rect.right as i64 - 1 + padding;
+    let min_y = rect.top as i64 - padding;
+    let max_y = rect.bottom as i64 - 1 + padding;
+    let left = bounds.left as i64;
+    let right = bounds.right as i64;
+    let top = bounds.top as i64;
+    let bottom = bounds.bottom as i64;
+    !(max_x < left || min_x >= right || max_y < top || min_y >= bottom)
+}
+
 /// 裁剪图片，并把标注平移到新坐标系；超出裁剪范围的标注会被裁掉。
 pub fn crop_with_annotations(
     shot: &Shot,
@@ -328,9 +382,9 @@ pub fn crop_with_annotations(
                     r.right - rect.left,
                     r.bottom - rect.top,
                 );
-                if let Some(clipped) = moved.intersect(&new_bounds) {
+                if rect_intersects_bounds(moved, new_bounds, *thickness) {
                     mapped.push(ShotAnnotation::Rectangle {
-                        rect: clipped,
+                        rect: moved,
                         color: *color,
                         thickness: *thickness,
                     });
@@ -368,6 +422,66 @@ pub fn crop_with_annotations(
                         at,
                         text: text.clone(),
                         color: *color,
+                    });
+                }
+            }
+            ShotAnnotation::Brush {
+                points,
+                color,
+                thickness,
+            } => {
+                let points = points
+                    .iter()
+                    .map(|p| Point::new(p.x - rect.left, p.y - rect.top))
+                    .collect::<Vec<_>>();
+                let intersects = match points.as_slice() {
+                    [] => false,
+                    [point] => segment_intersects_bounds(*point, *point, new_bounds, *thickness),
+                    _ => points.windows(2).any(|segment| {
+                        segment_intersects_bounds(segment[0], segment[1], new_bounds, *thickness)
+                    }),
+                };
+                if intersects {
+                    mapped.push(ShotAnnotation::Brush {
+                        points,
+                        color: *color,
+                        thickness: *thickness,
+                    });
+                }
+            }
+            ShotAnnotation::Line {
+                from,
+                to,
+                color,
+                thickness,
+            } => {
+                let from = Point::new(from.x - rect.left, from.y - rect.top);
+                let to = Point::new(to.x - rect.left, to.y - rect.top);
+                if segment_intersects_bounds(from, to, new_bounds, *thickness) {
+                    mapped.push(ShotAnnotation::Line {
+                        from,
+                        to,
+                        color: *color,
+                        thickness: *thickness,
+                    });
+                }
+            }
+            ShotAnnotation::Ellipse {
+                rect: r,
+                color,
+                thickness,
+            } => {
+                let moved = EditRect::new(
+                    r.left - rect.left,
+                    r.top - rect.top,
+                    r.right - rect.left,
+                    r.bottom - rect.top,
+                );
+                if rect_intersects_bounds(moved, new_bounds, *thickness) {
+                    mapped.push(ShotAnnotation::Ellipse {
+                        rect: moved,
+                        color: *color,
+                        thickness: *thickness,
                     });
                 }
             }
@@ -431,6 +545,43 @@ fn map_annotation(
             text: text.clone(),
             color: *color,
         },
+        ShotAnnotation::Brush {
+            points,
+            color,
+            thickness,
+        } => ShotAnnotation::Brush {
+            points: points
+                .iter()
+                .map(|p| map_point(*p, w, h, transform))
+                .collect(),
+            color: *color,
+            thickness: *thickness,
+        },
+        ShotAnnotation::Line {
+            from,
+            to,
+            color,
+            thickness,
+        } => ShotAnnotation::Line {
+            from: map_point(*from, w, h, transform),
+            to: map_point(*to, w, h, transform),
+            color: *color,
+            thickness: *thickness,
+        },
+        ShotAnnotation::Ellipse {
+            rect,
+            color,
+            thickness,
+        } => {
+            let a = map_point(Point::new(rect.left, rect.top), w, h, transform);
+            let b = map_point(Point::new(rect.right - 1, rect.bottom - 1), w, h, transform);
+            let mapped = EditRect::new(a.x, a.y, b.x, b.y);
+            ShotAnnotation::Ellipse {
+                rect: EditRect::new(mapped.left, mapped.top, mapped.right + 1, mapped.bottom + 1),
+                color: *color,
+                thickness: *thickness,
+            }
+        }
     }
 }
 
@@ -523,13 +674,15 @@ fn draw_line(shot: &mut Shot, from: Point, to: Point, color: [u8; 3], thickness:
 
 fn draw_rectangle(shot: &mut Shot, rect: EditRect, color: [u8; 3], thickness: i32) {
     let bounds = EditRect::from_size(shot.w, shot.h);
-    let Some(rect) = rect.intersect(&bounds) else {
+    if !rect_intersects_bounds(rect, bounds, thickness) {
         return;
-    };
+    }
+    // 保留原始矩形几何，由 draw_line/put_pixel 裁剪像素，避免在裁剪边上
+    // 不应存在的额外边框。
     let tl = Point::new(rect.left, rect.top);
-    let tr = Point::new(rect.right - 1, rect.top);
-    let bl = Point::new(rect.left, rect.bottom - 1);
-    let br = Point::new(rect.right - 1, rect.bottom - 1);
+    let tr = Point::new(rect.right.saturating_sub(1), rect.top);
+    let bl = Point::new(rect.left, rect.bottom.saturating_sub(1));
+    let br = Point::new(rect.right.saturating_sub(1), rect.bottom.saturating_sub(1));
     draw_line(shot, tl, tr, color, thickness);
     draw_line(shot, tr, br, color, thickness);
     draw_line(shot, br, bl, color, thickness);
@@ -553,6 +706,52 @@ fn draw_arrow(shot: &mut Shot, from: Point, to: Point, color: [u8; 3], thickness
             (to.y as f64 - head * a.sin()).round() as i32,
         );
         draw_line(shot, to, tip, color, thickness);
+    }
+}
+
+fn draw_brush(shot: &mut Shot, points: &[Point], color: [u8; 3], thickness: i32) {
+    let Some(first) = points.first() else {
+        return;
+    };
+    if points.len() == 1 {
+        draw_line(shot, *first, *first, color, thickness);
+        return;
+    }
+    for segment in points.windows(2) {
+        draw_line(shot, segment[0], segment[1], color, thickness);
+    }
+}
+
+fn draw_ellipse(shot: &mut Shot, rect: EditRect, color: [u8; 3], thickness: i32) {
+    let bounds = EditRect::from_size(shot.w, shot.h);
+    if !rect_intersects_bounds(rect, bounds, thickness) {
+        return;
+    }
+    if rect.width() < 1 || rect.height() < 1 {
+        return;
+    }
+    // 与矩形一样保留原始椭圆中心和半径；只裁剪最终像素，避免越界后
+    // 把椭圆压缩成一个不同的形状。
+    let left = rect.left as f64;
+    let right = rect.right.saturating_sub(1) as f64;
+    let top = rect.top as f64;
+    let bottom = rect.bottom.saturating_sub(1) as f64;
+    let cx = (left + right) * 0.5;
+    let cy = (top + bottom) * 0.5;
+    let rx = ((right - left) * 0.5).max(0.5);
+    let ry = ((bottom - top) * 0.5).max(0.5);
+    let steps = 128usize;
+    let mut previous: Option<Point> = None;
+    for i in 0..=steps {
+        let angle = i as f64 / steps as f64 * std::f64::consts::TAU;
+        let point = Point::new(
+            (cx + rx * angle.cos()).round() as i32,
+            (cy + ry * angle.sin()).round() as i32,
+        );
+        if let Some(previous) = previous {
+            draw_line(shot, previous, point, color, thickness);
+        }
+        previous = Some(point);
     }
 }
 
@@ -629,6 +828,22 @@ pub fn flatten(shot: &Shot, annotations: &[ShotAnnotation]) -> Result<Shot, Stri
                 thickness,
             } => draw_arrow(&mut out, *from, *to, *color, *thickness),
             ShotAnnotation::Text { at, text, color } => draw_text(&mut out, *at, text, *color)?,
+            ShotAnnotation::Brush {
+                points,
+                color,
+                thickness,
+            } => draw_brush(&mut out, points, *color, *thickness),
+            ShotAnnotation::Line {
+                from,
+                to,
+                color,
+                thickness,
+            } => draw_line(&mut out, *from, *to, *color, *thickness),
+            ShotAnnotation::Ellipse {
+                rect,
+                color,
+                thickness,
+            } => draw_ellipse(&mut out, *rect, *color, *thickness),
         }
     }
     for pixel in out.bgra.chunks_exact_mut(4) {
@@ -731,6 +946,38 @@ mod tests {
     }
 
     #[test]
+    fn brush_line_and_ellipse_are_rasterized_and_transformed() {
+        let shot = sample();
+        let annotations = vec![
+            ShotAnnotation::Brush {
+                points: vec![Point::new(0, 0), Point::new(2, 1)],
+                color: [255, 0, 0],
+                thickness: 1,
+            },
+            ShotAnnotation::Line {
+                from: Point::new(0, 1),
+                to: Point::new(2, 0),
+                color: [0, 255, 0],
+                thickness: 1,
+            },
+            ShotAnnotation::Ellipse {
+                rect: EditRect::from_size(shot.w, shot.h),
+                color: [0, 0, 255],
+                thickness: 1,
+            },
+        ];
+        let flattened = flatten(&shot, &annotations).unwrap();
+        assert!(flattened
+            .bgra
+            .chunks_exact(4)
+            .any(|p| p[0] == 255 && p[1] == 0 && p[2] == 0));
+        let (_, mapped) =
+            transform_with_annotations(&shot, &annotations, ShotTransform::RotateClockwise)
+                .unwrap();
+        assert_eq!(mapped.len(), 3);
+    }
+
+    #[test]
     fn undo_restores_pixels_and_annotations() {
         let shot = sample();
         let mut editor = EditorState::new();
@@ -786,6 +1033,120 @@ mod tests {
             [ShotAnnotation::Rectangle { rect, .. }]
                 if *rect == EditRect::from_size(2, 3)
         ));
+    }
+
+    #[test]
+    fn crop_line_uses_segment_intersection() {
+        let shot = sample();
+        let bounds = EditRect::from_size(shot.w, shot.h);
+        assert!(segment_intersects_bounds(
+            Point::new(-2, 1),
+            Point::new(4, 1),
+            bounds,
+            1
+        ));
+        assert!(segment_intersects_bounds(
+            Point::new(1, -2),
+            Point::new(1, 4),
+            bounds,
+            1
+        ));
+        assert!(!segment_intersects_bounds(
+            Point::new(8, 8),
+            Point::new(9, 9),
+            bounds,
+            1
+        ));
+        assert!(!rect_intersects_bounds(
+            EditRect::new(-2, 0, 0, 2),
+            bounds,
+            1
+        ));
+        assert!(rect_intersects_bounds(
+            EditRect::new(-2, 0, 0, 2),
+            bounds,
+            3
+        ));
+
+        let annotations = vec![
+            ShotAnnotation::Line {
+                from: Point::new(-2, 1),
+                to: Point::new(4, 1),
+                color: [255, 0, 0],
+                thickness: 1,
+            },
+            ShotAnnotation::Line {
+                from: Point::new(8, 8),
+                to: Point::new(9, 9),
+                color: [0, 255, 0],
+                thickness: 1,
+            },
+        ];
+        let (_, mapped) = crop_with_annotations(&shot, &annotations, bounds).unwrap();
+        assert_eq!(mapped.len(), 1);
+        assert!(matches!(
+            mapped.as_slice(),
+            [ShotAnnotation::Line { from, to, .. }]
+                if *from == Point::new(-2, 1) && *to == Point::new(4, 1)
+        ));
+    }
+
+    #[test]
+    fn crop_preserves_crossing_annotation_geometry() {
+        let mut bgra = vec![0u8; 9 * 7 * 4];
+        for pixel in bgra.chunks_exact_mut(4) {
+            pixel.copy_from_slice(&[10, 20, 30, 255]);
+        }
+        let shot = Shot {
+            w: 9,
+            h: 7,
+            bgra,
+            title: None,
+        };
+        let annotations = vec![
+            ShotAnnotation::Brush {
+                points: vec![Point::new(-2, 3), Point::new(3, 3), Point::new(11, 3)],
+                color: [255, 0, 0],
+                thickness: 1,
+            },
+            ShotAnnotation::Rectangle {
+                rect: EditRect::new(-2, -2, 11, 9),
+                color: [0, 0, 255],
+                thickness: 1,
+            },
+            ShotAnnotation::Ellipse {
+                rect: EditRect::new(-2, -2, 11, 9),
+                color: [0, 255, 0],
+                thickness: 1,
+            },
+        ];
+        let crop = EditRect::new(2, 1, 7, 6);
+        let expected = flatten(&shot, &annotations).unwrap();
+        let (cropped, mapped) = crop_with_annotations(&shot, &annotations, crop).unwrap();
+        let actual = flatten(&cropped, &mapped).unwrap();
+
+        assert_eq!(mapped.len(), 3);
+        assert!(matches!(
+            &mapped[0],
+            ShotAnnotation::Brush { points, .. } if points.len() == 3
+        ));
+        assert!(matches!(
+            &mapped[2],
+            ShotAnnotation::Ellipse { rect, .. }
+                if *rect == EditRect::new(-4, -3, 9, 8)
+        ));
+        for y in crop.top..crop.bottom {
+            for x in crop.left..crop.right {
+                let expected_index = (y as usize * shot.w as usize + x as usize) * 4;
+                let actual_index =
+                    ((y - crop.top) as usize * cropped.w as usize + (x - crop.left) as usize) * 4;
+                assert_eq!(
+                    &actual.bgra[actual_index..actual_index + 4],
+                    &expected.bgra[expected_index..expected_index + 4],
+                    "crop changed pixel at ({x}, {y})"
+                );
+            }
+        }
     }
 
     #[test]

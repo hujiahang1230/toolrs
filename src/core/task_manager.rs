@@ -193,6 +193,16 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
             Ok(_) => (TaskState::Succeeded, "校验完成".into()),
             Err(e) => (TaskState::Failed, e.clone()),
         },
+        Outcome::Users(res) => match res {
+            Ok(_) => (TaskState::Succeeded, "用户与组已加载".into()),
+            Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
+            Err(e) => (TaskState::Failed, e.clone()),
+        },
+        Outcome::GroupMembers(res) => match res {
+            Ok(_) => (TaskState::Succeeded, "组员查询完成".into()),
+            Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
+            Err(e) => (TaskState::Failed, e.clone()),
+        },
         Outcome::Failed(msg) => (TaskState::Failed, msg.clone()),
     }
 }

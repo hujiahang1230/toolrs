@@ -107,7 +107,7 @@ pub fn search_files(
             if e.is_cloud {
                 return true;
             }
-            if matches_pattern(&e.path.to_lowercase(), &pat) {
+            if matches_file_pattern(&e.path, &pat) {
                 out.files.push((e.path.clone(), e.size_logical));
                 if limit > 0 && out.files.len() >= limit {
                     return false;
@@ -123,6 +123,22 @@ pub fn search_files(
     out.reparse = stats.reparse;
     out.cancelled = stats.cancelled;
     Ok(out)
+}
+
+/// 文件搜索匹配：优先匹配文件名；无通配符时也支持路径子串匹配。
+pub fn matches_file_pattern(path: &str, pattern: &str) -> bool {
+    let path = path.to_lowercase();
+    let pattern = pattern.to_lowercase();
+    let name = path
+        .rsplit(|c| c == '\\' || c == '/')
+        .next()
+        .unwrap_or(path.as_str())
+        .to_string();
+    if pattern.contains('*') || pattern.contains('?') {
+        matches_pattern(&name, &pattern) || matches_pattern(&path, &pattern)
+    } else {
+        name.contains(&pattern) || path.contains(&pattern)
+    }
 }
 
 /// 通配符匹配 (`*` = 任意串, `?` = 单字符), 右向左贪心回溯
@@ -167,6 +183,18 @@ mod tests {
         assert!(!matches_pattern("abc", "a?c?d"));
         assert!(!matches_pattern("abc.pdf", "*.doc"));
         assert!(matches_pattern("数据备份.bak", "*备份*"));
+    }
+
+    #[test]
+    fn file_pattern_supports_filename_and_substring() {
+        assert!(matches_file_pattern("C:\\logs\\app.log", ".log"));
+        assert!(matches_file_pattern("C:\\logs\\app.log", "*.log"));
+        assert!(matches_file_pattern(
+            "C:\\logs\\report-2.pdf",
+            "report-?.pdf"
+        ));
+        assert!(matches_file_pattern("C:\\logs\\report2.pdf", "report?.pdf"));
+        assert!(!matches_file_pattern("C:\\logs\\app.txt", ".log"));
     }
 
     #[test]

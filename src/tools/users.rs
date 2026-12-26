@@ -21,6 +21,48 @@ pub struct MemberRow {
     pub account: String,
 }
 
+/// NetAPI 分配的缓冲区。Drop 保证每个成功或失败的调用只释放一次，
+/// 避免分页循环中残留指针导致重复释放。
+struct NetApiBuffer {
+    ptr: *mut u8,
+}
+
+impl NetApiBuffer {
+    fn new() -> Self {
+        Self {
+            ptr: std::ptr::null_mut(),
+        }
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut *mut u8 {
+        &mut self.ptr
+    }
+
+    fn get(&self) -> *mut u8 {
+        self.ptr
+    }
+
+    fn free(&mut self) {
+        if self.ptr.is_null() {
+            return;
+        }
+        unsafe {
+            ffi::NetApiBufferFree(self.ptr as *mut _);
+        }
+        self.ptr = std::ptr::null_mut();
+    }
+}
+
+impl Drop for NetApiBuffer {
+    fn drop(&mut self) {
+        self.free();
+    }
+}
+
+fn pagination_stalled<T: PartialEq>(status: u32, read: u32, previous: T, current: T) -> bool {
+    status == ffi::ERROR_MORE_DATA && (read == 0 || previous == current)
+}
+
 /// 账户状态文本
 pub fn user_state(flags: u32) -> &'static str {
     if flags & ffi::UF_ACCOUNTDISABLE != 0 {
@@ -49,7 +91,7 @@ fn wstr(p: *const u16) -> String {
     }
     let mut len = 0usize;
     unsafe {
-        while *p.add(len) != 0 && len < 4096 {
+        while len < 4096 && *p.add(len) != 0 {
             len += 1;
         }
         String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
@@ -59,9 +101,11 @@ fn wstr(p: *const u16) -> String {
 /// 本地用户列表 (含已禁用账户)
 pub fn list_users() -> Result<Vec<UserRow>, String> {
     let mut out = Vec::new();
-    let mut resume: ffi::DWORD_PTR = 0;
+    // NetUserEnum 的 resume_handle 是 PDWORD，不是本地组接口的 PDWORD_PTR。
+    let mut resume: ffi::DWORD = 0;
+    let mut buf = NetApiBuffer::new();
     loop {
-        let mut buf: *mut u8 = std::ptr::null_mut();
+        let previous_resume = resume;
         let mut read: ffi::DWORD = 0;
         let mut total: ffi::DWORD = 0;
         let st = unsafe {
@@ -69,7 +113,7 @@ pub fn list_users() -> Result<Vec<UserRow>, String> {
                 std::ptr::null(),
                 1, // USER_INFO_1: name / comment / flags
                 0,
-                &mut buf,
+                buf.as_mut_ptr(),
                 ffi::MAX_PREFERRED_LENGTH,
                 &mut read,
                 &mut total,
@@ -77,21 +121,21 @@ pub fn list_users() -> Result<Vec<UserRow>, String> {
             )
         };
         if st != 0 && st != ffi::ERROR_MORE_DATA {
-            if !buf.is_null() {
-                unsafe { ffi::NetApiBufferFree(buf as *mut _) };
-            }
             return Err(net_err(st, "枚举本地用户"));
         }
-        if !buf.is_null() {
+        if !buf.get().is_null() {
             for i in 0..read as usize {
-                let p = unsafe { &*(buf as *const ffi::USER_INFO_1).add(i) };
+                let p = unsafe { &*(buf.get() as *const ffi::USER_INFO_1).add(i) };
                 out.push(UserRow {
                     name: wstr(p.usri1_name),
                     comment: wstr(p.usri1_comment),
                     flags: p.usri1_flags,
                 });
             }
-            unsafe { ffi::NetApiBufferFree(buf as *mut _) };
+            buf.free();
+        }
+        if pagination_stalled(st, read, previous_resume, resume) {
+            return Err("枚举本地用户分页未前进，已停止以避免无限循环".into());
         }
         if st != ffi::ERROR_MORE_DATA {
             break;
@@ -105,15 +149,16 @@ pub fn list_users() -> Result<Vec<UserRow>, String> {
 pub fn list_groups() -> Result<Vec<GroupRow>, String> {
     let mut out = Vec::new();
     let mut resume: ffi::DWORD_PTR = 0;
+    let mut buf = NetApiBuffer::new();
     loop {
-        let mut buf: *mut u8 = std::ptr::null_mut();
+        let previous_resume = resume;
         let mut read: ffi::DWORD = 0;
         let mut total: ffi::DWORD = 0;
         let st = unsafe {
             ffi::NetLocalGroupEnum(
                 std::ptr::null(),
                 1, // LOCALGROUP_INFO_1: name / comment
-                &mut buf,
+                buf.as_mut_ptr(),
                 ffi::MAX_PREFERRED_LENGTH,
                 &mut read,
                 &mut total,
@@ -121,20 +166,20 @@ pub fn list_groups() -> Result<Vec<GroupRow>, String> {
             )
         };
         if st != 0 && st != ffi::ERROR_MORE_DATA {
-            if !buf.is_null() {
-                unsafe { ffi::NetApiBufferFree(buf as *mut _) };
-            }
             return Err(net_err(st, "枚举本地组"));
         }
-        if !buf.is_null() {
+        if !buf.get().is_null() {
             for i in 0..read as usize {
-                let p = unsafe { &*(buf as *const ffi::LOCALGROUP_INFO_1).add(i) };
+                let p = unsafe { &*(buf.get() as *const ffi::LOCALGROUP_INFO_1).add(i) };
                 out.push(GroupRow {
                     name: wstr(p.lgrmi1_name),
                     comment: wstr(p.lgrmi1_comment),
                 });
             }
-            unsafe { ffi::NetApiBufferFree(buf as *mut _) };
+            buf.free();
+        }
+        if pagination_stalled(st, read, previous_resume, resume) {
+            return Err("枚举本地组分页未前进，已停止以避免无限循环".into());
         }
         if st != ffi::ERROR_MORE_DATA {
             break;
@@ -147,18 +192,19 @@ pub fn list_groups() -> Result<Vec<GroupRow>, String> {
 /// 组成员 (LOCALGROUP_MEMBERS_INFO_3: `域\账户`)
 pub fn list_members(group: &str) -> Result<Vec<MemberRow>, String> {
     let g = wide(group);
-    let mut buf: *mut u8 = std::ptr::null_mut();
-    let mut read: ffi::DWORD = 0;
-    let mut total: ffi::DWORD = 0;
+    let mut buf = NetApiBuffer::new();
     let mut resume: ffi::DWORD_PTR = 0;
     let mut out = Vec::new();
     loop {
+        let previous_resume = resume;
+        let mut read: ffi::DWORD = 0;
+        let mut total: ffi::DWORD = 0;
         let st = unsafe {
             ffi::NetLocalGroupGetMembers(
                 std::ptr::null(),
                 g.as_ptr(),
                 3,
-                &mut buf,
+                buf.as_mut_ptr(),
                 ffi::MAX_PREFERRED_LENGTH,
                 &mut read,
                 &mut total,
@@ -166,20 +212,19 @@ pub fn list_members(group: &str) -> Result<Vec<MemberRow>, String> {
             )
         };
         if st != 0 && st != ffi::ERROR_MORE_DATA {
-            if !buf.is_null() {
-                unsafe { ffi::NetApiBufferFree(buf as *mut _) };
-            }
             return Err(net_err(st, "枚举组成员"));
         }
-        if !buf.is_null() {
+        if !buf.get().is_null() {
             for i in 0..read as usize {
-                let p = unsafe { &*(buf as *const ffi::LOCALGROUP_MEMBERS_INFO_3).add(i) };
+                let p = unsafe { &*(buf.get() as *const ffi::LOCALGROUP_MEMBERS_INFO_3).add(i) };
                 out.push(MemberRow {
                     account: wstr(p.lgrmi3_domainandname),
                 });
             }
-            unsafe { ffi::NetApiBufferFree(buf as *mut _) };
-            buf = std::ptr::null_mut();
+            buf.free();
+        }
+        if pagination_stalled(st, read, previous_resume, resume) {
+            return Err("枚举组成员分页未前进，已停止以避免无限循环".into());
         }
         if st != ffi::ERROR_MORE_DATA {
             break;
@@ -203,6 +248,9 @@ pub fn create_user(name: &str, password: &str) -> Result<(), String> {
     let info = ffi::USER_INFO_1 {
         usri1_name: n.as_mut_ptr(),
         usri1_password: pw.as_mut_ptr(),
+        usri1_password_age: 0,
+        usri1_priv: ffi::USER_PRIV_USER,
+        usri1_home_dir: std::ptr::null_mut(),
         usri1_comment: cm.as_mut_ptr(),
         usri1_flags: ffi::UF_SCRIPT | ffi::UF_NORMAL_ACCOUNT,
         usri1_script_path: std::ptr::null_mut(),
@@ -355,11 +403,22 @@ mod tests {
     }
 
     #[test]
-    fn netapi_resume_handle_is_pointer_sized() {
+    fn pagination_stall_is_detected_without_stopping_valid_pages() {
+        assert!(pagination_stalled(ffi::ERROR_MORE_DATA, 0, 0u32, 0u32));
+        assert!(pagination_stalled(ffi::ERROR_MORE_DATA, 1, 7usize, 7usize));
+        assert!(!pagination_stalled(0, 0, 0u32, 0u32));
+        assert!(!pagination_stalled(ffi::ERROR_MORE_DATA, 1, 0u32, 1u32));
+    }
+
+    #[test]
+    fn netapi_resume_widths_match_api_contract() {
+        // NetUserEnum 使用 32 位 PDWORD；本地组接口使用 PDWORD_PTR。
+        // svc.rs 的独立枚举实现保持其既有 32 位类型，不共享此假定。
+        assert_eq!(std::mem::size_of::<ffi::DWORD>(), 4);
         assert_eq!(
             std::mem::size_of::<ffi::DWORD_PTR>(),
             std::mem::size_of::<*mut u8>(),
-            "NetAPI resume_handle 必须与指针同宽，避免 x64 越界写入"
+            "本地组 API 的 resume_handle 必须与指针同宽"
         );
     }
 }

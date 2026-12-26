@@ -80,7 +80,7 @@
 | **隐私清理** | 10 类痕迹勾选清理：最近文档、运行对话框历史、地址栏、文件打开/保存对话框历史、剪贴板、临时 Internet 文件、系统临时文件、回收站（`SHEmptyRecycleBinW`）、任务栏跳转列表、DNS 缓存（`DnsFlushResolverCache`）；可先「扫描所选」估算条目/体积，清理二次确认后逐项报告结果 |
 | **剪贴板历史** | 仅内存历史：50 条 × 4KB 文本，进程退出即消失；自动跳过排除格式（`ExcludeClipboardContentFromMonitorProcessing` → `Clipboard Viewer Ignore` → `CanIncludeInClipboardHistory=0`，固定顺序）；双击复制回剪贴板；「清空剪贴板+历史」离开前彻底清除 |
 | **定时关机** | 关机/重启倒计时；**自行每秒计时**，取消 = 停自己的计时器（无系统任务残留）；触发前 `AdjustTokenPrivileges(SeShutdownPrivilege)`；有进行中的扫描任务先询问；默认 `EWX_FORCEIFHUNG`，`EWX_FORCE` 需显式勾选 |
-| **截图** | 全屏（多显示器拼接）/ 排除 ToolRS 自身的活动窗口 / 框选区域 / 指定显示器；可设延迟秒数、可选绘制鼠标指针；大图适应/100%缩放与滚动预览；裁剪、90°旋转、水平/垂直翻转、矩形/箭头/文字标注、多步撤销和 6 张会话历史；快速保存到 `Pictures\\ToolRS\\Screenshots`、PNG/BMP 另存、复制带标注图片到剪贴板；`Ctrl+S`/`Ctrl+C`/`Ctrl+Z` 快捷操作（输入框内不触发） |
+| **截图** | 全屏（多显示器拼接）/ 排除 ToolRS 自身的活动窗口 / 框选区域 / 指定显示器；可设延迟秒数、可选绘制鼠标指针；大图适应/100%缩放与滚动预览；裁剪、90°旋转、水平/垂直翻转、矩形/箭头/文字/画笔/直线/椭圆标注、多步撤销和 6 张会话历史；快速保存到 `Pictures\\ToolRS\\Screenshots`、PNG/BMP 另存、复制带标注图片到剪贴板；`Ctrl+Shift+S`/`PrintScreen` 全屏截图，`1–8` 切换编辑工具，`R`/`Shift+R` 旋转，`H`/`V` 翻转，`Ctrl+S`/`Ctrl+C`/`Ctrl+Z` 保存/复制/撤销（输入框内不触发） |
 | **错误代码** | 输入十进制 / `0x` 十六进制错误码；`0x8007xxxx` 自动剥低 16 位按 Win32 查询，NTSTATUS 经 `ntdll!RtlNtStatusToDosError` 转换（**待真机实测**）；常见代码中文小表优先 |
 | **文本工具** | 文本 SHA-256（UTF-8）、Base64 编码/解码（手写 RFC 4648，单测覆盖）、UUID v4、密码生成；随机源一律 `BCryptGenRandom` + 拒绝采样（模 256 无偏），密码不落盘、不进日志 |
 | **设置** | 主题（浅色/深色/跟随系统）、侧栏收起、状态栏显隐、采样间隔（250–5000ms）、磁盘剩余/内存占用/运行时长警告阈值；偏好可保存到默认 `%LOCALAPPDATA%\ToolRS\prefs.toml` 或自定义完整文件路径（含目录浏览），可恢复默认 |
@@ -110,7 +110,7 @@
   需要管理员的按钮（服务启停 / 用户增删改 / Hosts 保存）在非提权状态下置灰。
 - **运行日志**：`%TEMP%\toolrs\log.txt`，1MB 轮转；报错同步写日志；
   不记录剪贴板内容 / 密码 / hosts 内容，路径中的用户名脱敏为 `C:\Users\*`。
-- 所有错误以通知（toast）+ 日志呈现，不会闪退；panic 被捕获为错误对话框并写日志。
+- 所有错误以通知（toast）+ 日志呈现；主线程 panic 弹错误对话框并写日志，后台任务 panic 转为失败通知并写日志。
 
 ## 技术亮点
 
@@ -127,7 +127,7 @@
   GitHub vendor 源完成 `-Zbuild-std` 全量构建（细节见 [`docs/sandbox-build.md`](docs/sandbox-build.md)）。
 - **任务健壮性**：后台任务以 `catch_unwind` 兜底 + 统一 `Failed` 终态与 `finish` 幂等
   （工作线程 panic 不再让任务永久 Running、UI 空转）；退出时 3 秒超时收尾；
-  主 panic 钩子同时弹窗与落日志。
+  主线程 panic 钩子弹窗与落日志，工作线程 panic 只落日志并由任务管理器收敛。
 - **防双开与偏好安全**：命名互斥量单实例守卫（`--allow-multi` 可跳过）；
   偏好文件原子写（临时文件 + rename，失败回退覆写），强杀不留半截配置。
 - **门禁测试**：`tests/readme_sync.rs`（README 功能表与页面数同步）、
@@ -366,7 +366,7 @@ PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/
 - **系统要求**：Windows 10/11 x64（UCRT 内置；使用了 `GetTickCount64`、`RtlGetVersion`、
   `GetAdaptersAddresses`、`DwmGetWindowAttribute` 等 Vista+ API；winit/egui 需要 Win10 级窗口能力）。
 - **运行形态**：PE 子系统 = Windows GUI，双击直接运行，无控制台窗口；
-  内部错误经通知与日志呈现，panic 转 MessageBox，不会静默闪退。
+  内部错误经通知与日志呈现，主线程 panic 转 MessageBox，后台任务 panic 转失败通知。
 - **需要管理员权限**的操作：启动/停止服务、写入 HKLM 等受保护注册表位置、
   结束他人拥有的进程、写入 Hosts、新增/删除本地用户。
   程序本身 **不常驻提权**（保持 `asInvoker`，双击不弹 UAC）；上述操作在非提权时

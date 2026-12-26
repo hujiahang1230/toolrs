@@ -15,6 +15,8 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     if !state.users_loaded {
         state.refresh_users();
     }
+    let users_loading = state.task_running(state.users_task);
+    let members_loading = state.task_running(state.group_members_task);
     page_scaffold(
         ui,
         "用户账户",
@@ -42,8 +44,14 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     if ui.button("删除账户").clicked() {
                         delete_user(state);
                     }
-                    if ui.button("刷新").clicked() {
+                    if ui
+                        .add_enabled(!users_loading, egui::Button::new("刷新"))
+                        .clicked()
+                    {
                         state.refresh_users();
+                    }
+                    if users_loading {
+                        ui.label("正在后台读取…");
                     }
                 });
                 let rows: Vec<Vec<String>> = state
@@ -71,13 +79,17 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     &mut sel,
                 );
                 state.user_selected = sel;
+                ui.label(state.users_status.as_str());
             });
             ui.add_space(8.0);
 
             card(ui, palette, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong("本地组");
-                    if ui.button("查询成员").clicked() {
+                    if ui
+                        .add_enabled(!members_loading, egui::Button::new("查询成员"))
+                        .clicked()
+                    {
                         state.query_group_members();
                     }
                     if ui.button("加入成员").clicked() {
@@ -86,7 +98,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     if ui.button("移除成员").clicked() {
                         remove_member(state);
                     }
-                    if ui.button("刷新组").clicked() {
+                    if ui
+                        .add_enabled(!users_loading, egui::Button::new("刷新组"))
+                        .clicked()
+                    {
                         state.refresh_groups();
                     }
                 });
@@ -123,6 +138,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     );
                     state.member_selected = msel;
                 });
+                ui.label(state.group_members_status.as_str());
                 ui.label("提示：“查询成员”先选左侧组；移除成员先选右侧成员；操作需要管理员权限。");
             });
         },
