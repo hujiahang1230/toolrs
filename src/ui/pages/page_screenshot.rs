@@ -439,7 +439,7 @@ fn show_preview(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 
                 egui::Image::from_texture(egui::load::SizedTexture::new(
                     texture.id(),
-                    texture.size(),
+                    texture.resolution_vec2(),
                 ))
                 .fit_to_exact_size(display_size)
                 .paint_at(ui, response.rect);
