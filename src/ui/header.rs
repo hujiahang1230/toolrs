@@ -11,7 +11,12 @@ pub fn show_header(ui: &mut Ui, state: &mut AppState) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if state.is_elevated() {
                 ui.label(RichText::new("管理员权限").strong());
-            } else if ui.button("以管理员运行…").clicked() {
+            } else if ui
+                .button("以管理员运行…")
+                .on_hover_text("以管理员身份重启 ToolRS")
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
                 state.request_confirm(
                     OperationRequest::new(
                         "提权重启",
@@ -48,11 +53,26 @@ pub fn show_header(ui: &mut Ui, state: &mut AppState) {
                         state.prefs_dirty = true;
                     }
                 });
-            if ui.button(format!("任务 ({})", state.tasks.running_count())).clicked() {
+            let task_response = ui
+                .button(format!("任务 ({})", state.tasks.running_count()))
+                .on_hover_text("打开或关闭任务中心")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if task_response.clicked() {
+                let opening = !state.task_ui.show_task_center;
                 state.task_ui.toggle_task_center();
+                state.set_status(if opening {
+                    "已打开任务中心"
+                } else {
+                    "已关闭任务中心"
+                });
             }
-            if ui.button("全局搜索 (Ctrl+K)").clicked() {
+            let search_response = ui
+                .button("全局搜索 (Ctrl+K)")
+                .on_hover_text("搜索并打开页面")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if search_response.clicked() {
                 state.global_ui.open_command_palette();
+                state.set_status("已打开全局搜索");
             }
         });
     });
