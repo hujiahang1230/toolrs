@@ -69,7 +69,7 @@ pub fn show_confirm_dialog(
                 } else {
                     palette.accent
                 };
-                let confirm_btn = Button::new(RichText::new("确认").color(egui::Color32::WHITE))
+                let confirm_btn = Button::new(RichText::new("确认").color(palette.on_accent))
                     .fill(fill)
                     .min_size(Vec2::new(96.0, 0.0));
                 if ui.add(confirm_btn).clicked() {

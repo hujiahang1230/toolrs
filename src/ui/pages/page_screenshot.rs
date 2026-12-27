@@ -303,7 +303,7 @@ fn show_editor_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 let color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
                 let mut button =
                     egui::Button::new(RichText::new(format!("■ {name}")).color(if selected {
-                        Color32::WHITE
+                        palette.on_accent
                     } else {
                         color
                     }));

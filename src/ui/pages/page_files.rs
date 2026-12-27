@@ -58,7 +58,7 @@ fn file_tab_bar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 ] {
                     let selected = state.files_tab == idx;
                     let mut btn = Button::new(RichText::new(label).strong().color(if selected {
-                        Color32::WHITE
+                        palette.on_accent
                     } else {
                         palette.text_primary
                     }));
@@ -226,7 +226,7 @@ fn explorer_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 
 fn view_mode_button(ui: &mut Ui, label: &str, selected: bool, palette: &Palette) -> bool {
     let mut btn = Button::new(RichText::new(label).strong().color(if selected {
-        Color32::WHITE
+        palette.on_accent
     } else {
         palette.text_primary
     }));
@@ -319,7 +319,7 @@ fn explorer_sidebar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     let mut btn =
                         Button::new(RichText::new(format!("💽  {title}")).strong().color(
                             if selected {
-                                Color32::WHITE
+                                palette.on_accent
                             } else {
                                 palette.text_primary
                             },
@@ -452,7 +452,7 @@ fn file_status_bar(ui: &mut Ui, state: &AppState, palette: &Palette) {
 /// 侧栏导航项：选中时使用强调色填充，未选中时保持普通文字。
 fn nav_side_button(ui: &mut Ui, label: String, selected: bool, palette: &Palette) -> bool {
     let mut btn = Button::new(RichText::new(label).strong().color(if selected {
-        Color32::WHITE
+        palette.on_accent
     } else {
         palette.text_primary
     }));
