@@ -1,6 +1,7 @@
 //! 总览页：系统摘要、内存概览、磁盘概览与快捷入口。
 
 use crate::app_state::{AppState, PageId};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -20,16 +21,16 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         "关键指标一屏总览；详细数据在各功能页。",
         |ui| {
             ui.horizontal(|ui| {
-                if ui.button("刷新").clicked() {
+                if ui.button("刷新").with_mouse().clicked() {
                     state.refresh_dashboard();
                 }
-                if ui.button("硬件信息").clicked() {
+                if ui.button("硬件信息").with_mouse().clicked() {
                     state.navigate_to(PageId::Hardware);
                 }
-                if ui.button("系统诊断").clicked() {
+                if ui.button("系统诊断").with_mouse().clicked() {
                     state.navigate_to(PageId::Diagnostics);
                 }
-                if ui.button("实时性能").clicked() {
+                if ui.button("实时性能").with_mouse().clicked() {
                     state.navigate_to(PageId::Performance);
                 }
             });
@@ -106,7 +107,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     ui.strong("最近使用");
                     ui.horizontal(|ui| {
                         for page in state.navigation.recent_pages.clone() {
-                            if ui.button(page.label()).clicked() {
+                            if ui.button(page.label()).with_mouse().clicked() {
                                 state.navigate_to(page);
                             }
                         }
@@ -155,7 +156,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         ("启动项", PageId::Startup),
                         ("文件搜索", PageId::FileSearch),
                     ] {
-                        if ui.button(label).clicked() {
+                        if ui.button(label).with_mouse().clicked() {
                             state.navigate_to(page);
                         }
                     }

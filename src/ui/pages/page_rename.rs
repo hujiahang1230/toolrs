@@ -3,6 +3,7 @@
 use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::batchrename;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -23,19 +24,19 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 card(&mut cols[0], palette, |ui| {
                     ui.strong("文件列表");
                     ui.horizontal(|ui| {
-                        if ui.button("添加文件…").clicked() {
+                        if ui.button("添加文件…").with_mouse().clicked() {
                             add_files_dialog(state);
                         }
-                        if ui.button("添加文件夹…").clicked() {
+                        if ui.button("添加文件夹…").with_mouse().clicked() {
                             add_folder_dialog(state);
                         }
-                        if ui.button("清空").clicked() {
+                        if ui.button("清空").with_mouse().clicked() {
                             state.rename_files.clear();
                             state.rebuild_rename_plan();
                         }
                     });
                     ui.horizontal(|ui| {
-                        if ui.button("移除选中").clicked() {
+                        if ui.button("移除选中").with_mouse().clicked() {
                             remove_selected(state);
                         }
                         ui.label(format!("已添加 {} 个（上限 {}）", state.rename_files.len(), MAX_FILES));
@@ -76,10 +77,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     });
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if ui.button("执行改名…").clicked() {
+                        if ui.button("执行改名…").with_mouse().clicked() {
                             execute_clicked(state);
                         }
-                        if ui.button("撤销上一步").clicked() {
+                        if ui.button("撤销上一步").with_mouse().clicked() {
                             undo_clicked(state);
                         }
                     });

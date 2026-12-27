@@ -1,6 +1,7 @@
 //! 文件搜索页：分步引导、大文件/文件名搜索，以及清晰的结果与空状态。
 
 use crate::app_state::AppState;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -24,14 +25,14 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             .desired_width(420.0)
                             .hint_text("例如 C:\\ 或 D:\\ Documents"),
                     );
-                    if ui.button("浏览目录…").clicked() {
+                    if ui.button("浏览目录…").with_mouse().clicked() {
                         if let Some(path) =
                             crate::platform::windows::dialogs::pick_folder("选择搜索根目录")
                         {
                             state.find_dir = path;
                         }
                     }
-                    if ui.button("用户目录").clicked() {
+                    if ui.button("用户目录").with_mouse().clicked() {
                         state.find_dir = crate::tools::filemgr::home_dir()
                             .to_string_lossy()
                             .into_owned();
@@ -70,11 +71,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         let running = state.task_running(state.task_ui.find_big_task);
                         if ui
                             .add_enabled(!running, egui::Button::new("开始查找大文件"))
+                            .with_mouse()
                             .clicked()
                         {
                             state.start_finder_big();
                         }
-                        if running && ui.button("取消扫描").clicked() {
+                        if running && ui.button("取消扫描").with_mouse().clicked() {
                             state.cancel_task(state.task_ui.find_big_task);
                         }
                     });
@@ -104,11 +106,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         let running = state.task_running(state.task_ui.find_name_task);
                         if ui
                             .add_enabled(!running, egui::Button::new("开始按名称查找"))
+                            .with_mouse()
                             .clicked()
                         {
                             state.start_finder_name();
                         }
-                        if running && ui.button("取消扫描").clicked() {
+                        if running && ui.button("取消扫描").with_mouse().clicked() {
                             state.cancel_task(state.task_ui.find_name_task);
                         }
                     });

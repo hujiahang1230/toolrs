@@ -3,6 +3,7 @@
 use crate::app_state::{AppState, PageId, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::perf;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows_with_context, ColSpec},
@@ -67,13 +68,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         "每秒采样（间隔可在设置中调整）；离开本页自动停表并关闭 PDH 查询。进程榜每 3 秒在后台刷新。",
         |ui| {
             ui.horizontal(|ui| {
-                if ui.button(if state.perf_paused { "继续" } else { "暂停" }).clicked() {
+                if ui.button(if state.perf_paused { "继续" } else { "暂停" }).with_mouse().clicked() {
                     state.perf_paused = !state.perf_paused;
                 }
-                if ui.button("结束选中进程").clicked() {
+                if ui.button("结束选中进程").with_mouse().clicked() {
                     kill_selected(state);
                 }
-                if ui.button("清空图表").clicked() {
+                if ui.button("清空图表").with_mouse().clicked() {
                     state.perf_clear_history();
                 }
                 ui.label(format!(
@@ -214,13 +215,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     &rows,
                     &mut sel,
                     |row, ui| {
-                        if ui.button("结束进程").clicked() {
+                        if ui.button("结束进程").with_mouse().clicked() {
                             menu_action = Some((row, ProcessMenuAction::Kill));
                             ui.close();
-                        } else if ui.button("复制 PID").clicked() {
+                        } else if ui.button("复制 PID").with_mouse().clicked() {
                             menu_action = Some((row, ProcessMenuAction::CopyPid));
                             ui.close();
-                        } else if ui.button("复制进程名").clicked() {
+                        } else if ui.button("复制进程名").with_mouse().clicked() {
                             menu_action = Some((row, ProcessMenuAction::CopyName));
                             ui.close();
                         }

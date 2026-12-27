@@ -67,6 +67,9 @@ pub fn show_shell(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     show_page(ui, state, palette);
+                    if let Some(message) = crate::ui::components::mouse::take_status(ui.ctx()) {
+                        state.set_status(message);
+                    }
                 });
         });
 

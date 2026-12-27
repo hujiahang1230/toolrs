@@ -3,6 +3,7 @@
 use crate::app_state::{AppState, InputContext, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::hosts::{self, Entry};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -21,13 +22,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         "规则保存需要管理员权限；注释与空行会保留，仅规则行可编辑（停用用 # 注释）。保存后自动刷新 DNS 缓存。",
         |ui| {
             ui.horizontal(|ui| {
-                if ui.button("重新读取").clicked() {
+                if ui.button("重新读取").with_mouse().clicked() {
                     state.refresh_hosts_rules();
                 }
-                if ui.button("保存").clicked() {
+                if ui.button("保存").with_mouse().clicked() {
                     save_rules(state);
                 }
-                if ui.button("新增规则").clicked() {
+                if ui.button("新增规则").with_mouse().clicked() {
                     state.open_input(
                         "新增 hosts 规则",
                         &[("IP 地址", "127.0.0.1"), ("主机名", "example.local")],
@@ -69,13 +70,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("启停选中").clicked() {
+                    if ui.button("启停选中").with_mouse().clicked() {
                         toggle_selected(state);
                     }
-                    if ui.button("编辑选中").clicked() {
+                    if ui.button("编辑选中").with_mouse().clicked() {
                         edit_selected(state);
                     }
-                    if ui.button("删除选中").clicked() {
+                    if ui.button("删除选中").with_mouse().clicked() {
                         delete_selected(state);
                     }
                 });

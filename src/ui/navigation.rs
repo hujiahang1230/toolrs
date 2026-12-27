@@ -2,6 +2,7 @@
 //! 收藏与最近使用仍持久化在偏好中，但默认收起，避免与模块列表重复占用空间。
 
 use crate::app_state::{AppState, PageId};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::theme::Palette;
 use eframe::egui::{self, Button, Color32, CornerRadius, RichText, Stroke, Ui};
 
@@ -110,7 +111,7 @@ fn icon_button(text: RichText, selected: bool, palette: &Palette) -> Button<'sta
 fn page_mouse_response(response: egui::Response, state: &mut AppState, page: PageId) -> bool {
     let favorite = state.is_favorite(page);
     let response = response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .with_mouse()
         .on_hover_text(format!("打开 {}（右键打开操作菜单）", page.label()));
     let clicked = response.clicked();
     let mut toggle_favorite = false;
@@ -118,12 +119,13 @@ fn page_mouse_response(response: egui::Response, state: &mut AppState, page: Pag
     response.context_menu(|ui| {
         if ui
             .button(if favorite { "取消收藏" } else { "收藏" })
+            .with_mouse()
             .clicked()
         {
             toggle_favorite = true;
             ui.close();
         }
-        if ui.button("复制页面名称").clicked() {
+        if ui.button("复制页面名称").with_mouse().clicked() {
             copy_label = true;
             ui.close();
         }

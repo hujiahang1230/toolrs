@@ -2,6 +2,7 @@
 //! 匹配逻辑在 app_state::match_pages（纯函数，可测）；本组件只负责交互。
 
 use crate::app_state::{match_pages, AppState, PageId};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::theme::Palette;
 use eframe::egui;
 use egui::{RichText, ScrollArea, Vec2, Window};
@@ -51,6 +52,7 @@ pub fn show_command_palette(ctx: &egui::Context, state: &mut AppState, palette: 
                     ui.horizontal(|ui| {
                         if ui
                             .button(format!("{}  {}", page.icon(), page.label()))
+                            .with_mouse()
                             .clicked()
                         {
                             pick = true;
@@ -68,6 +70,7 @@ pub fn show_command_palette(ctx: &egui::Context, state: &mut AppState, palette: 
                         if ui
                             .small_button(star)
                             .on_hover_text("收藏/取消收藏")
+                            .with_mouse()
                             .clicked()
                         {
                             toggle_fav = true;

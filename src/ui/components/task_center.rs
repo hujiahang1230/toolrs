@@ -3,6 +3,7 @@
 
 use crate::app_state::AppState;
 use crate::core::task_manager::TaskState;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::status_badge::{status_badge, BadgeKind};
 use crate::ui::theme::Palette;
 use eframe::egui;
@@ -39,7 +40,7 @@ pub fn show_task_center(ctx: &egui::Context, state: &mut AppState, palette: &Pal
             ui.horizontal(|ui| {
                 ui.label(RichText::new("后台任务").strong().size(15.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("×").clicked() {
+                    if ui.small_button("×").with_mouse().clicked() {
                         close = true;
                     }
                 });
@@ -68,7 +69,9 @@ pub fn show_task_center(ctx: &egui::Context, state: &mut AppState, palette: &Pal
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if r.is_running() && ui.small_button("取消").clicked() {
+                                    if r.is_running()
+                                        && ui.small_button("取消").with_mouse().clicked()
+                                    {
                                         cancel_this = true;
                                     }
                                 },
@@ -99,7 +102,7 @@ pub fn show_task_center(ctx: &egui::Context, state: &mut AppState, palette: &Pal
             }
             ui.add_space(10.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("关闭").clicked() {
+                if ui.button("关闭").with_mouse().clicked() {
                     close = true;
                 }
             });

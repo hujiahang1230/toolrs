@@ -2,6 +2,7 @@
 
 use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -35,18 +36,18 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 
             ui.horizontal(|ui| {
                 search_box(ui, &mut state.svc_filter, "过滤服务名或显示名");
-                if ui.button("刷新").clicked() {
+                if ui.button("刷新").with_mouse().clicked() {
                     state.refresh_services();
                 }
-                if ui.button("查询详情").clicked() {
+                if ui.button("查询详情").with_mouse().clicked() {
                     state.query_selected_service();
                 }
-                if ui.button("启动").clicked() {
+                if ui.button("启动").with_mouse().clicked() {
                     if state.ensure_admin("启动服务") {
                         state.start_selected_service();
                     }
                 }
-                if ui.button("停止").clicked() {
+                if ui.button("停止").with_mouse().clicked() {
                     stop_selected(state, &indices);
                 }
             });

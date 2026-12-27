@@ -1,6 +1,7 @@
 //! 系统诊断页：只读检查 + 可解释健康评分 + HTML 报告导出。
 
 use crate::app_state::AppState;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -18,13 +19,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         |ui| {
             ui.horizontal(|ui| {
                 let running = state.task_running(state.task_ui.diag_task);
-                if ui.add_enabled(!running, egui::Button::new("开始诊断")).clicked() {
+                if ui.add_enabled(!running, egui::Button::new("开始诊断")).with_mouse().clicked() {
                     state.start_diagnostics();
                 }
-                if running && ui.button("取消").clicked() {
+                if running && ui.button("取消").with_mouse().clicked() {
                     state.cancel_task(state.task_ui.diag_task);
                 }
-                if !state.diag_items.is_empty() && ui.button("导出 HTML 报告").clicked() {
+                if !state.diag_items.is_empty() && ui.button("导出 HTML 报告").with_mouse().clicked() {
                     export_html_report(state);
                 }
             });
@@ -81,7 +82,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     &rows,
                     &mut sel,
                 );
-                if ui.button("导出明细表").clicked() {
+                if ui.button("导出明细表").with_mouse().clicked() {
                     let export_rows = rows.clone();
                     state.export_table("导出诊断明细", "diagnostics.csv", &["类别", "项目", "级别", "结果", "检测依据", "建议"], &export_rows);
                 }

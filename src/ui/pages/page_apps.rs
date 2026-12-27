@@ -2,6 +2,7 @@
 
 use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -35,10 +36,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 
             ui.horizontal(|ui| {
                 search_box(ui, &mut state.apps_filter, "过滤名称或发布者");
-                if ui.button("刷新").clicked() {
+                if ui.button("刷新").with_mouse().clicked() {
                     state.refresh_apps();
                 }
-                if ui.button("卸载所选").clicked() {
+                if ui.button("卸载所选").with_mouse().clicked() {
                     uninstall_selected(state, &indices);
                 }
             });

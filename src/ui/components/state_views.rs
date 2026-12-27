@@ -1,6 +1,7 @@
 //! 加载 / 错误状态视图（plan-2 §8）：统一空数据之外的两种页面状态。
 
 use crate::ui::components::card::card;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::theme::Palette;
 use eframe::egui;
 use egui::{Button, RichText, Ui};
@@ -35,6 +36,7 @@ pub fn error_state(
                 Button::new(RichText::new(retry_label).color(palette.on_accent))
                     .fill(palette.accent),
             )
+            .with_mouse()
             .clicked()
         {
             retry = true;

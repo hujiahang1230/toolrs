@@ -3,6 +3,7 @@
 use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::privacy::Pv;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{card::card, page_scaffold::page_scaffold};
 use crate::ui::theme::Palette;
 use eframe::egui::{TextEdit, Ui};
@@ -22,10 +23,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 });
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("扫描所选").clicked() {
+                    if ui.button("扫描所选").with_mouse().clicked() {
                         scan_picked(state);
                     }
-                    if ui.button("立即清理…").clicked() {
+                    if ui.button("立即清理…").with_mouse().clicked() {
                         clean_picked(state);
                     }
                     ui.label("清理后无法恢复；请先扫描确认范围。");

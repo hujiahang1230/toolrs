@@ -2,6 +2,7 @@
 //! 多字段表单（名称/值、账户名/密码等），Enter 提交、Esc 取消。
 //! 单字段为退化情形；窗口默认聚焦首个文本框。
 
+use crate::ui::components::mouse::MouseResponseExt;
 use eframe::egui;
 use egui::{RichText, TextEdit, Ui, Vec2, Window};
 
@@ -35,10 +36,14 @@ pub fn show_input_dialog(ctx: &egui::Context, state: &mut InputDialogState) -> O
             }
             ui.add_space(12.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("取消").clicked() {
+                if ui.button("取消").with_mouse().clicked() {
                     cancelled = true;
                 }
-                if ui.button(RichText::new("确定").strong()).clicked() {
+                if ui
+                    .button(RichText::new("确定").strong())
+                    .with_mouse()
+                    .clicked()
+                {
                     submitted = true;
                 }
             });

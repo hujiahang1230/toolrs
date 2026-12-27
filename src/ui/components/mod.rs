@@ -9,6 +9,7 @@ pub mod empty_state;
 pub mod exit_dialog;
 pub mod input_dialog;
 pub mod metric_card;
+pub mod mouse;
 pub mod page_scaffold;
 pub mod search_box;
 pub mod state_views;

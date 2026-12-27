@@ -2,6 +2,7 @@
 
 use crate::app_state::AppState;
 use crate::tools::{hash::Sha256, texttool};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{card::card, page_scaffold::page_scaffold};
 use crate::ui::theme::Palette;
 use eframe::egui::{TextEdit, Ui};
@@ -21,22 +22,22 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 );
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("文本 SHA-256").clicked() {
+                    if ui.button("文本 SHA-256").with_mouse().clicked() {
                         sha256(state);
                     }
-                    if ui.button("Base64 编码").clicked() {
+                    if ui.button("Base64 编码").with_mouse().clicked() {
                         state.text_output = texttool::b64_encode(state.text_input.as_bytes());
                     }
-                    if ui.button("Base64 解码").clicked() {
+                    if ui.button("Base64 解码").with_mouse().clicked() {
                         b64_decode(state);
                     }
-                    if ui.button("UUID v4").clicked() {
+                    if ui.button("UUID v4").with_mouse().clicked() {
                         match texttool::uuid_v4() {
                             Ok(u) => state.text_output = u,
                             Err(e) => state.notify_error(e),
                         }
                     }
-                    if ui.button("生成密码").clicked() {
+                    if ui.button("生成密码").with_mouse().clicked() {
                         gen_password(state);
                     }
                     ui.checkbox(&mut state.text_full_password, "密码含特殊符号");
@@ -50,7 +51,8 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         .interactive(false)
                         .font(egui::TextStyle::Monospace),
                 );
-                if ui.button("复制结果到剪贴板").clicked() && !state.text_output.is_empty()
+                if ui.button("复制结果到剪贴板").with_mouse().clicked()
+                    && !state.text_output.is_empty()
                 {
                     match crate::platform::windows::clipboard::set_text(&state.text_output) {
                         Ok(()) => state.notify_success("已复制结果到剪贴板"),

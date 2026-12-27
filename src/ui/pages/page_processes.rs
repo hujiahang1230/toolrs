@@ -2,6 +2,7 @@
 
 use crate::app_state::{AppState, PageId, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -38,10 +39,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             ui.horizontal(|ui| {
                 search_box(ui, &mut state.proc_filter, "过滤名称或 PID");
                 ui.label(format!("共 {shown} 个进程（按内存排序，总数 {total}）"));
-                if ui.button("刷新").clicked() {
+                if ui.button("刷新").with_mouse().clicked() {
                     state.refresh_processes();
                 }
-                if ui.button("结束进程").clicked() {
+                if ui.button("结束进程").with_mouse().clicked() {
                     kill_selected(state, &indices);
                 }
             });
@@ -78,7 +79,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 );
                 state.proc_selected = sel;
                 let export_rows = rows.clone();
-                if ui.button("导出").clicked() {
+                if ui.button("导出").with_mouse().clicked() {
                     state.export_table(
                         "导出进程列表",
                         "processes.csv",
@@ -103,7 +104,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         p.threads,
                         crate::util::human_size(p.ws)
                     ));
-                    if ui.button("结束此进程").clicked() {
+                    if ui.button("结束此进程").with_mouse().clicked() {
                         kill_selected(state, &indices);
                     }
                 });

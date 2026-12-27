@@ -1,6 +1,7 @@
 //! 确认对话框：显示操作名、影响说明、风险等级；Esc 或取消按钮关闭。
 
 pub use crate::app_state::dialog::ConfirmRequest;
+use crate::ui::components::mouse::MouseResponseExt;
 use eframe::egui;
 use egui::{Button, RichText, Vec2, Window};
 
@@ -60,6 +61,7 @@ pub fn show_confirm_dialog(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add(Button::new("取消").min_size(Vec2::new(96.0, 0.0)))
+                    .with_mouse()
                     .clicked()
                 {
                     action = Some(ConfirmAction::Cancel);
@@ -72,7 +74,7 @@ pub fn show_confirm_dialog(
                 let confirm_btn = Button::new(RichText::new("确认").color(palette.on_accent))
                     .fill(fill)
                     .min_size(Vec2::new(96.0, 0.0));
-                if ui.add(confirm_btn).clicked() {
+                if ui.add(confirm_btn).with_mouse().clicked() {
                     action = Some(ConfirmAction::Confirm);
                 }
             });

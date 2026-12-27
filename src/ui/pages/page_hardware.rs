@@ -2,6 +2,7 @@
 
 use crate::app_state::AppState;
 use crate::core::events::TaskKind;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -20,10 +21,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         |ui| {
             ui.horizontal(|ui| {
                 let running = state.task_running(state.task_ui.hardware_task);
-                if ui.add_enabled(!running, egui::Button::new("开始采集")).clicked() {
+                if ui.add_enabled(!running, egui::Button::new("开始采集")).with_mouse().clicked() {
                     state.start_hardware();
                 }
-                if running && ui.button("取消").clicked() {
+                if running && ui.button("取消").with_mouse().clicked() {
                     state.cancel_task(state.task_ui.hardware_task);
                 }
                 search_box(ui, &mut state.hardware_filter, "筛选分组/项目/值");
@@ -65,7 +66,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         &rows,
                         &mut sel,
                     );
-                    if ui.button("导出硬件表").clicked() {
+                    if ui.button("导出硬件表").with_mouse().clicked() {
                         let export_rows = rows.clone();
                         state.export_table("导出硬件信息", "hardware.csv", &["分组", "项目", "值", "状态"], &export_rows);
                     }
