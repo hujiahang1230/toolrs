@@ -3,6 +3,7 @@
 use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::core::settings::ThemeMode;
+use crate::ui::components::mouse::MouseResponseExt;
 use eframe::egui::{self, ComboBox, RichText, Ui};
 
 pub fn show_header(ui: &mut Ui, state: &mut AppState) {
@@ -34,21 +35,18 @@ pub fn show_header(ui: &mut Ui, state: &mut AppState) {
                 .selected_text(sel)
                 .width(110.0)
                 .show_ui(ui, |ui| {
-                    let light_changed = ui.selectable_value(
-                        &mut state.prefs.theme,
-                        ThemeMode::Light,
-                        "浅色",
-                    ).changed();
-                    let dark_changed = ui.selectable_value(
-                        &mut state.prefs.theme,
-                        ThemeMode::Dark,
-                        "深色",
-                    ).changed();
-                    let system_changed = ui.selectable_value(
-                        &mut state.prefs.theme,
-                        ThemeMode::System,
-                        "跟随系统",
-                    ).changed();
+                    let light_changed = ui
+                        .selectable_value(&mut state.prefs.theme, ThemeMode::Light, "浅色")
+                        .with_mouse()
+                        .changed();
+                    let dark_changed = ui
+                        .selectable_value(&mut state.prefs.theme, ThemeMode::Dark, "深色")
+                        .with_mouse()
+                        .changed();
+                    let system_changed = ui
+                        .selectable_value(&mut state.prefs.theme, ThemeMode::System, "跟随系统")
+                        .with_mouse()
+                        .changed();
                     if light_changed || dark_changed || system_changed {
                         state.prefs_dirty = true;
                     }

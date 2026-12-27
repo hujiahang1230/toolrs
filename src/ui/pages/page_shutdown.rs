@@ -1,6 +1,7 @@
 //! 定时关机页：倒计时排程（关机/重启），1 秒 tick，结果明确回执。
 
 use crate::app_state::AppState;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{card::card, page_scaffold::page_scaffold};
 use crate::ui::theme::Palette;
 use eframe::egui::{RichText, TextEdit, Ui};
@@ -23,10 +24,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 ui.label(RichText::new("⚠ 强制结束会跳过应用的未保存确认，可能丢失数据；不勾选时使用 EWX_FORCEIFHUNG 等待无响应程序先行关闭。若有后台任务在运行，排程前会先确认并取消它们。").italics());
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("开始倒计时").clicked() {
+                    if ui.button("开始倒计时").with_mouse().clicked() {
                         state.start_shutdown_plan();
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button("取消").with_mouse().clicked() {
                         state.cancel_shutdown_plan();
                     }
                 });

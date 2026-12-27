@@ -1,6 +1,7 @@
 //! 错误代码查询页。
 
 use crate::app_state::AppState;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{card::card, page_scaffold::page_scaffold};
 use crate::ui::theme::Palette;
 use eframe::egui::{TextEdit, Ui};
@@ -19,7 +20,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         state.do_errcode_query();
                     }
-                    if ui.button("查询").clicked() {
+                    if ui.button("查询").with_mouse().clicked() {
                         state.do_errcode_query();
                     }
                 });

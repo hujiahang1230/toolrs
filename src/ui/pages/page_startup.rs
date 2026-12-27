@@ -3,6 +3,7 @@
 use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::startup::{Cat, Item};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -33,13 +34,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             ui.selectable_value(&mut state.startup_cat_idx, i + 1, c.label());
                         }
                     });
-                if ui.button("刷新").clicked() {
+                if ui.button("刷新").with_mouse().clicked() {
                     state.refresh_startup();
                 }
-                if ui.button("启用/禁用").clicked() {
+                if ui.button("启用/禁用").with_mouse().clicked() {
                     toggle_selected(state, &indices);
                 }
-                if ui.button("删除所选").clicked() {
+                if ui.button("删除所选").with_mouse().clicked() {
                     delete_selected(state, &indices);
                 }
             });

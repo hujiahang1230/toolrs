@@ -3,6 +3,7 @@
 use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::unlock::{self, LockerInfo};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -26,7 +27,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         .desired_width(f32::INFINITY),
                 );
                 ui.horizontal(|ui| {
-                    if ui.button("浏览追加…").clicked() {
+                    if ui.button("浏览追加…").with_mouse().clicked() {
                         if let Some(p) = crate::platform::windows::dialogs::pick_open_file(
                             "选择要检查占用进程的文件",
                             &[("所有文件", "*.*")],
@@ -38,7 +39,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             }
                         }
                     }
-                    if ui.button("查找占用进程").clicked() {
+                    if ui.button("查找占用进程").with_mouse().clicked() {
                         state.run_unlock_query();
                     }
                 });
@@ -84,10 +85,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if ui.button("结束选中进程").clicked() {
+                        if ui.button("结束选中进程").with_mouse().clicked() {
                             kill_selected(state);
                         }
-                        if ui.button("结束全部可结束进程…").clicked() {
+                        if ui.button("结束全部可结束进程…").with_mouse().clicked() {
                             kill_all(state);
                         }
                     });

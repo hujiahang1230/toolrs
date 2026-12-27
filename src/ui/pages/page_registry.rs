@@ -2,9 +2,10 @@
 
 use crate::app_state::{AppState, InputContext, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
-    data_table::{data_table_rows, ColSpec},
+    data_table::{data_table_rows_with_mouse, ColSpec},
     page_scaffold::page_scaffold,
 };
 use crate::ui::theme::Palette;
@@ -23,14 +24,14 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             ui.horizontal(|ui| {
                 ui.label("路径：");
                 ui.add(TextEdit::singleline(&mut state.reg_path_text).desired_width(520.0));
-                if ui.button("打开").clicked() {
+                if ui.button("打开").with_mouse().clicked() {
                     let p = state.reg_path_text.clone();
                     state.open_registry(&p);
                 }
-                if ui.button("上级").clicked() {
+                if ui.button("上级").with_mouse().clicked() {
                     state.registry_go_up();
                 }
-                if ui.button("刷新").clicked() {
+                if ui.button("刷新").with_mouse().clicked() {
                     state.refresh_registry();
                 }
             });
@@ -41,19 +42,30 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 let rows: Vec<Vec<String>> =
                     state.reg_subkeys.iter().map(|s| vec![s.clone()]).collect();
                 let mut sel = state.reg_sub_selected;
-                let clicked = data_table_rows(
+                let mut menu_enter = None;
+                let mut double_enter = None;
+                data_table_rows_with_mouse(
                     ui,
                     "reg_subkeys",
                     &["名称"],
                     &[ColSpec::Remainder(1.0)],
                     &rows,
                     &mut sel,
+                    |row, ui| {
+                        if ui.button("进入此子键").with_mouse().clicked() {
+                            menu_enter = Some(row);
+                            ui.close();
+                        }
+                    },
+                    |row| double_enter = Some(row),
                 );
                 state.reg_sub_selected = sel;
-                if clicked {
-                    // 保持“点击选中”语义；进入由按钮/双击替代（此处不自动进入，避免误触深层键）
+                // 单击只选中，双击或右键菜单明确进入，避免误触深层键。
+                if let Some(row) = double_enter.or(menu_enter) {
+                    state.reg_sub_selected = Some(row);
+                    state.registry_enter_subkey();
                 }
-                if ui.button("进入选中子键").clicked() {
+                if ui.button("进入选中子键").with_mouse().clicked() {
                     state.registry_enter_subkey();
                 }
             });
@@ -67,7 +79,9 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     .map(|(n, t, d)| vec![n.clone(), t.clone(), d.clone()])
                     .collect();
                 let mut sel = state.reg_val_selected;
-                data_table_rows(
+                let mut menu_copy = None;
+                let mut double_copy = None;
+                data_table_rows_with_mouse(
                     ui,
                     "reg_values",
                     &["名称", "类型", "数据"],
@@ -78,15 +92,26 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     ],
                     &rows,
                     &mut sel,
+                    |row, ui| {
+                        if ui.button("复制数据").with_mouse().clicked() {
+                            menu_copy = Some(row);
+                            ui.close();
+                        }
+                    },
+                    |row| double_copy = Some(row),
                 );
                 state.reg_val_selected = sel;
+                if let Some(idx) = double_copy.or(menu_copy) {
+                    state.reg_val_selected = Some(idx);
+                    copy_value_data(state, idx);
+                }
 
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("删除选中值").clicked() {
+                    if ui.button("删除选中值").with_mouse().clicked() {
                         delete_selected_value(state);
                     }
-                    if ui.button("新建字符串值").clicked() {
+                    if ui.button("新建字符串值").with_mouse().clicked() {
                         if can_write_here(state, "新建字符串值") {
                             state.open_input(
                                 "新建字符串值",
@@ -96,7 +121,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             );
                         }
                     }
-                    if ui.button("新建 DWORD 值").clicked() {
+                    if ui.button("新建 DWORD 值").with_mouse().clicked() {
                         if can_write_here(state, "新建 DWORD 值") {
                             state.open_input(
                                 "新建 DWORD 值",
@@ -128,6 +153,16 @@ fn can_write_here(state: &mut AppState, title: &str) -> bool {
         state.ensure_admin(title)
     } else {
         true
+    }
+}
+
+fn copy_value_data(state: &mut AppState, idx: usize) {
+    let Some((_, _, data)) = state.reg_values.get(idx).cloned() else {
+        return;
+    };
+    match crate::platform::windows::clipboard::set_text(&data) {
+        Ok(()) => state.notify_success("已复制注册表值"),
+        Err(error) => state.notify_error(format!("复制注册表值失败：{error}")),
     }
 }
 

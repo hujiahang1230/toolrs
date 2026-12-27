@@ -2,6 +2,7 @@
 
 use crate::app_state::AppState;
 use crate::tools::du;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -20,16 +21,16 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             ui.horizontal(|ui| {
                 ui.label("目录：");
                 ui.add(TextEdit::singleline(&mut state.du_dir).desired_width(420.0));
-                if ui.button("浏览…").clicked() {
+                if ui.button("浏览…").with_mouse().clicked() {
                     if let Some(p) = crate::platform::windows::dialogs::pick_folder("选择要分析的目录") {
                         state.du_dir = p;
                     }
                 }
                 let running = state.task_running(state.task_ui.du_task);
-                if ui.add_enabled(!running, egui::Button::new("开始分析")).clicked() {
+                if ui.add_enabled(!running, egui::Button::new("开始分析")).with_mouse().clicked() {
                     state.start_du();
                 }
-                if running && ui.button("取消").clicked() {
+                if running && ui.button("取消").with_mouse().clicked() {
                     state.cancel_task(state.task_ui.du_task);
                 }
             });
@@ -93,7 +94,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     }
                 }
 
-                if ui.button("导出结果（CSV）").clicked() {
+                if ui.button("导出结果（CSV）").with_mouse().clicked() {
                     let headers = ["深度", "路径", "自有(逻辑)", "累计", "占比%", "文件数", "云端数", "云端字节", "不可读"];
                     state.export_table("导出占用分析", "du.csv", &headers, &rows);
                 }

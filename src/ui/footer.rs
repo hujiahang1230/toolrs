@@ -1,6 +1,7 @@
 //! 底部状态栏：状态消息、后台任务、定时关机倒计时、权限与版本。
 
 use crate::app_state::AppState;
+use crate::ui::components::mouse::MouseResponseExt;
 use eframe::egui::{RichText, Ui};
 
 pub fn show_footer(ui: &mut Ui, state: &mut AppState) {
@@ -20,8 +21,19 @@ pub fn show_footer(ui: &mut Ui, state: &mut AppState) {
             let stage: String = running[0].stage.chars().take(24).collect();
             format!("后台任务 {} 个：{stage}…（点击查看）", running.len())
         };
-        if ui.button(task_label).clicked() {
+        if ui
+            .button(task_label)
+            .with_mouse()
+            .on_hover_text("打开或关闭任务中心")
+            .clicked()
+        {
+            let opening = !state.task_ui.show_task_center;
             state.task_ui.toggle_task_center();
+            state.set_status(if opening {
+                "已打开任务中心"
+            } else {
+                "已关闭任务中心"
+            });
         }
 
         if state.shutdown_plan.is_some() {

@@ -1,5 +1,6 @@
 //! 退出确认：使用居中模态卡片，避免默认 Window 的标题栏和固定尺寸造成突兀感。
 
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::theme::{Palette, RADIUS_LARGE, SPACE_1, SPACE_2, SPACE_5};
 use eframe::egui;
 use egui::{Button, Color32, CornerRadius, Frame, Margin, RichText, Shadow, Stroke, Vec2};
@@ -72,6 +73,7 @@ pub fn show_exit_dialog_with_details(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add(Button::new("继续使用").min_size(button_size))
+                    .with_mouse()
                     .clicked()
                 {
                     action = Some(ExitAction::Cancel);
@@ -80,7 +82,7 @@ pub fn show_exit_dialog_with_details(
                     Button::new(RichText::new("退出程序").strong().color(palette.on_accent))
                         .fill(palette.accent)
                         .min_size(button_size);
-                if ui.add(confirm_button).clicked() {
+                if ui.add(confirm_button).with_mouse().clicked() {
                     action = Some(ExitAction::Confirm);
                 }
             });

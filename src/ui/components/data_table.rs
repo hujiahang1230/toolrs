@@ -86,11 +86,41 @@ pub fn data_table_with_context<F, M>(
     row_count: usize,
     selected: &mut Option<usize>,
     cell: F,
-    mut context_menu: M,
+    context_menu: M,
 ) -> bool
 where
     F: Fn(usize, usize) -> String,
     M: FnMut(usize, &mut Ui),
+{
+    data_table_with_mouse(
+        ui,
+        id_salt,
+        headers,
+        columns,
+        row_count,
+        selected,
+        cell,
+        context_menu,
+        |_| {},
+    )
+}
+
+/// 通用表格鼠标交互：单击/右键选中、右键菜单，以及页面特定的双击动作。
+pub fn data_table_with_mouse<F, M, D>(
+    ui: &mut Ui,
+    id_salt: impl egui::AsIdSalt,
+    headers: &[&str],
+    columns: &[ColSpec],
+    row_count: usize,
+    selected: &mut Option<usize>,
+    cell: F,
+    mut context_menu: M,
+    mut double_click: D,
+) -> bool
+where
+    F: Fn(usize, usize) -> String,
+    M: FnMut(usize, &mut Ui),
+    D: FnMut(usize),
 {
     if columns.is_empty() || headers.is_empty() {
         return false;
@@ -133,10 +163,18 @@ where
                             clicked = true;
                         }
                     }
-                    let row_resp = row.response();
+                    let row_resp = row
+                        .response()
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("单击选中；右键复制整行或查看操作");
                     if row_resp.secondary_clicked() {
                         *selected_ref = Some(r);
                         clicked = true;
+                    }
+                    if row_resp.double_clicked() {
+                        *selected_ref = Some(r);
+                        clicked = true;
+                        double_click(r);
                     }
                     if row_resp.clicked() {
                         *selected_ref = Some(r);
@@ -144,12 +182,22 @@ where
                     }
                     row_resp.context_menu(|ui| {
                         context_menu(r, ui);
-                        if ui.button("复制整行 (TSV)").clicked() {
+                        if ui
+                            .button("复制整行 (TSV)")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
                             let line = (0..columns.len())
                                 .map(|c| cell_ref(r, c))
                                 .collect::<Vec<_>>()
                                 .join("\t");
-                            let _ = crate::platform::windows::clipboard::set_text(&line);
+                            match crate::platform::windows::clipboard::set_text(&line) {
+                                Ok(()) => super::mouse::queue_status(ui.ctx(), "已复制整行 (TSV)"),
+                                Err(error) => super::mouse::queue_status(
+                                    ui.ctx(),
+                                    format!("复制整行失败：{error}"),
+                                ),
+                            }
                             ui.close();
                         }
                     });
@@ -211,6 +259,64 @@ where
                 .unwrap_or_default()
         },
         context_menu,
+    )
+}
+
+/// 以已有行数据渲染表格，并同时支持页面特定的右键菜单和双击动作。
+pub fn data_table_rows_with_mouse<M, D>(
+    ui: &mut Ui,
+    id_salt: impl egui::AsIdSalt,
+    headers: &[&str],
+    columns: &[ColSpec],
+    rows: &[Vec<String>],
+    selected: &mut Option<usize>,
+    context_menu: M,
+    double_click: D,
+) -> bool
+where
+    M: FnMut(usize, &mut Ui),
+    D: FnMut(usize),
+{
+    data_table_with_mouse(
+        ui,
+        id_salt,
+        headers,
+        columns,
+        rows.len(),
+        selected,
+        |r, c| {
+            rows.get(r)
+                .and_then(|row| row.get(c))
+                .cloned()
+                .unwrap_or_default()
+        },
+        context_menu,
+        double_click,
+    )
+}
+
+/// 仅需双击动作时使用；保留默认的复制整行右键菜单。
+pub fn data_table_rows_with_double_click<D>(
+    ui: &mut Ui,
+    id_salt: impl egui::AsIdSalt,
+    headers: &[&str],
+    columns: &[ColSpec],
+    rows: &[Vec<String>],
+    selected: &mut Option<usize>,
+    double_click: D,
+) -> bool
+where
+    D: FnMut(usize),
+{
+    data_table_rows_with_mouse(
+        ui,
+        id_salt,
+        headers,
+        columns,
+        rows,
+        selected,
+        |_, _| {},
+        double_click,
     )
 }
 

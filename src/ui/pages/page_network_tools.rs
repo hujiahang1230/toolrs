@@ -2,6 +2,7 @@
 
 use crate::app_state::AppState;
 use crate::tools::dns;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -23,11 +24,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     let running = state.task_running(state.task_ui.ping_task);
                     if ui
                         .add_enabled(!running, egui::Button::new("开始 Ping"))
+                        .with_mouse()
                         .clicked()
                     {
                         state.start_ping();
                     }
-                    if running && ui.button("取消").clicked() {
+                    if running && ui.button("取消").with_mouse().clicked() {
                         state.cancel_task(state.task_ui.ping_task);
                     }
                 });
@@ -57,7 +59,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                                 ui.selectable_value(&mut state.dns_type_idx, i, *label);
                             }
                         });
-                    if ui.button("查询").clicked() {
+                    if ui.button("查询").with_mouse().clicked() {
                         state.do_dns_query();
                     }
                 });

@@ -3,6 +3,7 @@
 use crate::app_state::{AppState, PageId, PendingAction};
 use crate::core::events::OperationRequest;
 use crate::core::settings::ThemeMode;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{card::card, page_scaffold::page_scaffold};
 use crate::ui::theme::{self, Palette};
 use eframe::egui::{ComboBox, DragValue, TextEdit, Ui};
@@ -22,21 +23,30 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         .selected_text(label)
                         .width(170.0)
                         .show_ui(ui, |ui| {
-                            let light_changed = ui.selectable_value(
-                                &mut state.prefs.theme,
-                                ThemeMode::Light,
-                                "浅色",
-                            ).changed();
-                            let dark_changed = ui.selectable_value(
-                                &mut state.prefs.theme,
-                                ThemeMode::Dark,
-                                "深色",
-                            ).changed();
-                            let system_changed = ui.selectable_value(
-                                &mut state.prefs.theme,
-                                ThemeMode::System,
-                                "跟随系统",
-                            ).changed();
+                            let light_changed = ui
+                                .selectable_value(
+                                    &mut state.prefs.theme,
+                                    ThemeMode::Light,
+                                    "浅色",
+                                )
+                                .with_mouse()
+                                .changed();
+                            let dark_changed = ui
+                                .selectable_value(
+                                    &mut state.prefs.theme,
+                                    ThemeMode::Dark,
+                                    "深色",
+                                )
+                                .with_mouse()
+                                .changed();
+                            let system_changed = ui
+                                .selectable_value(
+                                    &mut state.prefs.theme,
+                                    ThemeMode::System,
+                                    "跟随系统",
+                                )
+                                .with_mouse()
+                                .changed();
                             if light_changed || dark_changed || system_changed {
                                 state.prefs_dirty = true;
                             }
@@ -44,12 +54,17 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 });
                 if ui
                     .checkbox(&mut state.prefs.sidebar_collapsed, "侧栏默认收起（图标模式）")
+                    .with_mouse()
                     .changed()
                 {
                     let collapsed = state.prefs.sidebar_collapsed;
                     state.set_sidebar_collapsed(collapsed);
                 }
-                if ui.checkbox(&mut state.prefs.show_status_bar, "显示底部状态栏").changed() {
+                if ui
+                    .checkbox(&mut state.prefs.show_status_bar, "显示底部状态栏")
+                    .with_mouse()
+                    .changed()
+                {
                     state.prefs_dirty = true;
                 }
             });
@@ -63,7 +78,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     TextEdit::singleline(&mut state.prefs_path_edit).desired_width(520.0),
                 );
                 ui.horizontal(|ui| {
-                    if ui.button("浏览目录…").clicked() {
+                    if ui.button("浏览目录…").with_mouse().clicked() {
                         if let Some(dir) = crate::platform::windows::dialogs::pick_folder(
                             "选择偏好文件保存目录",
                         ) {
@@ -73,7 +88,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                                 .into_owned();
                         }
                     }
-                    if ui.button("填入默认路径").clicked() {
+                    if ui.button("填入默认路径").with_mouse().clicked() {
                         state.prefs_path_edit = crate::core::settings::prefs_path()
                             .to_string_lossy()
                             .into_owned();
@@ -130,7 +145,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     for page in favs {
                         ui.horizontal(|ui| {
                             ui.label(format!("{}  {}", page.icon(), page.label()));
-                            if ui.small_button("取消收藏").clicked() {
+                            if ui.small_button("取消收藏").with_mouse().clicked() {
                                 state.toggle_favorite(page);
                             }
                         });
@@ -141,7 +156,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         "最近使用 {} 个页面（上限 6）",
                         state.navigation.recent_pages.len()
                     ));
-                    if ui.button("清空最近使用").clicked() {
+                    if ui.button("清空最近使用").with_mouse().clicked() {
                         state.clear_recent();
                     }
                 });
@@ -151,10 +166,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             card(ui, palette, |ui| {
                 ui.strong("保存与重置");
                 ui.horizontal(|ui| {
-                    if ui.button("保存设置").clicked() {
+                    if ui.button("保存设置").with_mouse().clicked() {
                         save_prefs(state);
                     }
-                    if ui.button("以管理员身份重启…").clicked() {
+                    if ui.button("以管理员身份重启…").with_mouse().clicked() {
                         state.request_confirm(
                             OperationRequest::new(
                                 "提权重启",
@@ -166,7 +181,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             PendingAction::RestartElevated,
                         );
                     }
-                    if ui.button("恢复默认设置…").clicked() {
+                    if ui.button("恢复默认设置…").with_mouse().clicked() {
                         state.request_confirm(
                             OperationRequest::new(
                                 "恢复默认设置",

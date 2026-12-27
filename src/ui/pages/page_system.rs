@@ -1,6 +1,7 @@
 //! 系统信息页：系统信息 / 磁盘空间 / 当前账户三表。
 
 use crate::app_state::AppState;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -19,7 +20,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         "操作系统、磁盘容量与当前账户的只读信息。",
         |ui| {
             ui.horizontal(|ui| {
-                if ui.button("刷新").clicked() {
+                if ui.button("刷新").with_mouse().clicked() {
                     state.refresh_system();
                 }
             });
@@ -75,7 +76,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     &mut sel,
                 );
                 state.system.disk_selected = sel;
-                if ui.button("导出磁盘表").clicked() {
+                if ui.button("导出磁盘表").with_mouse().clicked() {
                     let headers = [
                         "盘符",
                         "卷标",

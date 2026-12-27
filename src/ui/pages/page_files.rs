@@ -4,6 +4,7 @@
 
 use crate::app_state::{AppState, FmProps};
 use crate::tools::filemgr::{self, SortKey};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -65,7 +66,7 @@ fn file_tab_bar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     if selected {
                         btn = btn.fill(palette.accent);
                     }
-                    if ui.add(btn).clicked() {
+                    if ui.add(btn).with_mouse().clicked() {
                         state.files_tab = idx;
                     }
                 }
@@ -134,30 +135,33 @@ fn explorer_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(!state.fm_back.is_empty(), Button::new("← 后退"))
+                    .with_mouse()
                     .clicked()
                 {
                     state.fm_go_back();
                 }
                 if ui
                     .add_enabled(!state.fm_forward.is_empty(), Button::new("→ 前进"))
+                    .with_mouse()
                     .clicked()
                 {
                     state.fm_go_forward();
                 }
-                if ui.button("↑ 上级").clicked() {
+                if ui.button("↑ 上级").with_mouse().clicked() {
                     state.fm_up();
                 }
-                if ui.button("⟳ 刷新").clicked() {
+                if ui.button("⟳ 刷新").with_mouse().clicked() {
                     state.fm_search_results = None;
                     state.fm_refresh();
                     state.fm_drives = filemgr::drives();
                 }
                 ui.separator();
-                if ui.button("＋ 新建文件夹").clicked() {
+                if ui.button("＋ 新建文件夹").with_mouse().clicked() {
                     state.fm_new_folder();
                 }
                 if ui
                     .add_enabled(!state.fm_clipboard.is_empty(), Button::new("粘贴"))
+                    .with_mouse()
                     .clicked()
                 {
                     fm_paste(state);
@@ -165,12 +169,14 @@ fn explorer_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 let eff_now = effective_selection(state);
                 if ui
                     .add_enabled(!eff_now.is_empty(), Button::new("删除…"))
+                    .with_mouse()
                     .clicked()
                 {
                     state.fm_request_delete_bin(eff_now.clone());
                 }
                 if ui
                     .add_enabled(!eff_now.is_empty(), Button::new("属性"))
+                    .with_mouse()
                     .clicked()
                 {
                     if let Some(p) = eff_now.first() {
@@ -178,7 +184,7 @@ fn explorer_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("↗ Explorer").clicked() {
+                    if ui.button("↗ Explorer").with_mouse().clicked() {
                         crate::platform::windows::dialogs::reveal_in_explorer(
                             &state.fm_current.to_string_lossy(),
                         );
@@ -201,6 +207,7 @@ fn explorer_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 );
                 if ui
                     .add_enabled(!state.fm_query.trim().is_empty(), Button::new("递归搜索"))
+                    .with_mouse()
                     .clicked()
                 {
                     state.fm_start_search();
@@ -233,7 +240,7 @@ fn view_mode_button(ui: &mut Ui, label: &str, selected: bool, palette: &Palette)
     if selected {
         btn = btn.fill(palette.accent);
     }
-    ui.add(btn).clicked()
+    ui.add(btn).with_mouse().clicked()
 }
 
 fn explorer_address_bar(ui: &mut Ui, state: &mut AppState) {
@@ -272,12 +279,12 @@ fn explorer_address_bar(ui: &mut Ui, state: &mut AppState) {
                         }
                         if i == last {
                             ui.add(Label::new(RichText::new(label).strong()));
-                        } else if ui.button(label).clicked() {
+                        } else if ui.button(label).with_mouse().clicked() {
                             state.fm_navigate(p.clone());
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("编辑路径").clicked() {
+                        if ui.button("编辑路径").with_mouse().clicked() {
                             state.fm_address_text = state.fm_current.display().to_string();
                             state.fm_address_edit = true;
                         }
@@ -327,7 +334,7 @@ fn explorer_sidebar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     if selected {
                         btn = btn.fill(palette.accent);
                     }
-                    if ui.add_sized([176.0, 30.0], btn).clicked() {
+                    if ui.add_sized([176.0, 30.0], btn).with_mouse().clicked() {
                         state.fm_navigate(d.root.clone());
                     }
                     if let Some(fraction) = d.used_fraction() {
@@ -387,7 +394,7 @@ fn search_banner(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         .map(|v| v.len())
                         .unwrap_or(0)
                 ));
-                if ui.button("清除搜索").clicked() {
+                if ui.button("清除搜索").with_mouse().clicked() {
                     state.fm_search_results = None;
                     state.fm_selected = None;
                     state.fm_checked.clear();
@@ -459,7 +466,7 @@ fn nav_side_button(ui: &mut Ui, label: String, selected: bool, palette: &Palette
     if selected {
         btn = btn.fill(palette.accent);
     }
-    ui.add_sized([176.0, 30.0], btn).clicked()
+    ui.add_sized([176.0, 30.0], btn).with_mouse().clicked()
 }
 
 /// 当前生效选区：多选集合（Ctrl/Shift）优先，否则单选锚点。
@@ -678,7 +685,7 @@ fn show_props(ui: &mut Ui, props: &FmProps) -> bool {
                 });
             }
             ui.add_space(8.0);
-            if ui.button("关闭").clicked() {
+            if ui.button("关闭").with_mouse().clicked() {
                 close = true;
             }
             if ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -860,15 +867,15 @@ fn selection_action(path: &Path, ctrl_down: bool, shift_down: bool) -> FmAct {
 fn entry_context_menu(ui: &mut Ui, act: &mut FmAct, e: &filemgr::Entry, multi: Vec<PathBuf>) {
     let path = e.path.clone();
     let name = e.name.clone();
-    if ui.button("打开").clicked() {
+    if ui.button("打开").with_mouse().clicked() {
         *act = FmAct::Open(path.clone());
         ui.close();
     }
-    if ui.button("在资源管理器中定位").clicked() {
+    if ui.button("在资源管理器中定位").with_mouse().clicked() {
         *act = FmAct::Reveal(path.clone());
         ui.close();
     }
-    if ui.button("复制路径").clicked() {
+    if ui.button("复制路径").with_mouse().clicked() {
         *act = FmAct::CopyText(path.display().to_string());
         ui.close();
     }
@@ -879,6 +886,7 @@ fn entry_context_menu(ui: &mut Ui, act: &mut FmAct, e: &filemgr::Entry, multi: V
         } else {
             "复制".to_string()
         })
+        .with_mouse()
         .clicked()
     {
         *act = FmAct::CopySet(multi.clone());
@@ -890,21 +898,22 @@ fn entry_context_menu(ui: &mut Ui, act: &mut FmAct, e: &filemgr::Entry, multi: V
         } else {
             "剪切".to_string()
         })
+        .with_mouse()
         .clicked()
     {
         *act = FmAct::CutSet(multi.clone());
         ui.close();
     }
-    if !e.is_dir && ui.button("计算 SHA-256 并复制").clicked() {
+    if !e.is_dir && ui.button("计算 SHA-256 并复制").with_mouse().clicked() {
         *act = FmAct::HashOne(path.clone());
         ui.close();
     }
-    if ui.button("重命名").clicked() {
+    if ui.button("重命名").with_mouse().clicked() {
         *act = FmAct::StartRename(path.clone(), name.clone());
         ui.close();
     }
     ui.separator();
-    if ui.button("属性").clicked() {
+    if ui.button("属性").with_mouse().clicked() {
         *act = FmAct::Props(path.clone());
         ui.close();
     }
@@ -914,12 +923,13 @@ fn entry_context_menu(ui: &mut Ui, act: &mut FmAct, e: &filemgr::Entry, multi: V
         } else {
             "删除（移入回收站）".to_string()
         })
+        .with_mouse()
         .clicked()
     {
         *act = FmAct::DeleteBin(multi.clone());
         ui.close();
     }
-    if ui.button("彻底删除…").clicked() {
+    if ui.button("彻底删除…").with_mouse().clicked() {
         *act = FmAct::DeletePermanent(multi.clone());
         ui.close();
     }
@@ -966,7 +976,11 @@ fn file_table(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     ""
                 };
                 row.col(|ui| {
-                    if ui.small_button(format!("{label}{arrow}")).clicked() {
+                    if ui
+                        .small_button(format!("{label}{arrow}"))
+                        .with_mouse()
+                        .clicked()
+                    {
                         act = FmAct::SetSort(key);
                     }
                 });
@@ -1049,7 +1063,11 @@ fn file_table(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             .unwrap_or_else(|| "—".to_string());
                         ui.add(Label::new(t).truncate());
                     });
-                    let resp = row.response();
+                    let resp = row.response().with_mouse().on_hover_text(if e.is_dir {
+                        "双击进入文件夹；右键查看文件操作"
+                    } else {
+                        "双击打开文件；右键查看文件操作"
+                    });
                     if resp.clicked() {
                         act = selection_action(&path, ctrl_down, shift_down);
                     }
@@ -1163,7 +1181,13 @@ fn file_grid(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                                 }
                             });
                         })
-                        .response;
+                        .response
+                        .with_mouse()
+                        .on_hover_text(if e.is_dir {
+                            "双击进入文件夹；右键查看文件操作"
+                        } else {
+                            "双击打开文件；右键查看文件操作"
+                        });
                     if item_response.clicked() {
                         act = selection_action(&path, ctrl_down, shift_down);
                     }
@@ -1356,7 +1380,7 @@ fn tools_tab(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         ui.strong("SHA-256 文件校验");
         ui.horizontal(|ui| {
             ui.add(TextEdit::singleline(&mut state.hash_path).desired_width(520.0));
-            if ui.button("选择文件…").clicked() {
+            if ui.button("选择文件…").with_mouse().clicked() {
                 if let Some(path) = crate::platform::windows::dialogs::pick_open_file(
                     "选择要计算哈希的文件",
                     &[("所有文件", "*.*")],
@@ -1365,7 +1389,7 @@ fn tools_tab(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     state.hash_selected_file();
                 }
             }
-            if ui.button("计算哈希").clicked() {
+            if ui.button("计算哈希").with_mouse().clicked() {
                 state.hash_selected_file();
             }
         });
@@ -1381,10 +1405,10 @@ fn tools_tab(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     card(ui, palette, |ui| {
         ui.horizontal(|ui| {
             ui.strong("hosts 文件（只读预览）");
-            if ui.button("用记事本编辑").clicked() {
+            if ui.button("用记事本编辑").with_mouse().clicked() {
                 crate::platform::windows::dialogs::open_hosts_in_notepad();
             }
-            if ui.button("重新读取").clicked() {
+            if ui.button("重新读取").with_mouse().clicked() {
                 match crate::tools::hosts::read_hosts() {
                     Ok(text) => state.hosts_text = text,
                     Err(e) => state.notify_error(e),
@@ -1405,7 +1429,7 @@ fn tools_tab(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     card(ui, palette, |ui| {
         ui.horizontal(|ui| {
             ui.strong("环境变量（只读）");
-            if ui.button("重新读取").clicked() {
+            if ui.button("重新读取").with_mouse().clicked() {
                 state.env_rows = crate::tools::env::collect(None);
             }
         });

@@ -3,6 +3,7 @@
 use crate::app_state::{AppState, InputContext, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::tools::users;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -25,7 +26,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             card(ui, palette, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong("本地用户");
-                    if ui.button("新建用户").clicked() {
+                    if ui.button("新建用户").with_mouse().clicked() {
                         if state.ensure_admin("新建用户") {
                             state.open_input(
                                 "新建本地用户",
@@ -35,17 +36,18 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             );
                         }
                     }
-                    if ui.button("禁用/启用").clicked() {
+                    if ui.button("禁用/启用").with_mouse().clicked() {
                         toggle_user(state);
                     }
-                    if ui.button("修改密码").clicked() {
+                    if ui.button("修改密码").with_mouse().clicked() {
                         set_password(state);
                     }
-                    if ui.button("删除账户").clicked() {
+                    if ui.button("删除账户").with_mouse().clicked() {
                         delete_user(state);
                     }
                     if ui
                         .add_enabled(!users_loading, egui::Button::new("刷新"))
+                        .with_mouse()
                         .clicked()
                     {
                         state.refresh_users();
@@ -88,18 +90,20 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     ui.strong("本地组");
                     if ui
                         .add_enabled(!members_loading, egui::Button::new("查询成员"))
+                        .with_mouse()
                         .clicked()
                     {
                         state.query_group_members();
                     }
-                    if ui.button("加入成员").clicked() {
+                    if ui.button("加入成员").with_mouse().clicked() {
                         add_member(state);
                     }
-                    if ui.button("移除成员").clicked() {
+                    if ui.button("移除成员").with_mouse().clicked() {
                         remove_member(state);
                     }
                     if ui
                         .add_enabled(!users_loading, egui::Button::new("刷新组"))
+                        .with_mouse()
                         .clicked()
                     {
                         state.refresh_groups();

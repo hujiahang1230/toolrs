@@ -2,6 +2,7 @@
 
 use crate::app_state::{AppState, ShotKind};
 use crate::tools::{filemgr, shot, shot_edit};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{card::card, empty_state::empty_state, page_scaffold::page_scaffold};
 use crate::ui::theme::Palette;
 use eframe::egui::{
@@ -172,23 +173,26 @@ fn show_capture_card(
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(!running, egui::Button::new("⛶ 全屏"))
+                .with_mouse()
                 .clicked()
             {
                 state.start_shot(ShotKind::Full);
             }
             if ui
                 .add_enabled(!running, egui::Button::new("活动窗口"))
+                .with_mouse()
                 .clicked()
             {
                 state.start_shot(ShotKind::Active);
             }
             if ui
                 .add_enabled(!running, egui::Button::new("框选区域…"))
+                .with_mouse()
                 .clicked()
             {
                 state.start_shot(ShotKind::Region);
             }
-            if running && ui.button("取消捕获").clicked() {
+            if running && ui.button("取消捕获").with_mouse().clicked() {
                 state.cancel_task(state.task_ui.shot_task);
             }
         });
@@ -209,6 +213,7 @@ fn show_capture_card(
                     !running && !monitors.is_empty(),
                     egui::Button::new("截该显示器"),
                 )
+                .with_mouse()
                 .clicked()
             {
                 let target = monitors.get(state.shot_mon_idx).map(|m| {
@@ -256,6 +261,7 @@ fn show_editor_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             for (tool, label) in tools {
                 if ui
                     .selectable_label(state.shot_editor.tool == tool, label)
+                    .with_mouse()
                     .clicked()
                 {
                     state.shot_editor.set_tool(tool);
@@ -264,27 +270,28 @@ fn show_editor_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             ui.separator();
             if ui
                 .add_enabled(state.shot_editor.can_undo(), egui::Button::new("↶ 撤销"))
+                .with_mouse()
                 .clicked()
             {
                 undo_shot(state);
             }
-            if ui.button("清空标注").clicked() {
+            if ui.button("清空标注").with_mouse().clicked() {
                 clear_annotations(state);
             }
         });
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.label("变换：");
-            if ui.button("↻ 顺时针 90°").clicked() {
+            if ui.button("↻ 顺时针 90°").with_mouse().clicked() {
                 transform_shot(state, ShotTransform::RotateClockwise);
             }
-            if ui.button("↺ 逆时针 90°").clicked() {
+            if ui.button("↺ 逆时针 90°").with_mouse().clicked() {
                 transform_shot(state, ShotTransform::RotateCounterclockwise);
             }
-            if ui.button("↔ 水平翻转").clicked() {
+            if ui.button("↔ 水平翻转").with_mouse().clicked() {
                 transform_shot(state, ShotTransform::FlipHorizontal);
             }
-            if ui.button("↕ 垂直翻转").clicked() {
+            if ui.button("↕ 垂直翻转").with_mouse().clicked() {
                 transform_shot(state, ShotTransform::FlipVertical);
             }
         });
@@ -310,7 +317,7 @@ fn show_editor_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 if selected {
                     button = button.fill(palette.accent);
                 }
-                if ui.add(button).clicked() {
+                if ui.add(button).with_mouse().clicked() {
                     state.shot_editor.color = rgb;
                 }
             }
@@ -323,10 +330,10 @@ fn show_editor_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             if let Some(rect) = state.shot_editor.crop {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(format!("选区：{} × {}", rect.width(), rect.height()));
-                    if ui.button("应用裁剪").clicked() {
+                    if ui.button("应用裁剪").with_mouse().clicked() {
                         apply_crop(state, rect);
                     }
-                    if ui.button("取消选区").clicked() {
+                    if ui.button("取消选区").with_mouse().clicked() {
                         state.shot_editor.crop = None;
                     }
                 });
@@ -352,6 +359,7 @@ fn show_editor_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     && !state.shot_editor.text_input.trim().is_empty();
                 if ui
                     .add_enabled(can_add, egui::Button::new("添加文字"))
+                    .with_mouse()
                     .clicked()
                 {
                     add_text_annotation(state);
@@ -394,17 +402,17 @@ fn show_preview(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         };
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("图片：{w} × {h}"));
-            if ui.button("−").clicked() {
+            if ui.button("−").with_mouse().clicked() {
                 change_zoom(state, zoom, 0.8);
             }
             ui.label(format!("{}%", (zoom * 100.0).round()));
-            if ui.button("＋").clicked() {
+            if ui.button("＋").with_mouse().clicked() {
                 change_zoom(state, zoom, 1.25);
             }
-            if ui.button("适应").clicked() {
+            if ui.button("适应").with_mouse().clicked() {
                 state.shot_editor.zoom = 0.0;
             }
-            if ui.button("100%").clicked() {
+            if ui.button("100%").with_mouse().clicked() {
                 state.shot_editor.zoom = 1.0;
             }
             ui.label(
@@ -415,6 +423,7 @@ fn show_preview(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         });
         ui.add_space(4.0);
         let display_size = Vec2::new((w as f32 * zoom).max(1.0), (h as f32 * zoom).max(1.0));
+        let mut preview_menu_action = None;
         egui::ScrollArea::both()
             .max_height(PREVIEW_MAX_HEIGHT + 20.0)
             .auto_shrink([false, false])
@@ -422,6 +431,42 @@ fn show_preview(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 let (response, painter) =
                     ui.allocate_painter(display_size, Sense::click_and_drag());
                 let tool = state.shot_editor.tool;
+                let response = response
+                    .on_hover_cursor(match tool {
+                        ShotTool::Rectangle
+                        | ShotTool::Crop
+                        | ShotTool::Arrow
+                        | ShotTool::Brush
+                        | ShotTool::Line
+                        | ShotTool::Ellipse => eframe::egui::CursorIcon::Crosshair,
+                        ShotTool::Select | ShotTool::Text => eframe::egui::CursorIcon::PointingHand,
+                    })
+                    .on_hover_text(match tool {
+                        ShotTool::Select => "双击在适应窗口和 100% 间切换；右键查看图片操作",
+                        ShotTool::Text => "点击图片定位文字；右键查看图片操作",
+                        _ => "按住并拖动绘制；右键查看图片操作",
+                    });
+                response.context_menu(|ui| {
+                    if ui.button("复制图片").with_mouse().clicked() {
+                        preview_menu_action = Some("copy");
+                        ui.close();
+                    }
+                    if ui.button("撤销标注").with_mouse().clicked() {
+                        preview_menu_action = Some("undo");
+                        ui.close();
+                    }
+                    if ui.button("清空标注").with_mouse().clicked() {
+                        preview_menu_action = Some("clear");
+                        ui.close();
+                    }
+                });
+                if tool == ShotTool::Select && response.double_clicked() {
+                    state.shot_editor.zoom = if (state.shot_editor.zoom - 1.0).abs() < 0.01 {
+                        0.0
+                    } else {
+                        1.0
+                    };
+                }
                 let mut finished_annotation = None;
 
                 if tool == ShotTool::Text {
@@ -619,6 +664,12 @@ fn show_preview(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     add_shape_annotation(state, annotation);
                 }
             });
+        match preview_menu_action {
+            Some("copy") => copy_shot(state),
+            Some("undo") => undo_shot(state),
+            Some("clear") => clear_annotations(state),
+            _ => {}
+        }
         ui.label(
             RichText::new(tool_hint(state.shot_editor.tool))
                 .small()
@@ -782,16 +833,16 @@ fn tool_hint(tool: ShotTool) -> &'static str {
 fn show_export_card(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     card(ui, palette, |ui| {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("快速保存 PNG").clicked() {
+            if ui.button("快速保存 PNG").with_mouse().clicked() {
                 quick_save_png(state);
             }
-            if ui.button("另存 PNG…").clicked() {
+            if ui.button("另存 PNG…").with_mouse().clicked() {
                 save_shot(state, true);
             }
-            if ui.button("另存 BMP…").clicked() {
+            if ui.button("另存 BMP…").with_mouse().clicked() {
                 save_shot(state, false);
             }
-            if ui.button("复制到剪贴板").clicked() {
+            if ui.button("复制到剪贴板").with_mouse().clicked() {
                 copy_shot(state);
             }
         });
@@ -800,12 +851,14 @@ fn show_export_card(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             let last = state.shot_editor.last_saved_path.clone();
             if ui
                 .add_enabled(last.is_some(), egui::Button::new("打开上次文件"))
+                .with_mouse()
                 .clicked()
             {
                 open_last_file(state);
             }
             if ui
                 .add_enabled(last.is_some(), egui::Button::new("定位到文件夹"))
+                .with_mouse()
                 .clicked()
             {
                 reveal_last_file(state);
@@ -842,6 +895,7 @@ fn show_history(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 } else {
                     "展开"
                 })
+                .with_mouse()
                 .clicked()
             {
                 state.shot_editor.history_open = !state.shot_editor.history_open;
@@ -851,6 +905,7 @@ fn show_history(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     !state.shot_editor.history.is_empty(),
                     egui::Button::new("清空历史"),
                 )
+                .with_mouse()
                 .clicked()
             {
                 state.shot_editor.clear_history();
@@ -880,8 +935,27 @@ fn show_history(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             .show(ui, |ui| {
                 for (index, label, w, h) in entries {
                     ui.horizontal(|ui| {
-                        ui.label(format!("#{}  {}  ·  {}×{}", index + 1, label, w, h));
-                        if ui.button("恢复此图").clicked() {
+                        let mut restore_requested = false;
+                        let history_response = ui
+                            .selectable_label(
+                                false,
+                                format!("#{}  {}  ·  {}×{}", index + 1, label, w, h),
+                            )
+                            .with_mouse()
+                            .on_hover_text("双击恢复此图；右键查看操作");
+                        if history_response.double_clicked() {
+                            restore_requested = true;
+                        }
+                        history_response.context_menu(|ui| {
+                            if ui.button("恢复此图").with_mouse().clicked() {
+                                restore_requested = true;
+                                ui.close();
+                            }
+                        });
+                        if restore_requested {
+                            restore_history(state, index);
+                        }
+                        if ui.button("恢复此图").with_mouse().clicked() {
                             restore_history(state, index);
                         }
                     });

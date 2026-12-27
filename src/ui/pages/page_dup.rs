@@ -2,6 +2,7 @@
 
 use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -20,16 +21,16 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             ui.horizontal(|ui| {
                 ui.label("目录：");
                 ui.add(TextEdit::singleline(&mut state.dup_dir).desired_width(420.0));
-                if ui.button("选目录…").clicked() {
+                if ui.button("选目录…").with_mouse().clicked() {
                     if let Some(p) = crate::platform::windows::dialogs::pick_folder("选择重复查找根目录") {
                         state.dup_dir = p;
                     }
                 }
                 let running = state.task_running(state.task_ui.dup_task);
-                if ui.add_enabled(!running, egui::Button::new("开始查找")).clicked() {
+                if ui.add_enabled(!running, egui::Button::new("开始查找")).with_mouse().clicked() {
                     state.start_dup();
                 }
-                if running && ui.button("取消").clicked() {
+                if running && ui.button("取消").with_mouse().clicked() {
                     state.cancel_task(state.task_ui.dup_task);
                 }
             });
@@ -74,10 +75,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.button("勾选/取消勾选选中行").clicked() {
+                    if ui.button("勾选/取消勾选选中行").with_mouse().clicked() {
                         toggle_selected_group(state);
                     }
-                    if ui.button("删除勾选项到回收站…").clicked() {
+                    if ui.button("删除勾选项到回收站…").with_mouse().clicked() {
                         delete_checked(state);
                     }
                     ui.label("同一组内至少保留一个文件；删除前会二次确认。");

@@ -1,6 +1,7 @@
 //! 网络页：适配器 / TCP 连接表 / 端口探测（后台任务）。
 
 use crate::app_state::AppState;
+use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
     data_table::{data_table_rows, ColSpec},
@@ -19,7 +20,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         "网卡与 TCP 连接的实时快照；端口探测在后台执行。",
         |ui| {
             ui.horizontal(|ui| {
-                if ui.button("刷新").clicked() {
+                if ui.button("刷新").with_mouse().clicked() {
                     state.refresh_network();
                 }
             });
@@ -100,7 +101,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     &mut sel,
                 );
                 state.connection_selected = sel;
-                if ui.button("导出连接表").clicked() {
+                if ui.button("导出连接表").with_mouse().clicked() {
                     let export_rows = rows.clone();
                     state.export_table(
                         "导出 TCP 连接",
@@ -122,11 +123,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     let running = state.task_running(state.task_ui.probe_task);
                     if ui
                         .add_enabled(!running, egui::Button::new("探测"))
+                        .with_mouse()
                         .clicked()
                     {
                         state.start_port_probe();
                     }
-                    if running && ui.button("取消").clicked() {
+                    if running && ui.button("取消").with_mouse().clicked() {
                         state.cancel_task(state.task_ui.probe_task);
                     }
                 });
