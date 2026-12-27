@@ -84,7 +84,7 @@ pub fn toggle_reg_sub(sub: &str, disable: bool) -> String {
 // 注册表 Run / RunOnce (含禁用镜像)
 // ---------------------------------------------------------------------------
 
-fn read_value_raw(key: ffi::HKEY, name: &str) -> Option<(ffi::DWORD, Vec<u8>)> {
+fn query_value_raw(key: ffi::HKEY, name: &str) -> Result<Option<(ffi::DWORD, Vec<u8>)>, u32> {
     let n = wide(name);
     let mut ty: ffi::DWORD = 0;
     let mut size: ffi::DWORD = 0;
@@ -98,8 +98,14 @@ fn read_value_raw(key: ffi::HKEY, name: &str) -> Option<(ffi::DWORD, Vec<u8>)> {
             &mut size,
         )
     };
-    if st != 0 || size == 0 {
-        return None;
+    if st as u32 == ffi::ERROR_FILE_NOT_FOUND {
+        return Ok(None);
+    }
+    if st != 0 {
+        return Err(st as u32);
+    }
+    if size == 0 {
+        return Ok(Some((ty, Vec::new())));
     }
     let mut buf = vec![0u8; size as usize];
     let st = unsafe {
@@ -113,10 +119,14 @@ fn read_value_raw(key: ffi::HKEY, name: &str) -> Option<(ffi::DWORD, Vec<u8>)> {
         )
     };
     if st != 0 {
-        return None;
+        return Err(st as u32);
     }
     buf.truncate(size as usize);
-    Some((ty, buf))
+    Ok(Some((ty, buf)))
+}
+
+fn read_value_raw(key: ffi::HKEY, name: &str) -> Option<(ffi::DWORD, Vec<u8>)> {
+    query_value_raw(key, name).ok().flatten()
 }
 
 fn read_sz_value(key: ffi::HKEY, name: &str) -> Option<String> {
@@ -166,7 +176,7 @@ fn enum_run_key(hive: ffi::HKEY, sub: &str, location: &str, enabled: bool, out: 
         if st as u32 == ffi::ERROR_NO_MORE_ITEMS || st != 0 {
             break;
         }
-        let name = crate::util::wbuf(&name_buf[..name_len as usize + 1]);
+        let name = crate::util::wbuf(&name_buf[..name_len as usize]);
         if let Some(cmd) = read_sz_value(key, &name) {
             if !cmd.trim().is_empty() {
                 out.push(Item {
@@ -341,6 +351,7 @@ pub fn collect() -> Vec<Item> {
 // ---------------------------------------------------------------------------
 
 fn move_reg_value(hive: ffi::HKEY, src_sub: &str, dst_sub: &str, val: &str) -> Result<(), String> {
+    // 源键保持读写句柄到结束，避免写完目标后才发现无法删除源值。
     let src_w = wide(src_sub);
     let mut src: ffi::HKEY = 0;
     let st = unsafe {
@@ -348,18 +359,24 @@ fn move_reg_value(hive: ffi::HKEY, src_sub: &str, dst_sub: &str, val: &str) -> R
             hive,
             src_w.as_ptr(),
             0,
-            ffi::KEY_READ | ffi::KEY_WOW64_64KEY,
+            ffi::KEY_READ | ffi::KEY_WRITE | ffi::KEY_WOW64_64KEY,
             &mut src,
         )
     };
     if st != 0 {
         return Err(format!("打开源键失败: {}", os_error(st as u32)));
     }
-    let Some((ty, data)) = read_value_raw(src, val) else {
-        unsafe { ffi::RegCloseKey(src) };
-        return Err("读取原值失败".into());
+    let (ty, data) = match query_value_raw(src, val) {
+        Ok(Some(value)) => value,
+        Ok(None) => {
+            unsafe { ffi::RegCloseKey(src) };
+            return Err("读取原值失败：源值不存在".into());
+        }
+        Err(code) => {
+            unsafe { ffi::RegCloseKey(src) };
+            return Err(format!("读取原值失败: {}", os_error(code)));
+        }
     };
-    unsafe { ffi::RegCloseKey(src) };
 
     let dst_w = wide(dst_sub);
     let mut dst: ffi::HKEY = 0;
@@ -370,15 +387,27 @@ fn move_reg_value(hive: ffi::HKEY, src_sub: &str, dst_sub: &str, val: &str) -> R
             0,
             std::ptr::null(),
             0,
-            ffi::KEY_WRITE | ffi::KEY_WOW64_64KEY,
+            ffi::KEY_READ | ffi::KEY_WRITE | ffi::KEY_WOW64_64KEY,
             std::ptr::null(),
             &mut dst,
             std::ptr::null_mut(),
         )
     };
     if st != 0 {
+        unsafe { ffi::RegCloseKey(src) };
         return Err(format!("创建目标键失败: {}", os_error(st as u32)));
     }
+    // 保存目标原值，-source 删除失败时可恢复，而不是简单删除目标。
+    let previous = match query_value_raw(dst, val) {
+        Ok(value) => value,
+        Err(code) => {
+            unsafe {
+                ffi::RegCloseKey(dst);
+                ffi::RegCloseKey(src);
+            }
+            return Err(format!("读取目标原值失败: {}", os_error(code)));
+        }
+    };
     let v = wide(val);
     let st = unsafe {
         ffi::RegSetValueExW(
@@ -390,30 +419,45 @@ fn move_reg_value(hive: ffi::HKEY, src_sub: &str, dst_sub: &str, val: &str) -> R
             data.len() as ffi::DWORD,
         )
     };
-    unsafe { ffi::RegCloseKey(dst) };
     if st != 0 {
+        unsafe {
+            ffi::RegCloseKey(dst);
+            ffi::RegCloseKey(src);
+        }
         return Err(format!("写入目标值失败: {}", os_error(st as u32)));
     }
 
-    let src_w = wide(src_sub);
-    let mut src: ffi::HKEY = 0;
-    let st = unsafe {
-        ffi::RegOpenKeyExW(
-            hive,
-            src_w.as_ptr(),
-            0,
-            ffi::KEY_WRITE | ffi::KEY_WOW64_64KEY,
-            &mut src,
-        )
-    };
-    if st != 0 {
-        return Err(format!("打开源键失败: {}", os_error(st as u32)));
+    let delete_st = unsafe { ffi::RegDeleteValueW(src, v.as_ptr()) };
+    if delete_st != 0 {
+        let rollback_st = match previous {
+            Some((old_ty, old_data)) => unsafe {
+                ffi::RegSetValueExW(
+                    dst,
+                    v.as_ptr(),
+                    0,
+                    old_ty,
+                    old_data.as_ptr(),
+                    old_data.len() as ffi::DWORD,
+                )
+            },
+            None => unsafe { ffi::RegDeleteValueW(dst, v.as_ptr()) },
+        };
+        unsafe {
+            ffi::RegCloseKey(dst);
+            ffi::RegCloseKey(src);
+        }
+        let delete_error = os_error(delete_st as u32);
+        if rollback_st != 0 {
+            return Err(format!(
+                "删除原值失败: {delete_error}；回滚目标值也失败: {}，源和目标可能同时存在",
+                os_error(rollback_st as u32)
+            ));
+        }
+        return Err(format!("删除原值失败: {delete_error}；已回滚目标值"));
     }
-    let v = wide(val);
-    let st = unsafe { ffi::RegDeleteValueW(src, v.as_ptr()) };
-    unsafe { ffi::RegCloseKey(src) };
-    if st != 0 {
-        return Err(format!("删除原值失败: {}", os_error(st as u32)));
+    unsafe {
+        ffi::RegCloseKey(dst);
+        ffi::RegCloseKey(src);
     }
     Ok(())
 }

@@ -270,8 +270,25 @@ pub fn create_user(name: &str, password: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 启用/禁用账户 (flags 为当前已知标志, 整体回写)
-pub fn set_disabled(name: &str, flags: u32, disabled: bool) -> Result<(), String> {
+/// 启用/禁用账户。NetUserSetInfo 的 1008 级会回写整个 flags，因此不能信任
+/// 界面缓存的旧值；先读取当前系统标志，再只改变 ACCOUNTDISABLE 位。
+pub fn set_disabled(name: &str, disabled: bool) -> Result<(), String> {
+    let n = wide(name);
+    let mut current_buf = NetApiBuffer::new();
+    let st = unsafe {
+        ffi::NetUserGetInfo(std::ptr::null(), n.as_ptr(), 1008, current_buf.as_mut_ptr())
+    };
+    if st != 0 {
+        return Err(net_err(st, "读取账户状态"));
+    }
+    if current_buf.get().is_null() {
+        return Err("读取账户状态失败: NetUserGetInfo 返回空缓冲".into());
+    }
+    let flags = unsafe {
+        std::ptr::addr_of!((*(current_buf.get() as *const ffi::USER_INFO_1008)).usri1008_flags)
+            .read_unaligned()
+    };
+    drop(current_buf); // 在写入前释放 NetAPI 缓冲区
     let new_flags = if disabled {
         flags | ffi::UF_ACCOUNTDISABLE
     } else {
@@ -281,7 +298,6 @@ pub fn set_disabled(name: &str, flags: u32, disabled: bool) -> Result<(), String
         usri1008_flags: new_flags,
     };
     let mut parm: ffi::DWORD = 0;
-    let n = wide(name);
     let st = unsafe {
         ffi::NetUserSetInfo(
             std::ptr::null(),

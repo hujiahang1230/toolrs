@@ -142,12 +142,13 @@ fn entry_of(path: &Path, name: String) -> Option<Entry> {
     })
 }
 
-/// 枚举一个目录的直接子项。条目级错误（个别文件无权限）跳过；
-/// 目录本身不可读则返回 Err。
+/// 枚举一个目录的直接子项。单个条目的元数据不可读时跳过该条目；
+/// `ReadDir` 本身或条目枚举失败则返回 Err，目录本身不可读也返回 Err。
 pub fn list_dir(dir: &Path) -> Result<Vec<Entry>, String> {
     let rd = std::fs::read_dir(vpath(dir)).map_err(|e| io_err("读取目录失败", &e))?;
     let mut out = Vec::new();
-    for item in rd.flatten() {
+    for item in rd {
+        let item = item.map_err(|e| io_err("枚举目录失败", &e))?;
         let path = item.path();
         if let Some(e) = entry_of(&path, item.file_name().to_string_lossy().into_owned()) {
             out.push(e);
@@ -742,7 +743,12 @@ fn copy_recursive(
     if sm.is_dir() {
         std::fs::create_dir_all(vpath(dest)).map_err(|e| io_err("创建目标目录失败", &e))?;
         let rd = std::fs::read_dir(vpath(src)).map_err(|e| io_err("读取源目录失败", &e))?;
-        for item in rd.flatten() {
+        for item in rd {
+            // 枚举错误必须终止复制；cut 模式只有在整棵目录复制成功后才删除源。
+            let item = item.map_err(|e| io_err("枚举源目录失败", &e))?;
+            if cancel.load(Ordering::Relaxed) {
+                return Err("已取消".into());
+            }
             let child_dest = dest.join(item.file_name());
             copy_recursive(
                 &item.path(),
@@ -855,10 +861,11 @@ pub fn search_recursive(
         if cancel.load(Ordering::Relaxed) {
             return Err("已取消".into());
         }
-        let Ok(rd) = std::fs::read_dir(vpath(&dir)) else {
-            continue;
-        };
-        for item in rd.flatten() {
+        let rd = std::fs::read_dir(vpath(&dir))
+            .map_err(|e| io_err(&format!("读取搜索目录失败 {}", dir.display()), &e))?;
+        for item in rd {
+            let item =
+                item.map_err(|e| io_err(&format!("枚举搜索目录失败 {}", dir.display()), &e))?;
             visited += 1;
             if visited % 512 == 0 {
                 progress(visited);
@@ -867,6 +874,8 @@ pub fn search_recursive(
             let name = item.file_name().to_string_lossy().into_owned();
             if name.to_lowercase().contains(&q) {
                 if out.len() < MAX_RESULTS {
+                    // 条目可能在枚举后被删除或权限变化；与 list_dir 一样跳过，
+                    // 不让单个 vanished entry 使整个递归搜索失败。
                     if let Some(e) = entry_of(&path, name.clone()) {
                         out.push(e);
                     }

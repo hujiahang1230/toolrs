@@ -25,12 +25,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         state.dup_dir = p;
                     }
                 }
-                let running = state.task_running(state.dup_task);
+                let running = state.task_running(state.task_ui.dup_task);
                 if ui.add_enabled(!running, egui::Button::new("开始查找")).clicked() {
                     state.start_dup();
                 }
                 if running && ui.button("取消").clicked() {
-                    state.cancel_task(state.dup_task);
+                    state.cancel_task(state.task_ui.dup_task);
                 }
             });
             ui.label(&state.dup_status);

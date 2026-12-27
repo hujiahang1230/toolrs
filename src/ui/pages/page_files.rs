@@ -206,7 +206,7 @@ fn explorer_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     state.fm_start_search();
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if state.fm_task != 0 {
+                    if state.task_ui.fm_task != 0 {
                         ui.label(
                             RichText::new("后台文件操作进行中…")
                                 .small()

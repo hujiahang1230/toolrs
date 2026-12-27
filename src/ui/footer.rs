@@ -5,7 +5,7 @@ use eframe::egui::{RichText, Ui};
 
 pub fn show_footer(ui: &mut Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
-        ui.label(&state.status_message);
+        ui.label(&state.global_ui.status_message);
 
         let running: Vec<_> = state
             .tasks
@@ -21,7 +21,7 @@ pub fn show_footer(ui: &mut Ui, state: &mut AppState) {
             format!("后台任务 {} 个：{stage}…（点击查看）", running.len())
         };
         if ui.button(task_label).clicked() {
-            state.show_task_center = !state.show_task_center;
+            state.task_ui.toggle_task_center();
         }
 
         if state.shutdown_plan.is_some() {

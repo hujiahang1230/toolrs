@@ -270,8 +270,32 @@ pub fn save_to(path: &Path, prefs: &UserPreferences) -> Result<(), String> {
     write_atomic(path, &text)
 }
 
+/// 保存路径指针可能在目标文件已经原子写入后失败。内部调用方需要区分这两种
+/// 情形，避免把“目标已写入但指针未更新”误当成目标完全未保存。
+#[derive(Debug)]
+pub(crate) struct SavePathError {
+    pub message: String,
+    pub target_saved: bool,
+}
+
+impl SavePathError {
+    fn new(message: String, target_saved: bool) -> Self {
+        Self {
+            message,
+            target_saved,
+        }
+    }
+}
+
 /// 保存到指定位置，并更新默认目录中的路径指针；切回默认位置时删除指针。
 pub fn save_with_path(path: &Path, prefs: &UserPreferences) -> Result<(), String> {
+    save_with_path_detailed(path, prefs).map_err(|e| e.message)
+}
+
+pub(crate) fn save_with_path_detailed(
+    path: &Path,
+    prefs: &UserPreferences,
+) -> Result<(), SavePathError> {
     save_with_path_and_pointer(path, prefs, &prefs_path())
 }
 
@@ -279,21 +303,27 @@ fn save_with_path_and_pointer(
     path: &Path,
     prefs: &UserPreferences,
     default_path: &Path,
-) -> Result<(), String> {
+) -> Result<(), SavePathError> {
     let pointer = pointer_path(default_path);
     if path == pointer.as_path() {
-        return Err("不能将偏好文件保存为路径指针文件".into());
+        return Err(SavePathError::new(
+            "不能将偏好文件保存为路径指针文件".into(),
+            false,
+        ));
     }
-    save_to(path, prefs)?;
-    if path == default_path {
-        return match std::fs::remove_file(&pointer) {
+    save_to(path, prefs).map_err(|e| SavePathError::new(e, false))?;
+    let pointer_result = if path == default_path {
+        match std::fs::remove_file(&pointer) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(format!("无法清除旧的偏好路径指针: {e}")),
-        };
-    }
-    let text = format!("{}\n", path.to_string_lossy());
-    write_atomic(&pointer, &text).map_err(|e| format!("设置已写入，但无法保存偏好路径指针: {e}"))
+        }
+    } else {
+        let text = format!("{}\n", path.to_string_lossy());
+        write_atomic(&pointer, &text)
+            .map_err(|e| format!("设置已写入，但无法保存偏好路径指针: {e}"))
+    };
+    pointer_result.map_err(|e| SavePathError::new(e, true))
 }
 
 /// 兼容原 API：保存到默认位置，并清除自定义路径指针。
@@ -301,28 +331,10 @@ pub fn save(prefs: &UserPreferences) -> Result<(), String> {
     save_with_path(&prefs_path(), prefs)
 }
 
-/// 原子写（plan-3 P2）：先写同目录临时文件，再 rename 替换目标，
-/// 强杀/断电时 prefs.toml 不会被写成半截文件。
-/// Windows 下 rename 不能覆盖已存在目标，故先删目标再 rename（窗口极小）；
-/// 若仍失败则回退直接覆写目标，保证设置可用性优先。
+/// 原子写（plan-3 P2）：同目录临时文件 + 同步 + 替换重命名。
+/// 不先删除目标，也不在替换失败后直接覆写，避免原设置被截断或丢失。
 fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("创建设置目录失败: {e}"))?;
-    }
-    let mut tmp = path.to_path_buf();
-    tmp.set_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("写入临时设置文件失败: {e}"))?;
-    if path.exists() {
-        let _ = std::fs::remove_file(path);
-    }
-    match std::fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            std::fs::write(path, text)
-                .map_err(|e2| format!("写入设置失败：{e}（回退覆写亦失败：{e2}）"))
-        }
-    }
+    crate::core::atomic_write::write(path, text.as_bytes())
 }
 
 #[cfg(test)]
@@ -354,12 +366,16 @@ mod tests {
         let path = dir.join("prefs.toml");
         write_atomic(&path, "a = 1\n").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "a = 1\n");
-        // 覆盖已有文件：Windows 下 rename 语义在此走“先删后 rename”分支
+        // 覆盖已有文件：替换重命名，不先删除原文件。
         write_atomic(&path, "a = 2\n").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "a = 2\n");
         assert!(
-            !dir.join("prefs.toml.tmp").exists(),
-            "临时文件应已被 rename 消费"
+            !std::fs::read_dir(&dir).unwrap().any(|e| e
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .contains(".tmp-")),
+            "临时文件应已被替换重命名消费"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -390,6 +406,30 @@ mod tests {
         assert!(from_file);
         assert_eq!(loaded.theme, ThemeMode::Dark);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pointer_failure_marks_target_saved() {
+        let dir = std::env::temp_dir().join(format!(
+            "toolrs-pointer-failure-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let default_path = dir.join("prefs.toml");
+        let pointer = pointer_path(&default_path);
+        std::fs::create_dir(&pointer).unwrap();
+        let custom_path = dir.join("custom").join("prefs.toml");
+        let err =
+            save_with_path_and_pointer(&custom_path, &UserPreferences::default(), &default_path)
+                .unwrap_err();
+        assert!(err.target_saved, "目标文件已写入，错误必须保留该事实");
+        assert!(custom_path.exists());
+        assert!(pointer.is_dir());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -7,8 +7,8 @@
 //!   (存在即排除) → `Clipboard Viewer Ignore` (存在即排除) →
 //!   `CanIncludeInClipboardHistory` (DWORD==0 或读不出 → 排除)。
 //!   日志只记"触发的格式名", 绝不记内容。
-//! - **防自身写入循环**: 自己 SetClipboardData 前 `mark_own_write()`,
-//!   WM_CLIPBOARDUPDATE 到达时先消耗该标记。
+//! - **防自身写入循环**: 自己 SetClipboardData 成功后 `mark_own_write()`,
+//!   WM_CLIPBOARDUPDATE 到达时先消耗该标记；失败不留下标记。
 //! - 隐私清理 (清空剪贴板) 时历史同清 (`clear_and_empty`)。
 
 use crate::platform::windows::ffi;
@@ -31,7 +31,7 @@ fn own_writes() -> &'static AtomicUsize {
     &O
 }
 
-/// 自己即将写入剪贴板: 计数 +1 (ctl::clipboard_set_text 调用)
+/// 自己已成功写入剪贴板: 计数 +1 (clipboard::set_text 调用)
 pub fn mark_own_write() {
     own_writes().fetch_add(1, Ordering::SeqCst);
 }
@@ -67,6 +67,19 @@ pub fn excluded_by(ex: bool, vi: bool, ci: Option<Option<u32>>) -> Option<&'stat
         Some(Some(0)) => Some("CanIncludeInClipboardHistory=0"),
         _ => None,
     }
+}
+
+/// 在已知内存长度内解码 UTF-16 前缀。最多读取 max_units+1 个代码单元，
+/// 用于判断是否需要省略号，绝不越过调用方提供的 GlobalSize 边界。
+fn decode_utf16_prefix(units: &[u16], max_units: usize) -> (String, bool) {
+    let content_end = units
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(units.len());
+    let truncated =
+        content_end > max_units || (content_end == units.len() && units.len() > max_units);
+    let keep = content_end.min(max_units);
+    (String::from_utf16_lossy(&units[..keep]), truncated)
 }
 
 /// 读取剪贴板文本 (仅 CF_UNICODETEXT; 返回前做排除检测)
@@ -109,7 +122,8 @@ pub fn capture() -> Result<Option<String>, String> {
             } else {
                 0
             };
-            let p = if h != 0 {
+            let size = if h != 0 { ffi::GlobalSize(h) } else { 0 };
+            let p = if h != 0 && size >= 4 {
                 ffi::GlobalLock(h)
             } else {
                 std::ptr::null_mut()
@@ -117,7 +131,7 @@ pub fn capture() -> Result<Option<String>, String> {
             let v = if p.is_null() {
                 None
             } else {
-                let v = Some(*(p as *const u32));
+                let v = Some(std::ptr::read_unaligned(p as *const u32));
                 ffi::GlobalUnlock(h);
                 v
             };
@@ -129,24 +143,27 @@ pub fn capture() -> Result<Option<String>, String> {
             ffi::CloseClipboard();
             return Ok(None);
         }
-        // 3) 读文本
+        // 3) 读文本：GlobalSize 是唯一可信边界，先于任何解引用。
         let h = ffi::GetClipboardData(ffi::CF_UNICODETEXT);
         if h == 0 {
             ffi::CloseClipboard();
             return Ok(None); // 非文本: 跳过 (不记日志, 避免刷屏)
+        }
+        let size = ffi::GlobalSize(h);
+        if size < 2 {
+            ffi::CloseClipboard();
+            return Err("剪贴板 Unicode 文本内存长度无效".into());
         }
         let p = ffi::GlobalLock(h);
         if p.is_null() {
             ffi::CloseClipboard();
             return Ok(None);
         }
-        let mut len = 0usize;
-        let wp = p as *const u16;
-        while *wp.add(len) != 0 && len < (MAX_ITEM_BYTES / 2) {
-            len += 1;
-        }
-        let mut text = String::from_utf16_lossy(std::slice::from_raw_parts(wp, len));
-        if *(wp.add(len)) != 0 {
+        let available_units = size / 2;
+        let inspect_units = available_units.min(MAX_ITEM_BYTES / 2 + 1);
+        let units = std::slice::from_raw_parts(p as *const u16, inspect_units);
+        let (mut text, truncated) = decode_utf16_prefix(units, MAX_ITEM_BYTES / 2);
+        if truncated {
             text.push('…'); // 超长截断标记 (只存内存)
         }
         ffi::GlobalUnlock(h);
@@ -231,6 +248,19 @@ mod tests {
             Some("CanIncludeInClipboardHistory(无法解析)")
         );
         assert_eq!(excluded_by(false, false, None), None);
+    }
+
+    #[test]
+    fn utf16_prefix_is_bounded_and_marks_truncation() {
+        let (text, truncated) = decode_utf16_prefix(&[b'a' as u16, 0, b'b' as u16], 1);
+        assert_eq!(text, "a");
+        assert!(!truncated);
+        let (text, truncated) = decode_utf16_prefix(&[b'a' as u16, b'b' as u16, 0], 1);
+        assert_eq!(text, "a");
+        assert!(truncated);
+        let (text, truncated) = decode_utf16_prefix(&[b'a' as u16], 1);
+        assert_eq!(text, "a");
+        assert!(!truncated);
     }
 
     #[test]

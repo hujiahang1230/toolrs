@@ -21,6 +21,8 @@ pub struct FindOut {
     pub reparse: usize,
     /// 被用户取消 (部分结果仍有效)
     pub cancelled: bool,
+    /// 达到用户指定的结果上限，且后续仍可能有匹配项
+    pub truncated: bool,
 }
 
 impl FindOut {
@@ -30,13 +32,24 @@ impl FindOut {
 }
 
 fn base_of(host: &str) -> String {
-    let h = host.trim().trim_end_matches('\\');
-    if h.starts_with(r"\\") || h.contains(':') {
-        // UNC 或带盘符路径原样
-        h.to_string()
-    } else {
-        format!(r"\\{h}")
+    let h = host.trim();
+    if h.is_empty() {
+        return String::new();
     }
+    if h.starts_with(r"\\?\") || h.starts_with(r"\\.\") {
+        return h.to_string();
+    }
+    if h.starts_with(r"\\") {
+        // UNC 根尾部的分隔符可安全移除；普通本地根路径必须保留。
+        return h.trim_end_matches('\\').to_string();
+    }
+    if h.len() == 2 && h.as_bytes()[1] == b':' {
+        return format!("{h}\\");
+    }
+    if h.contains(':') {
+        return h.to_string();
+    }
+    format!(r"\\{h}")
 }
 
 /// 扫描大文件: `min_bytes` 阈值 (UI 的 ≥MB), `limit` 用户期望条数上限 (0 = 不限)
@@ -62,17 +75,19 @@ pub fn find_large(
                 return true; // 云占位: 绝不打开, 不进结果 (scan 已计数)
             }
             if e.size_logical >= min_bytes {
-                out.files.push((e.path.clone(), e.size_logical));
+                // 只有下一个匹配项到来时才认定“被上限截断”；恰好等于 limit
+                // 时自然扫描结束不能误报为截断。
                 if limit > 0 && out.files.len() >= limit {
                     over_limit = true;
                     return false;
                 }
+                out.files.push((e.path.clone(), e.size_logical));
             }
             true
         },
         &mut on_dir,
     )?;
-    let _ = over_limit;
+    out.truncated = over_limit;
     out.visited = stats.files;
     out.denied = stats.denied_total();
     out.cloud = stats.cloud;
@@ -108,10 +123,11 @@ pub fn search_files(
                 return true;
             }
             if matches_file_pattern(&e.path, &pat) {
-                out.files.push((e.path.clone(), e.size_logical));
                 if limit > 0 && out.files.len() >= limit {
+                    out.truncated = true;
                     return false;
                 }
+                out.files.push((e.path.clone(), e.size_logical));
             }
             true
         },
@@ -233,8 +249,9 @@ mod tests {
     fn base_host_forms() {
         assert_eq!(base_of(r"\\srv\share"), r"\\srv\share");
         assert_eq!(base_of("srv"), r"\\srv");
-        assert_eq!(base_of(r"C:\"), r"C:");
-        assert_eq!(base_of(r"C:\data\"), r"C:\data");
+        assert_eq!(base_of(r"C:\"), r"C:\");
+        assert_eq!(base_of("C:"), r"C:\");
+        assert_eq!(base_of(r"C:\data\"), r"C:\data\");
     }
 
     #[test]

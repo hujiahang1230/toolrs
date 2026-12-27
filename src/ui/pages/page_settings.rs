@@ -22,14 +22,32 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         .selected_text(label)
                         .width(170.0)
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut state.prefs.theme, ThemeMode::Light, "浅色");
-                            ui.selectable_value(&mut state.prefs.theme, ThemeMode::Dark, "深色");
-                            ui.selectable_value(&mut state.prefs.theme, ThemeMode::System, "跟随系统");
+                            let light_changed = ui.selectable_value(
+                                &mut state.prefs.theme,
+                                ThemeMode::Light,
+                                "浅色",
+                            );
+                            let dark_changed = ui.selectable_value(
+                                &mut state.prefs.theme,
+                                ThemeMode::Dark,
+                                "深色",
+                            );
+                            let system_changed = ui.selectable_value(
+                                &mut state.prefs.theme,
+                                ThemeMode::System,
+                                "跟随系统",
+                            );
+                            if light_changed || dark_changed || system_changed {
+                                state.prefs_dirty = true;
+                            }
                         });
                 });
-                if ui.checkbox(&mut state.prefs.sidebar_collapsed, "侧栏默认收起（图标模式）").clicked() {
-                    state.sidebar_collapsed = state.prefs.sidebar_collapsed;
-                    state.prefs_dirty = true;
+                if ui
+                    .checkbox(&mut state.prefs.sidebar_collapsed, "侧栏默认收起（图标模式）")
+                    .changed()
+                {
+                    let collapsed = state.prefs.sidebar_collapsed;
+                    state.set_sidebar_collapsed(collapsed);
                 }
                 if ui.checkbox(&mut state.prefs.show_status_bar, "显示底部状态栏").changed() {
                     state.prefs_dirty = true;
@@ -105,10 +123,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 
             card(ui, palette, |ui| {
                 ui.strong("导航（收藏与最近使用）");
-                if state.favorite_pages.is_empty() {
+                if state.navigation.favorite_pages.is_empty() {
                     ui.label("暂无收藏 — 在左侧导航栏点击 ☆ 可收藏页面。");
                 } else {
-                    let favs = state.favorite_pages.clone();
+                    let favs = state.navigation.favorite_pages.clone();
                     for page in favs {
                         ui.horizontal(|ui| {
                             ui.label(format!("{}  {}", page.icon(), page.label()));
@@ -121,7 +139,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 ui.horizontal(|ui| {
                     ui.label(format!(
                         "最近使用 {} 个页面（上限 6）",
-                        state.recent_pages.len()
+                        state.navigation.recent_pages.len()
                     ));
                     if ui.button("清空最近使用").clicked() {
                         state.clear_recent();
@@ -164,7 +182,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 ui.label(format!(
                     "主题当前生效：{} · 侧栏：{} · 状态栏：{}",
                     theme_label(state.prefs.theme),
-                    if state.sidebar_collapsed { "收起" } else { "展开" },
+                    if state.navigation.sidebar_collapsed { "收起" } else { "展开" },
                     if state.prefs.show_status_bar { "显示" } else { "隐藏" }
                 ));
                 ui.label("提示：主题选“跟随系统”时，深/浅色随 Windows 切换实时变化。");
@@ -186,19 +204,11 @@ fn theme_label(m: ThemeMode) -> &'static str {
 }
 
 fn save_prefs(state: &mut AppState) {
-    state.prefs.normalized();
-    state.sidebar_collapsed = state.prefs.sidebar_collapsed;
     let path_text = state.prefs_path_edit.trim().to_string();
-    if path_text.is_empty() {
-        state.notify_error("偏好文件路径不能为空");
-        return;
-    }
+    // 空路径也交给统一保存入口，确保 dirty 和保存错误状态一致。
     let path = std::path::PathBuf::from(path_text);
-    let prefs = state.prefs.clone();
-    match crate::core::settings::save_with_path(&path, &prefs) {
+    match state.save_preferences_to(&path) {
         Ok(()) => {
-            state.set_prefs_path(path);
-            state.prefs_dirty = false;
             let saved_path = state.prefs_path.display().to_string();
             state.notify_success(format!("设置已保存到 {saved_path}"));
         }

@@ -70,7 +70,7 @@ fn nav_button(ui: &Ui, text: RichText, selected: bool) -> Button<'static> {
 }
 
 pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
-    let collapsed = state.sidebar_collapsed;
+    let collapsed = state.navigation.sidebar_collapsed;
     ui.vertical(|ui| {
         ui.horizontal(|ui| {
             if !collapsed {
@@ -85,9 +85,7 @@ pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
                 })
                 .clicked()
             {
-                state.sidebar_collapsed = !state.sidebar_collapsed;
-                state.prefs.sidebar_collapsed = state.sidebar_collapsed;
-                state.prefs_dirty = true;
+                state.set_sidebar_collapsed(!state.navigation.sidebar_collapsed);
             }
         });
         ui.separator();
@@ -108,7 +106,7 @@ pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
                 ui.add_space(2.0);
 
                 // 快捷入口默认收起，保留功能但不与模块列表重复显示。
-                let shortcuts_open = state.nav_shortcuts_open;
+                let shortcuts_open = state.navigation.nav_shortcuts_open;
                 if ui
                     .small_button(format!(
                         "{}  快捷入口",
@@ -117,11 +115,11 @@ pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
                     .on_hover_text("展开或收起收藏与最近使用")
                     .clicked()
                 {
-                    state.nav_shortcuts_open = !shortcuts_open;
+                    state.navigation.nav_shortcuts_open = !shortcuts_open;
                 }
-                if state.nav_shortcuts_open {
-                    let favorites = state.favorite_pages.clone();
-                    let recent = state.recent_pages.clone();
+                if state.navigation.nav_shortcuts_open {
+                    let favorites = state.navigation.favorite_pages.clone();
+                    let recent = state.navigation.recent_pages.clone();
                     shortcut_list(ui, state, "收藏", &favorites, "暂无收藏");
                     shortcut_list(ui, state, "最近使用", &recent, "暂无最近使用");
                 }
@@ -134,7 +132,7 @@ pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
                     if pages.len() == 1 {
                         // 单页模块直接导航，避免“总览”标题与子页重复。
                         let page = pages[0];
-                        let selected = state.current_page == page;
+                        let selected = state.navigation.current_page == page;
                         let button = nav_button(
                             ui,
                             RichText::new(format!("{}  {}", group.icon, group.title))
@@ -151,8 +149,9 @@ pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
                         ui.add_space(3.0);
                         continue;
                     }
-                    let expanded = state.expanded_nav_group.as_deref() == Some(group.title);
-                    let selected = pages.contains(&state.current_page);
+                    let expanded =
+                        state.navigation.expanded_nav_group.as_deref() == Some(group.title);
+                    let selected = pages.contains(&state.navigation.current_page);
                     let header = nav_button(
                         ui,
                         RichText::new(format!(
@@ -171,7 +170,7 @@ pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
                         .clicked()
                     {
                         // 手风琴式展示：一次只展开一个模块，点击当前模块可全部收起。
-                        state.expanded_nav_group = if expanded {
+                        state.navigation.expanded_nav_group = if expanded {
                             None
                         } else {
                             Some(group.title.to_string())
@@ -192,7 +191,7 @@ pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
 fn show_collapsed_modules(ui: &mut Ui, state: &mut AppState) {
     for group in NAV_GROUPS {
         let pages = group.pages();
-        let selected = pages.contains(&state.current_page);
+        let selected = pages.contains(&state.navigation.current_page);
         let button = nav_button(ui, RichText::new(group.icon).strong().size(17.0), selected);
         let response = ui
             .add_sized([ui.available_width(), 34.0], button)
@@ -201,10 +200,8 @@ fn show_collapsed_modules(ui: &mut Ui, state: &mut AppState) {
             if pages.len() == 1 {
                 state.navigate_to(pages[0]);
             }
-            state.sidebar_collapsed = false;
-            state.prefs.sidebar_collapsed = false;
-            state.prefs_dirty = true;
-            state.expanded_nav_group = Some(group.title.to_string());
+            state.set_sidebar_collapsed(false);
+            state.navigation.expanded_nav_group = Some(group.title.to_string());
         }
         ui.add_space(3.0);
     }
@@ -227,7 +224,7 @@ fn shortcut_list(
         return;
     }
     for &page in pages {
-        let selected = state.current_page == page;
+        let selected = state.navigation.current_page == page;
         let button = nav_button(
             ui,
             RichText::new(format!("{}  {}", page.icon(), page.label())).size(13.0),
@@ -254,7 +251,7 @@ fn section_title(ui: &mut Ui, text: &str) {
 }
 
 fn nav_item(ui: &mut Ui, state: &mut AppState, page: PageId, collapsed: bool) {
-    let selected = state.current_page == page;
+    let selected = state.navigation.current_page == page;
     if collapsed {
         let button = nav_button(ui, RichText::new(page.icon()).strong().size(17.0), selected);
         let response = ui

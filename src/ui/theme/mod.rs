@@ -31,6 +31,8 @@ pub const CONTROL_H: f32 = 30.0;
 
 pub struct Palette {
     pub accent: Color32,
+    /// 主强调色上的文字，保证浅/深主题都有足够对比度
+    pub on_accent: Color32,
     pub page_bg: Color32,
     pub card_bg: Color32,
     pub sidebar_bg: Color32,
@@ -51,6 +53,7 @@ impl Palette {
     pub fn light() -> Self {
         Self {
             accent: Color32::from_rgb(0x0F, 0x6C, 0xBD),
+            on_accent: Color32::WHITE,
             page_bg: Color32::from_rgb(0xF5, 0xF7, 0xFA),
             card_bg: Color32::WHITE,
             sidebar_bg: Color32::from_rgb(0xF0, 0xF3, 0xF7),
@@ -69,6 +72,7 @@ impl Palette {
     pub fn dark() -> Self {
         Self {
             accent: Color32::from_rgb(0x60, 0xAF, 0xFF),
+            on_accent: Color32::from_rgb(0x20, 0x20, 0x20),
             page_bg: Color32::from_rgb(0x20, 0x20, 0x20),
             card_bg: Color32::from_rgb(0x2D, 0x2D, 0x2D),
             sidebar_bg: Color32::from_rgb(0x27, 0x27, 0x27),
@@ -159,6 +163,7 @@ mod tests {
         let l = Palette::light();
         let d = Palette::dark();
         assert_ne!(l.accent, d.accent);
+        assert_ne!(l.on_accent, d.on_accent);
         assert_ne!(l.page_bg, d.page_bg);
         assert_ne!(l.info, d.info);
         assert_eq!(l.bg_elevated, l.overlay_bg);
@@ -173,5 +178,31 @@ mod tests {
         assert_eq!(CARD_PADDING, SPACE_4);
         assert_eq!(CARD_RADIUS, RADIUS_MEDIUM);
         assert_eq!(PAGE_MARGIN, SPACE_6);
+    }
+
+    fn relative_luminance(color: Color32) -> f32 {
+        let [r, g, b, _] = color.to_array();
+        let channel = |value: u8| {
+            let value = f32::from(value) / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+    }
+
+    #[test]
+    fn accent_foreground_has_readable_contrast() {
+        for palette in [Palette::light(), Palette::dark()] {
+            let accent = relative_luminance(palette.accent);
+            let foreground = relative_luminance(palette.on_accent);
+            let contrast = (accent.max(foreground) + 0.05) / (accent.min(foreground) + 0.05);
+            assert!(
+                contrast >= 4.5,
+                "accent foreground contrast is too low: {contrast}"
+            );
+        }
     }
 }

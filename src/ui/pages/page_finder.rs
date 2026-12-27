@@ -67,7 +67,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         ui.label("个（1–5000）");
                     });
                     ui.horizontal_wrapped(|ui| {
-                        let running = state.task_running(state.find_big_task);
+                        let running = state.task_running(state.task_ui.find_big_task);
                         if ui
                             .add_enabled(!running, egui::Button::new("开始查找大文件"))
                             .clicked()
@@ -75,7 +75,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             state.start_finder_big();
                         }
                         if running && ui.button("取消扫描").clicked() {
-                            state.cancel_task(state.find_big_task);
+                            state.cancel_task(state.task_ui.find_big_task);
                         }
                     });
                     ui.label(
@@ -101,7 +101,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         .color(palette.text_secondary),
                     );
                     ui.horizontal_wrapped(|ui| {
-                        let running = state.task_running(state.find_name_task);
+                        let running = state.task_running(state.task_ui.find_name_task);
                         if ui
                             .add_enabled(!running, egui::Button::new("开始按名称查找"))
                             .clicked()
@@ -109,7 +109,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             state.start_finder_name();
                         }
                         if running && ui.button("取消扫描").clicked() {
-                            state.cancel_task(state.find_name_task);
+                            state.cancel_task(state.task_ui.find_name_task);
                         }
                     });
                 });

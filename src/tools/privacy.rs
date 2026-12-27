@@ -162,7 +162,7 @@ fn value_names(key: ffi::HKEY) -> Vec<String> {
         if st as u32 == ffi::ERROR_NO_MORE_ITEMS || st != 0 {
             break;
         }
-        out.push(crate::util::wbuf(&name_buf[..name_len as usize + 1]));
+        out.push(crate::util::wbuf(&name_buf[..name_len as usize]));
         index += 1;
     }
     out
@@ -189,7 +189,7 @@ fn subkey_names(key: ffi::HKEY) -> Vec<String> {
         if st as u32 == ffi::ERROR_NO_MORE_ITEMS || st != 0 {
             break;
         }
-        out.push(crate::util::wbuf(&name_buf[..name_len as usize + 1]));
+        out.push(crate::util::wbuf(&name_buf[..name_len as usize]));
         index += 1;
     }
     out
@@ -325,12 +325,11 @@ fn dir_stats(dir: &str) -> (usize, u64) {
     }
     let mut files = 0usize;
     let mut bytes = 0u64;
-    let mut stack = vec![dir.to_string()];
-    let mut depth = 0;
-    while let Some(d) = stack.pop() {
-        depth += 1;
+    // 栈中保存真实递归深度，不能把“已访问目录总数”当深度，否则宽目录会被提前截断。
+    let mut stack = vec![(dir.to_string(), 0usize)];
+    while let Some((d, depth)) = stack.pop() {
         if depth > 512 {
-            break;
+            continue;
         }
         let Ok(rd) = std::fs::read_dir(&d) else {
             continue;
@@ -338,7 +337,7 @@ fn dir_stats(dir: &str) -> (usize, u64) {
         for e in rd.flatten() {
             let p = e.path();
             if p.is_dir() {
-                stack.push(p.to_string_lossy().to_string());
+                stack.push((p.to_string_lossy().to_string(), depth + 1));
             } else {
                 files += 1;
                 if let Ok(md) = e.metadata() {
@@ -358,9 +357,16 @@ fn clear_dir(dir: &str) -> (usize, usize) {
     let mut ok = 0usize;
     let mut fail = 0usize;
     let Ok(rd) = std::fs::read_dir(dir) else {
-        return (0, 0);
+        return (0, 1);
     };
-    for e in rd.flatten() {
+    for e in rd {
+        let e = match e {
+            Ok(e) => e,
+            Err(_) => {
+                fail += 1;
+                continue;
+            }
+        };
         let p = e.path();
         let r = if p.is_dir() {
             std::fs::remove_dir_all(&p)

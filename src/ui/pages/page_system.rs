@@ -10,7 +10,7 @@ use crate::ui::theme::Palette;
 use eframe::egui::Ui;
 
 pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
-    if !state.sys_loaded {
+    if !state.system.sys_loaded {
         state.refresh_system();
     }
     page_scaffold(
@@ -28,11 +28,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             card(ui, palette, |ui| {
                 ui.strong("系统信息");
                 let rows: Vec<Vec<String>> = state
+                    .system
                     .sys_rows
                     .iter()
                     .map(|(k, v)| vec![k.clone(), v.clone()])
                     .collect();
-                let mut sel = state.sys_selected;
+                let mut sel = state.system.sys_selected;
                 data_table_rows(
                     ui,
                     "sys_info",
@@ -41,14 +42,14 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     &rows,
                     &mut sel,
                 );
-                state.sys_selected = sel;
+                state.system.sys_selected = sel;
             });
             ui.add_space(8.0);
 
             card(ui, palette, |ui| {
                 ui.strong("磁盘空间");
-                let rows = state.disk_rows.clone();
-                let mut sel = state.disk_selected;
+                let rows = state.system.disk_rows.clone();
+                let mut sel = state.system.disk_selected;
                 data_table_rows(
                     ui,
                     "sys_disks",
@@ -73,7 +74,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     &rows,
                     &mut sel,
                 );
-                state.disk_selected = sel;
+                state.system.disk_selected = sel;
                 if ui.button("导出磁盘表").clicked() {
                     let headers = [
                         "盘符",
@@ -84,7 +85,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         "可用率",
                         "可用空间",
                     ];
-                    let rows = state.disk_rows.clone();
+                    let rows = state.system.disk_rows.clone();
                     state.export_table("导出磁盘空间", "disks.csv", &headers, &rows);
                 }
             });
@@ -93,11 +94,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             card(ui, palette, |ui| {
                 ui.strong("当前账户");
                 let rows: Vec<Vec<String>> = state
+                    .system
                     .who_rows
                     .iter()
                     .map(|(k, v)| vec![k.clone(), v.clone()])
                     .collect();
-                let mut sel = state.who_selected;
+                let mut sel = state.system.who_selected;
                 data_table_rows(
                     ui,
                     "sys_who",
@@ -106,7 +108,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     &rows,
                     &mut sel,
                 );
-                state.who_selected = sel;
+                state.system.who_selected = sel;
             });
         },
     );

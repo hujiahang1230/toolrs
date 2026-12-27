@@ -25,12 +25,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         state.du_dir = p;
                     }
                 }
-                let running = state.task_running(state.du_task);
+                let running = state.task_running(state.task_ui.du_task);
                 if ui.add_enabled(!running, egui::Button::new("开始分析")).clicked() {
                     state.start_du();
                 }
                 if running && ui.button("取消").clicked() {
-                    state.cancel_task(state.du_task);
+                    state.cancel_task(state.task_ui.du_task);
                 }
             });
             ui.label(&state.du_summary);

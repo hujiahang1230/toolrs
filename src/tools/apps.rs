@@ -103,7 +103,7 @@ fn enum_uninstall_root(hive: ffi::HKEY, sub: &str, out: &mut Vec<AppRow>) {
         if st != 0 {
             break;
         }
-        let sub_name = wbuf(&name_buf[..name_len as usize + 1]);
+        let sub_name = wbuf(&name_buf[..name_len as usize]);
         let sn = wide(&sub_name);
         let mut key: ffi::HKEY = 0;
         let st = unsafe {

@@ -148,6 +148,11 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
             Ok(_) => (TaskState::Succeeded, "完成".into()),
             Err(e) => (TaskState::Failed, e.clone()),
         },
+        Outcome::Dns(res) => match res {
+            Ok(_) => (TaskState::Succeeded, "DNS 查询完成".into()),
+            Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
+            Err(e) => (TaskState::Failed, e.clone()),
+        },
         Outcome::FindBig(res) => match res {
             Ok(out) if out.cancelled => (TaskState::Cancelled, "已取消（部分结果）".into()),
             Ok(_) => (TaskState::Succeeded, "完成".into()),
@@ -171,7 +176,13 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
             Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
             Err(e) => (TaskState::Failed, e.clone()),
         },
-        Outcome::PerfTop(_) => (TaskState::Succeeded, "完成".into()),
+        Outcome::PerfTop(_, cancelled) => {
+            if *cancelled {
+                (TaskState::Cancelled, "已取消".into())
+            } else {
+                (TaskState::Succeeded, "完成".into())
+            }
+        }
         Outcome::Shot(res) => match res {
             Ok(_) => (TaskState::Succeeded, "截图完成".into()),
             Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
@@ -189,8 +200,9 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
             Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
             Err(e) => (TaskState::Failed, e.clone()),
         },
-        Outcome::FileHash(_, res) => match res {
+        Outcome::FileHash { result, .. } => match result {
             Ok(_) => (TaskState::Succeeded, "校验完成".into()),
+            Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
             Err(e) => (TaskState::Failed, e.clone()),
         },
         Outcome::Users(res) => match res {
@@ -209,8 +221,12 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
 
 pub struct TaskManager {
     tx: Sender<TaskEvent>,
-    rx: Receiver<TaskEvent>,
+    rx: Mutex<Receiver<TaskEvent>>,
     next_id: AtomicU64,
+    /// 串行化并发检查、记录插入和线程注册，避免两个启动方同时通过上限检查。
+    start_lock: Mutex<()>,
+    /// 关闭后拒绝新的工作线程，避免等待 start_lock 的调用在 shutdown 后重新启动。
+    shutdown_requested: AtomicBool,
     records: Mutex<Vec<TaskRecord>>,
     cancels: Mutex<Vec<(u64, CancelToken)>>,
     workers: Mutex<Vec<JoinHandle<()>>>,
@@ -227,8 +243,10 @@ impl TaskManager {
         let (tx, rx) = channel();
         Self {
             tx,
-            rx,
+            rx: Mutex::new(rx),
             next_id: AtomicU64::new(0),
+            start_lock: Mutex::new(()),
+            shutdown_requested: AtomicBool::new(false),
             records: Mutex::new(Vec::new()),
             cancels: Mutex::new(Vec::new()),
             workers: Mutex::new(Vec::new()),
@@ -265,14 +283,22 @@ impl TaskManager {
     where
         F: FnOnce(CancelToken, ProgressTx) + Send + 'static,
     {
+        let _start_guard = self
+            .start_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.shutdown_requested.load(Ordering::SeqCst) {
+            return 0;
+        }
         if kind.is_heavy() && self.heavy_running() >= MAX_HEAVY_CONCURRENT {
             return 0;
         }
         let task_id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
         let cancel: CancelToken = std::sync::Arc::new(AtomicBool::new(false));
-        if let Ok(mut g) = self.cancels.lock() {
-            g.push((task_id, cancel.clone()));
-        }
+        self.cancels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((task_id, cancel.clone()));
         let task_name: String = name.into();
         let record = TaskRecord {
             id: task_id,
@@ -285,9 +311,10 @@ impl TaskManager {
             duration: None,
             message: String::new(),
         };
-        if let Ok(mut g) = self.records.lock() {
-            g.push(record);
-        }
+        self.records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(record);
         let tx = ProgressTx {
             tx: self.tx.clone(),
             task_id,
@@ -298,10 +325,11 @@ impl TaskManager {
         // Failed 终态，避免记录永久 Running（needs_repaint 空转/退出阻塞）。
         // 依赖 [profile.release] panic = "unwind"（见 Cargo.toml 注释）。
         let panic_tx = tx.clone();
+        let work_tx = tx.clone();
         let panic_name = task_name.clone();
         let handle = std::thread::spawn(move || {
             let result =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(cancel, tx)));
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(cancel, work_tx)));
             if let Err(payload) = result {
                 let detail = payload
                     .downcast_ref::<&str>()
@@ -312,12 +340,17 @@ impl TaskManager {
                     "任务 {panic_name} panic，已安全终止：{detail}"
                 ));
                 panic_tx.finish(Outcome::Failed("任务内部错误，已安全终止".into()));
+            } else if !tx.done.load(Ordering::SeqCst) {
+                // 保证工作函数正常返回但忘记 finish 也能收敛，避免 UI 永久 Running。
+                tx.finish(Outcome::Failed("任务已结束但未返回结果".into()));
             }
         });
-        if let Ok(mut ws) = self.workers.lock() {
-            ws.retain(|h| !h.is_finished());
-            ws.push(handle);
-        }
+        let mut workers = self
+            .workers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        workers.retain(|h| !h.is_finished());
+        workers.push(handle);
         task_id
     }
 
@@ -351,10 +384,16 @@ impl TaskManager {
     /// App 层据任务 ID 与页面 pending 对照过滤过期结果。
     pub fn poll_events(&self) -> Vec<TaskEvent> {
         let mut events = Vec::new();
-        loop {
-            match self.rx.try_recv() {
-                Ok(ev) => events.push(ev),
-                Err(_) => break,
+        {
+            let rx = self
+                .rx
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            loop {
+                match rx.try_recv() {
+                    Ok(ev) => events.push(ev),
+                    Err(_) => break,
+                }
             }
         }
         if !events.is_empty() {
@@ -433,11 +472,19 @@ impl TaskManager {
     /// 关闭窗口时：取消全部任务并等待线程退出（无法立即取消的系统调用
     /// 由工作线程的检查点尽快返回；这里阻塞等待以避免句柄泄漏）
     pub fn shutdown(&self) {
+        // 与 start 共用锁：退出前不会有新线程绕过 cancel_all/register。
+        let _start_guard = self
+            .start_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.shutdown_requested.store(true, Ordering::SeqCst);
         self.cancel_all();
-        let mut pending: Vec<JoinHandle<()>> = match self.workers.lock() {
-            Ok(mut ws) => ws.drain(..).collect(),
-            Err(_) => Vec::new(),
-        };
+        let mut pending: Vec<JoinHandle<()>> = self
+            .workers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .drain(..)
+            .collect();
         // 总超时 3 秒（plan-3 P2）：协作取消未在限期内响应的线程不再阻塞退出；
         // 超时放行后句柄 drop 即分离线程，进程退出由系统回收。
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -492,6 +539,25 @@ mod tests {
             .find(|r| r.id == id)
             .expect("任务记录应存在");
         assert_eq!(rec.state, TaskState::Failed);
+        assert!(!tm.is_running(id));
+        tm.shutdown();
+    }
+
+    #[test]
+    fn worker_return_without_finish_is_failed_not_stuck() {
+        let tm = TaskManager::new();
+        let id = tm.start("missing-result", TaskKind::Ping, |_, _| {});
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut failed = false;
+        while Instant::now() < deadline && !failed {
+            failed = tm.poll_events().into_iter().any(|ev| {
+                matches!(ev, TaskEvent::Finished { task_id, outcome: Outcome::Failed(_) } if task_id == id)
+            });
+            if !failed {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        assert!(failed, "没有终态事件的任务必须进入 Failed");
         assert!(!tm.is_running(id));
         tm.shutdown();
     }
@@ -610,9 +676,49 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_start_never_exceeds_heavy_limit() {
+        let tm = std::sync::Arc::new(TaskManager::new());
+        let mut starters = Vec::new();
+        for _ in 0..8 {
+            let tm = tm.clone();
+            starters.push(std::thread::spawn(move || {
+                tm.start("concurrent-heavy", TaskKind::DiskUsage, |cancel, tx| {
+                    while !cancel.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    tx.finish(Outcome::Du(Err("已取消".into())));
+                })
+            }));
+        }
+        let ids: Vec<u64> = starters.into_iter().map(|h| h.join().unwrap()).collect();
+        assert_eq!(ids.iter().filter(|id| **id != 0).count(), 2);
+        assert!(
+            tm.snapshot()
+                .iter()
+                .filter(|r| r.is_running() && r.kind.is_heavy())
+                .count()
+                <= 2
+        );
+        tm.shutdown();
+    }
+
+    #[test]
+    fn start_after_shutdown_is_rejected() {
+        let tm = TaskManager::new();
+        tm.shutdown();
+        assert_eq!(
+            tm.start("after-shutdown", TaskKind::Ping, |_, _| {}),
+            0,
+            "shutdown 后不能注册新的工作线程"
+        );
+    }
+
+    #[test]
     fn outcome_failed_state() {
         let (state, msg) = outcome_summary(&Outcome::Du(Err("目录不存在".into())));
         assert_eq!(state, TaskState::Failed);
         assert_eq!(msg, "目录不存在");
+        let (state, _) = outcome_summary(&Outcome::PerfTop(Vec::new(), true));
+        assert_eq!(state, TaskState::Cancelled);
     }
 }

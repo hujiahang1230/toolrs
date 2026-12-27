@@ -40,7 +40,8 @@ hosts 预览、环境变量列表，**没有目录浏览能力**。可复用资�
 
 - **`src/tools/filemgr.rs`（新增，纯数据层）**
   - `list_dir`：目录枚举（名称/路径/是否目录/大小/修改时间/只读/隐藏），
-    符号链接不跟随枚举（`symlink_metadata`），条目级错误跳过；
+    符号链接不跟随枚举（`symlink_metadata`），单个条目元数据不可读时跳过；
+    `ReadDir` 或条目枚举错误则返回错误，不静默省略目录内容；
   - `sort_entries`：文件夹恒置前 + 名称/大小/类型/时间排序（纯函数、可测）；
   - `drives()`：逻辑驱动器枚举（GetLogicalDriveStringsW + GetDriveTypeW +
     卷标 GetVolumeInformationW）；

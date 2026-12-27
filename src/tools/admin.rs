@@ -54,6 +54,9 @@ pub fn enable_shutdown_privilege() -> Result<(), String> {
                 Attributes: ffi::SE_PRIVILEGE_ENABLED,
             },
         };
+        // AdjustTokenPrivileges 成功也可能返回 ERROR_NOT_ALL_ASSIGNED；
+        // 先清空旧错误，避免把之前调用遗留的错误误报为本次失败。
+        ffi::SetLastError(0);
         let ok = ffi::AdjustTokenPrivileges(
             token,
             0,

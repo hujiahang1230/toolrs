@@ -1,14 +1,8 @@
 //! 确认对话框：显示操作名、影响说明、风险等级；Esc 或取消按钮关闭。
 
-use crate::core::events::OperationRequest;
+pub use crate::app_state::dialog::ConfirmRequest;
 use eframe::egui;
 use egui::{Button, RichText, Vec2, Window};
-
-#[derive(Debug, Clone)]
-pub struct ConfirmRequest {
-    pub request: OperationRequest,
-    pub detail: String,
-}
 
 pub enum ConfirmAction {
     Confirm,

@@ -11,7 +11,7 @@ use crate::ui::theme::Palette;
 use eframe::egui::{self, Ui};
 
 pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
-    if !state.dash_loaded {
+    if !state.dashboard.dash_loaded {
         state.refresh_dashboard();
     }
     page_scaffold(
@@ -36,7 +36,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             ui.add_space(8.0);
 
             // 关键指标卡片行（plan-2 §4.1）：内存 / 运行时间 / 磁盘卷数 / 最近使用数
-            let (mem_value, mem_sub, mem_frac, mem_color) = match state.dash_memory {
+            let (mem_value, mem_sub, mem_frac, mem_color) = match state.dashboard.dash_memory {
                 Some((total, avail, load)) => (
                     format!("{load}%"),
                     format!(
@@ -59,8 +59,8 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     palette.danger,
                 ),
             };
-            let disk_count = state.dash_disks.len();
-            let recent_count = state.recent_pages.len();
+            let disk_count = state.dashboard.dash_disks.len();
+            let recent_count = state.navigation.recent_pages.len();
             ui.columns(4, |cols| {
                 metric_card(
                     &mut cols[0],
@@ -75,7 +75,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     &mut cols[1],
                     palette,
                     "系统运行时间",
-                    &crate::util::human_uptime(state.dash_uptime),
+                    &crate::util::human_uptime(state.dashboard.dash_uptime),
                     "开机时长",
                     None,
                     palette.success,
@@ -100,12 +100,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 );
             });
 
-            if !state.recent_pages.is_empty() {
+            if !state.navigation.recent_pages.is_empty() {
                 ui.add_space(8.0);
                 card(ui, palette, |ui| {
                     ui.strong("最近使用");
                     ui.horizontal(|ui| {
-                        for page in state.recent_pages.clone() {
+                        for page in state.navigation.recent_pages.clone() {
                             if ui.button(page.label()).clicked() {
                                 state.navigate_to(page);
                             }
@@ -114,7 +114,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 });
             }
 
-            let mem_text = match state.dash_memory {
+            let mem_text = match state.dashboard.dash_memory {
                 Some((total, avail, load)) => format!(
                     "已用 {}%（{} / {}，可用 {}）",
                     load,
@@ -124,7 +124,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 ),
                 None => "未获取到（GlobalMemoryStatusEx 失败）".into(),
             };
-            let mem_frac = match state.dash_memory {
+            let mem_frac = match state.dashboard.dash_memory {
                 Some((_, _, load)) => (load as f32 / 100.0).clamp(0.0, 1.0),
                 None => 0.0,
             };
@@ -141,7 +141,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     );
                     ui.label(format!(
                         "系统已运行 {}",
-                        crate::util::human_uptime(state.dash_uptime)
+                        crate::util::human_uptime(state.dashboard.dash_uptime)
                     ));
                     ui.add_space(4.0);
                     ui.label("建议：打开“系统诊断”查看可解释的健康评分（只读）。");
@@ -166,11 +166,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             card(ui, palette, |ui| {
                 ui.strong("系统摘要");
                 let rows: Vec<Vec<String>> = state
+                    .dashboard
                     .dash_sys
                     .iter()
                     .map(|(k, v)| vec![k.clone(), v.clone()])
                     .collect();
-                let mut sel = state.sys_selected;
+                let mut sel = state.system.sys_selected;
                 data_table_rows(
                     ui,
                     "dashboard_sys",
@@ -179,14 +180,14 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     &rows,
                     &mut sel,
                 );
-                state.sys_selected = sel;
+                state.system.sys_selected = sel;
             });
 
             ui.add_space(8.0);
             card(ui, palette, |ui| {
                 ui.strong("磁盘概览");
-                let rows = state.dash_disks.clone();
-                let mut sel = state.disk_selected;
+                let rows = state.dashboard.dash_disks.clone();
+                let mut sel = state.system.disk_selected;
                 data_table_rows(
                     ui,
                     "dashboard_disks",
@@ -211,7 +212,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     &rows,
                     &mut sel,
                 );
-                state.disk_selected = sel;
+                state.system.disk_selected = sel;
             });
         },
     );

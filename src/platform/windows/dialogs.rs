@@ -76,8 +76,29 @@ pub fn recycle_files(paths: &[String]) -> Result<(), String> {
     op.pTo = std::ptr::null();
     op.fFlags = ffi::FOF_ALLOWUNDO | ffi::FOF_NOCONFIRMATION | ffi::FOF_NOERRORUI;
     let hr = unsafe { ffi::SHFileOperationW(&mut op) };
-    if hr != 0 && op.fAnyOperationsAborted != 0 {
-        return Err(format!("SHFileOperationW 失败（代码 {hr}）"));
+    if hr != 0 || op.fAnyOperationsAborted != 0 {
+        return Err(format!(
+            "SHFileOperationW 失败（代码 {hr}，中止标志 {}）",
+            op.fAnyOperationsAborted
+        ));
+    }
+    // 即使 API 返回 0，也核对源路径；部分项未移动时不能向调用方报全成功。
+    let mut remaining = Vec::new();
+    for p in paths {
+        let plain = crate::tools::scan::strip_prefix(p);
+        let api = crate::tools::scan::api_path(&plain);
+        match std::fs::symlink_metadata(api) {
+            Ok(_) => remaining.push(p.clone()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => remaining.push(p.clone()), // 无法确认已删除时视为残留
+        }
+    }
+    if !remaining.is_empty() {
+        return Err(format!(
+            "部分文件未能移入回收站（{} 项）：{}",
+            remaining.len(),
+            remaining.join("、")
+        ));
     }
     Ok(())
 }

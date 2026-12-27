@@ -5,45 +5,7 @@
 use eframe::egui;
 use egui::{RichText, TextEdit, Ui, Vec2, Window};
 
-pub struct InputDialogState {
-    pub open: bool,
-    pub title: String,
-    pub fields: Vec<(String, String)>, // (字段名, 当前值)
-    pub mask_password: bool,
-}
-
-impl Default for InputDialogState {
-    fn default() -> Self {
-        Self {
-            open: false,
-            title: String::new(),
-            fields: Vec::new(),
-            mask_password: false,
-        }
-    }
-}
-
-impl InputDialogState {
-    pub fn open_with(
-        &mut self,
-        title: impl Into<String>,
-        fields: &[(&str, &str)],
-        mask_password: bool,
-    ) {
-        self.title = title.into();
-        self.fields = fields
-            .iter()
-            .map(|(name, val)| (name.to_string(), val.to_string()))
-            .collect();
-        self.mask_password = mask_password;
-        self.open = true;
-    }
-
-    /// 提交后的全部字段值（按定义顺序）
-    pub fn values(&self) -> Vec<String> {
-        self.fields.iter().map(|(_, v)| v.clone()).collect()
-    }
-}
+pub use crate::app_state::dialog::InputDialogState;
 
 /// 绘制输入对话框；返回全部字段值表示用户确认，Esc/取消返回 None 并关闭。
 pub fn show_input_dialog(ctx: &egui::Context, state: &mut InputDialogState) -> Option<Vec<String>> {

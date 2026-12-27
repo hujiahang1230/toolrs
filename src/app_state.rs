@@ -1,11 +1,23 @@
 //! 应用状态：页面导航、通知、确认/输入请求、后台任务句柄，以及各页面
 //! 临时 UI 状态（与可持久化 `UserPreferences` 分离，页面状态不落盘）。
 
+pub mod dashboard;
+pub mod dialog;
+pub mod global_ui;
+pub mod navigation;
+pub mod system;
+pub mod task_ui;
+pub use dashboard::DashboardState;
+pub use dialog::DialogState;
+pub use global_ui::GlobalUiState;
+pub use navigation::NavigationState;
+pub use system::SystemState;
+pub use task_ui::TaskUiState;
+
 use crate::core::events::{
     ClipboardEvent, OperationRequest, OperationRisk, Outcome, TaskEvent, TaskKind,
 };
 use crate::core::logging;
-use crate::core::notification::NotificationCenter;
 use crate::core::settings::UserPreferences;
 use crate::core::task_manager::TaskManager;
 use crate::platform::windows::{clipboard::ClipboardWatcher, elevation};
@@ -13,9 +25,6 @@ use crate::tools::{
     batchrename, cliphist, disk, dns, du, dup, env, errcode, filemgr, find, hash, hosts, net,
     netstat, perf, ping, port, privacy::Pv, ps, reg, shot, shot_edit, shutdown, startup, svc,
     sysinfo, texttool, unlock, users, whoami,
-};
-use crate::ui::components::{
-    confirm_dialog::ConfirmRequest, input_dialog::InputDialogState, toast::ToastState,
 };
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
@@ -423,7 +432,6 @@ pub enum PendingAction {
     },
     ToggleUserDisabled {
         name: String,
-        flags: u32,
         disable: bool,
     },
     DeleteUser {
@@ -494,51 +502,27 @@ pub struct DupRow {
 pub struct AppState {
     pub prefs: UserPreferences,
     pub prefs_dirty: bool,
+    /// 最近一次偏好保存失败；成功保存或退出清理成功后清空。
+    pub prefs_save_error: Option<String>,
     /// 当前有效偏好文件及设置页中的待保存路径。
     pub prefs_path: PathBuf,
     pub prefs_path_edit: String,
-    pub notifications: NotificationCenter,
-    pub toast: ToastState,
+    /// 全局 UI 状态独立于页面数据；通知方法保留兼容入口。
+    pub global_ui: GlobalUiState,
+    /// 确认/输入对话框状态；业务执行仍保留在 AppState 兼容方法中。
+    pub dialog: DialogState,
+    /// 总览页采集结果；系统/磁盘选择由 SystemState 共享。
+    pub dashboard: DashboardState,
+    /// 系统信息页数据及总览页共享的表格选择状态。
+    pub system: SystemState,
     pub tasks: Arc<TaskManager>,
-    pub current_page: PageId,
-    pub sidebar_collapsed: bool,
-    /// 模块导航仅展开一个模块；快捷入口单独收起，避免左侧一次罗列全部页面。
-    pub expanded_nav_group: Option<String>,
-    pub nav_shortcuts_open: bool,
-    pub status_message: String,
-    /// 最近使用（最近在前，上限 6）与收藏页面；初始值来自偏好持久化
-    pub recent_pages: Vec<PageId>,
-    pub favorite_pages: Vec<PageId>,
-    /// 全局命令面板（Ctrl+K）与任务中心窗口开关
-    pub show_command_palette: bool,
-    pub command_query: String,
-    pub command_focus_pending: bool,
-    pub show_task_center: bool,
-
+    /// 任务中心、pending task ID 和结果回调标志；TaskManager 本身仍由 core 管理。
+    pub task_ui: TaskUiState,
+    /// 导航状态独立于页面数据；AppState 保留原方法作为兼容入口。
+    pub navigation: NavigationState,
     pub clipboard_rx: Option<Receiver<ClipboardEvent>>,
     pub clipboard_watcher: Option<ClipboardWatcher>,
     pub clip_dirty: bool,
-
-    pub confirm: Option<ConfirmRequest>,
-    pub pending_action: Option<PendingAction>,
-    pub input_dialog: InputDialogState,
-    pub input_context: Option<InputContext>,
-
-    // —— 总览 ——
-    pub dash_sys: Vec<(String, String)>,
-    pub dash_disks: Vec<Vec<String>>,
-    pub dash_memory: Option<(u64, u64, u32)>,
-    pub dash_uptime: u64,
-    pub dash_loaded: bool,
-
-    // —— 系统 ——
-    pub sys_rows: Vec<(String, String)>,
-    pub disk_rows: Vec<Vec<String>>,
-    pub who_rows: Vec<(String, String)>,
-    pub sys_selected: Option<usize>,
-    pub disk_selected: Option<usize>,
-    pub who_selected: Option<usize>,
-    pub sys_loaded: bool,
 
     // —— 进程 ——
     pub processes: Vec<ps::ProcInfo>,
@@ -560,14 +544,12 @@ pub struct AppState {
     pub connection_selected: Option<usize>,
     pub net_host: String,
     pub net_port: String,
-    pub probe_task: u64,
     pub probe_output: String,
     pub probe_lines: Vec<String>,
     pub net_loaded: bool,
 
     // —— 网络工具 ——
     pub ping_host: String,
-    pub ping_task: u64,
     pub ping_output: String,
     pub dns_domain: String,
     pub dns_type_idx: usize,
@@ -607,13 +589,10 @@ pub struct AppState {
     pub fm_address_edit: bool,
     pub fm_address_text: String,
     pub fm_props: Option<FmProps>,
-    pub fm_task: u64,
     pub fm_initialized: bool,
     pub fm_checked: Vec<PathBuf>,
     pub fm_search_results: Option<Vec<filemgr::Entry>>,
     pub fm_search_root: PathBuf,
-    pub fm_search_task: u64,
-    pub fm_hash_task: u64,
     pub fm_icons: HashMap<String, egui::TextureHandle>,
     pub fm_icon_fail: HashSet<String>,
     /// 大图标独立于小图标缓存，避免在详情列表中提取不必要的大图。
@@ -640,12 +619,8 @@ pub struct AppState {
     pub group_selected: Option<usize>,
     pub member_selected: Option<usize>,
     pub users_loaded: bool,
-    pub users_task: u64,
     pub users_status: String,
-    pub users_refresh_requested: bool,
-    pub group_members_task: u64,
     pub group_members_status: String,
-    pub group_members_refresh_requested: bool,
 
     // —— 隐私 ——
     pub pv_checked: [bool; 10],
@@ -686,22 +661,18 @@ pub struct AppState {
     pub find_pattern: String,
     pub find_big: Option<find::FindOut>,
     pub find_name: Option<find::FindOut>,
-    pub find_big_task: u64,
-    pub find_name_task: u64,
     pub find_big_selected: Option<usize>,
     pub find_name_selected: Option<usize>,
     pub find_status: String,
 
     // —— 占用分析 ——
     pub du_dir: String,
-    pub du_task: u64,
     pub du_analysis: Option<du::Analysis>,
     pub du_summary: String,
     pub du_selected: Option<usize>,
 
     // —— 重复查找 ——
     pub dup_dir: String,
-    pub dup_task: u64,
     pub dup_out: Option<dup::DupOut>,
     pub dup_rows: Vec<DupRow>,
     pub dup_delete: HashSet<usize>,
@@ -713,8 +684,6 @@ pub struct AppState {
     pub perf_last_sample: Option<perf::Sample>,
     pub perf_battery: Option<perf::BatteryInfo>,
     pub perf_top_rows: Vec<perf::TopRow>,
-    pub perf_top_task: u64,
-    pub perf_top_busy: bool,
     pub perf_paused: bool,
     pub perf_active: bool,
     pub perf_last_collect: Instant,
@@ -725,7 +694,6 @@ pub struct AppState {
     pub shot_mon_idx: usize,
     pub shot_delay: String,
     pub shot_cursor: bool,
-    pub shot_task: u64,
     pub shot: Option<shot::Shot>,
     pub shot_info: String,
     pub shot_texture: Option<egui::TextureHandle>,
@@ -756,11 +724,9 @@ pub struct AppState {
 
     // —— 硬件 / 诊断 ——
     pub hardware_rows: Vec<crate::core::events::HardwareRow>,
-    pub hardware_task: u64,
     pub hardware_loaded: bool,
     pub hardware_filter: String,
     pub diag_items: Vec<crate::core::events::DiagnosticItem>,
-    pub diag_task: u64,
     pub diag_status: String,
     pub diag_loaded: bool,
 }
@@ -775,56 +741,29 @@ impl AppState {
     pub fn new(prefs: UserPreferences) -> Self {
         let mut prefs = prefs;
         prefs.normalized();
-        let sidebar_collapsed = prefs.sidebar_collapsed;
+        let navigation = NavigationState::new(&prefs);
+        let global_ui = GlobalUiState::new();
+        let dialog = DialogState::new();
+        let dashboard = DashboardState::new();
+        let system = SystemState::new();
+        let task_ui = TaskUiState::new();
         let initial_prefs_path = crate::core::settings::prefs_path();
-        let recent_keys = prefs.recent_pages.clone();
-        let favorite_keys = prefs.favorite_pages.clone();
         Self {
             prefs,
             prefs_dirty: false,
+            prefs_save_error: None,
             prefs_path: initial_prefs_path.clone(),
             prefs_path_edit: initial_prefs_path.to_string_lossy().into_owned(),
-            notifications: NotificationCenter::new(),
-            toast: ToastState::default(),
+            global_ui,
+            dialog,
+            dashboard,
+            system,
             tasks: Arc::new(TaskManager::new()),
-            current_page: PageId::Dashboard,
-            sidebar_collapsed,
-            expanded_nav_group: Some(PageId::Dashboard.group().to_string()),
-            nav_shortcuts_open: false,
-            status_message: "就绪".into(),
-            recent_pages: recent_keys
-                .iter()
-                .filter_map(|k| PageId::from_key(k))
-                .collect(),
-            favorite_pages: favorite_keys
-                .iter()
-                .filter_map(|k| PageId::from_key(k))
-                .collect(),
-            show_command_palette: false,
-            command_query: String::new(),
-            command_focus_pending: false,
-            show_task_center: false,
+            task_ui,
+            navigation,
             clipboard_rx: None,
             clipboard_watcher: None,
             clip_dirty: false,
-            confirm: None,
-            pending_action: None,
-            input_dialog: InputDialogState::default(),
-            input_context: None,
-
-            dash_sys: Vec::new(),
-            dash_disks: Vec::new(),
-            dash_memory: None,
-            dash_uptime: 0,
-            dash_loaded: false,
-
-            sys_rows: Vec::new(),
-            disk_rows: Vec::new(),
-            who_rows: Vec::new(),
-            sys_selected: None,
-            disk_selected: None,
-            who_selected: None,
-            sys_loaded: false,
 
             processes: Vec::new(),
             proc_filter: String::new(),
@@ -843,13 +782,11 @@ impl AppState {
             connection_selected: None,
             net_host: "127.0.0.1".into(),
             net_port: "80".into(),
-            probe_task: 0,
             probe_output: "输入主机与端口后点击探测".into(),
             probe_lines: Vec::new(),
             net_loaded: false,
 
             ping_host: "127.0.0.1".into(),
-            ping_task: 0,
             ping_output: "输入主机名或 IP 后点击“开始 Ping” — 发送 4 次 ICMP 回显，统计丢包与延迟。".into(),
             dns_domain: "example.com".into(),
             dns_type_idx: 0,
@@ -886,13 +823,10 @@ impl AppState {
             fm_address_edit: false,
             fm_address_text: String::new(),
             fm_props: None,
-            fm_task: 0,
             fm_initialized: false,
             fm_checked: Vec::new(),
             fm_search_results: None,
             fm_search_root: filemgr::home_dir(),
-            fm_search_task: 0,
-            fm_hash_task: 0,
             fm_icons: HashMap::new(),
             fm_icon_fail: HashSet::new(),
             fm_large_icon_cache: HashMap::new(),
@@ -915,12 +849,8 @@ impl AppState {
             group_selected: None,
             member_selected: None,
             users_loaded: false,
-            users_task: 0,
             users_status: "点击刷新以读取本地用户和组。".into(),
-            users_refresh_requested: false,
-            group_members_task: 0,
             group_members_status: "选择组后点击“查询成员”。".into(),
-            group_members_refresh_requested: false,
 
             pv_checked: [true; 10],
             privacy_output: "勾选类别后可先扫描估算，再清理（清理前会二次确认）。".into(),
@@ -955,20 +885,16 @@ impl AppState {
             find_pattern: ".log".into(),
             find_big: None,
             find_name: None,
-            find_big_task: 0,
-            find_name_task: 0,
             find_big_selected: None,
             find_name_selected: None,
             find_status: "选择目录后搜索大文件或按文件名搜索。".into(),
 
             du_dir: r"C:\".into(),
-            du_task: 0,
             du_analysis: None,
             du_summary: "选择目录后点“开始分析” — 口径：逻辑大小（目录项），云端/无法读取单独计数".into(),
             du_selected: None,
 
             dup_dir: r"C:\".into(),
-            dup_task: 0,
             dup_out: None,
             dup_rows: Vec::new(),
             dup_delete: HashSet::new(),
@@ -979,8 +905,6 @@ impl AppState {
             perf_last_sample: None,
             perf_battery: None,
             perf_top_rows: Vec::new(),
-            perf_top_task: 0,
-            perf_top_busy: false,
             perf_paused: false,
             perf_active: false,
             perf_last_collect: Instant::now() - Duration::from_secs(2),
@@ -990,7 +914,6 @@ impl AppState {
             shot_mon_idx: 0,
             shot_delay: "0".into(),
             shot_cursor: true,
-            shot_task: 0,
             shot: None,
             shot_info: "尚未截图 — 点击上方按钮开始".into(),
             shot_texture: None,
@@ -1018,11 +941,9 @@ impl AppState {
             rename_status: "先添加文件，再设置规则；右侧实时预览（添加文件夹仅直属文件，不递归）。".into(),
 
             hardware_rows: Vec::new(),
-            hardware_task: 0,
             hardware_loaded: false,
             hardware_filter: String::new(),
             diag_items: Vec::new(),
-            diag_task: 0,
             diag_status: "尚未运行诊断。诊断只读，不修改任何系统设置。".into(),
             diag_loaded: false,
         }
@@ -1049,7 +970,7 @@ impl AppState {
         if got && self.prefs.clipboard_listening {
             cliphist::on_update();
             self.clip_dirty = true;
-            if self.current_page == PageId::Clipboard {
+            if self.navigation.current_page == PageId::Clipboard {
                 self.refresh_clipboard();
             }
         }
@@ -1063,34 +984,24 @@ impl AppState {
         self.prefs_dirty = true;
     }
 
-    fn toast_for(&mut self, id: u64) {
-        if let Some(item) = self.notifications.items().find(|n| n.id == id).cloned() {
-            self.toast.push(item);
-        }
-    }
-
     pub fn notify_info(&mut self, msg: impl Into<String>) {
-        let id = self.notifications.info(msg);
-        self.toast_for(id);
+        self.global_ui.notify_info(msg);
     }
 
     pub fn notify_success(&mut self, msg: impl Into<String>) {
-        let id = self.notifications.success(msg);
-        self.toast_for(id);
+        self.global_ui.notify_success(msg);
     }
 
     pub fn notify_warning(&mut self, title: impl Into<String>, msg: impl Into<String>) {
-        let id = self.notifications.warning(title, msg);
-        self.toast_for(id);
+        self.global_ui.notify_warning(title, msg);
     }
 
     pub fn notify_error(&mut self, msg: impl Into<String>) {
-        let id = self.notifications.error(msg);
-        self.toast_for(id);
+        self.global_ui.notify_error(msg);
     }
 
     pub fn set_status(&mut self, msg: impl Into<String>) {
-        self.status_message = msg.into();
+        self.global_ui.set_status(msg);
     }
 
     pub fn is_elevated(&self) -> bool {
@@ -1114,11 +1025,7 @@ impl AppState {
         detail: impl Into<String>,
         action: PendingAction,
     ) {
-        self.confirm = Some(ConfirmRequest {
-            request,
-            detail: detail.into(),
-        });
-        self.pending_action = Some(action);
+        self.dialog.request_confirm(request, detail, action);
     }
 
     pub fn open_input(
@@ -1128,8 +1035,8 @@ impl AppState {
         mask_password: bool,
         context: InputContext,
     ) {
-        self.input_context = Some(context);
-        self.input_dialog.open_with(title, fields, mask_password);
+        self.dialog
+            .open_input(title, fields, mask_password, context);
     }
 
     fn begin_task(&mut self, id: u64, what: &str) -> bool {
@@ -1151,58 +1058,88 @@ impl AppState {
         self.prefs_path = path;
     }
 
-    /// 页面变化后自动展开其所属模块，兼容仪表盘等直接改 current_page 的入口。
-    pub fn reveal_nav_group(&mut self, page: PageId) {
-        self.expanded_nav_group = Some(page.group().to_string());
+    /// 设置页中的路径与当前生效路径不同，表示还有一项未保存的设置。
+    pub fn prefs_path_pending(&self) -> bool {
+        let current = self.prefs_path.to_string_lossy();
+        self.prefs_path_edit.trim() != current.trim()
     }
 
-    /// 统一导航入口：切换页面并记录到“最近使用”
+    /// 保存偏好并同步路径与 dirty 状态，供设置页和退出流程共用。
+    /// 目标已写入但路径指针失败时也同步内存，并保留 dirty 供重试。
+    pub fn save_preferences_to(&mut self, path: &Path) -> Result<(), String> {
+        // 在临时副本上规范化，保存成功后才提交；失败时保留调用方的未保存状态。
+        let mut prefs = self.prefs.clone();
+        prefs.normalized();
+        match crate::core::settings::save_with_path_detailed(path, &prefs) {
+            Ok(()) => {
+                self.prefs = prefs;
+                self.navigation.sidebar_collapsed = self.prefs.sidebar_collapsed;
+                self.set_prefs_path(path.to_path_buf());
+                self.prefs_dirty = false;
+                self.prefs_save_error = None;
+                Ok(())
+            }
+            Err(e) => {
+                self.prefs_dirty = true;
+                if e.target_saved {
+                    // 目标文件已经原子写入；同步内存状态，但保留 dirty，
+                    // 因为路径指针仍需重试，退出时也不能静默关闭。
+                    self.prefs = prefs;
+                    self.navigation.sidebar_collapsed = self.prefs.sidebar_collapsed;
+                    self.set_prefs_path(path.to_path_buf());
+                }
+                self.prefs_save_error = Some(e.message.clone());
+                Err(e.message)
+            }
+        }
+    }
+
+    /// 页面变化后自动展开其所属模块，兼容仪表盘等直接改导航页面的入口。
+    pub fn reveal_nav_group(&mut self, page: PageId) {
+        self.navigation.reveal_nav_group(page);
+    }
+
+    /// 统一导航入口：切换页面并记录到“最近使用”。
     pub fn navigate_to(&mut self, page: PageId) {
-        self.current_page = page;
+        self.navigation.current_page = page;
         self.reveal_nav_group(page);
         self.record_recent(page);
     }
 
-    /// 记录最近使用（去重、最近在前、上限 6；变更后同步偏好键）
+    /// 记录最近使用（去重、最近在前、上限 6；变更后同步偏好键）。
     pub fn record_recent(&mut self, page: PageId) {
-        let before: Vec<PageId> = self.recent_pages.clone();
-        self.recent_pages.retain(|p| *p != page);
-        self.recent_pages.insert(0, page);
-        self.recent_pages.truncate(6);
-        if self.recent_pages != before {
-            self.prefs.recent_pages = self
-                .recent_pages
-                .iter()
-                .map(|p| p.key().to_string())
-                .collect();
+        if self.navigation.record_recent(page) {
+            self.prefs.recent_pages = self.navigation.recent_keys();
             self.prefs_dirty = true;
         }
     }
 
     pub fn clear_recent(&mut self) {
-        if !self.recent_pages.is_empty() {
-            self.recent_pages.clear();
+        if self.navigation.clear_recent() {
             self.prefs.recent_pages.clear();
             self.prefs_dirty = true;
         }
     }
 
     pub fn is_favorite(&self, page: PageId) -> bool {
-        self.favorite_pages.contains(&page)
+        self.navigation.is_favorite(page)
     }
 
     pub fn toggle_favorite(&mut self, page: PageId) {
-        if let Some(pos) = self.favorite_pages.iter().position(|p| *p == page) {
-            self.favorite_pages.remove(pos);
-        } else {
-            self.favorite_pages.push(page);
-        }
-        self.prefs.favorite_pages = self
-            .favorite_pages
-            .iter()
-            .map(|p| p.key().to_string())
-            .collect();
+        self.navigation.toggle_favorite(page);
+        self.prefs.favorite_pages = self.navigation.favorite_keys();
         self.prefs_dirty = true;
+    }
+
+    /// 更新侧栏状态及其持久化偏好，供导航和设置页共用。
+    pub fn set_sidebar_collapsed(&mut self, collapsed: bool) {
+        let changed = self.navigation.sidebar_collapsed != collapsed
+            || self.prefs.sidebar_collapsed != collapsed;
+        self.navigation.sidebar_collapsed = collapsed;
+        self.prefs.sidebar_collapsed = collapsed;
+        if changed {
+            self.prefs_dirty = true;
+        }
     }
 
     pub fn cancel_task(&mut self, task_id: u64) {
@@ -1219,18 +1156,18 @@ impl AppState {
     // ———————————————————————— 刷新（同步、快速）————————————————————————
 
     pub fn refresh_dashboard(&mut self) {
-        self.dash_sys = sysinfo::collect();
-        self.dash_disks = disk::collect();
-        self.dash_memory = sysinfo::memory_status();
-        self.dash_uptime = sysinfo::uptime_secs();
-        self.dash_loaded = true;
+        self.dashboard.dash_sys = sysinfo::collect();
+        self.dashboard.dash_disks = disk::collect();
+        self.dashboard.dash_memory = sysinfo::memory_status();
+        self.dashboard.dash_uptime = sysinfo::uptime_secs();
+        self.dashboard.dash_loaded = true;
     }
 
     pub fn refresh_system(&mut self) {
-        self.sys_rows = sysinfo::collect();
-        self.disk_rows = disk::collect();
-        self.who_rows = whoami::collect();
-        self.sys_loaded = true;
+        self.system.sys_rows = sysinfo::collect();
+        self.system.disk_rows = disk::collect();
+        self.system.who_rows = whoami::collect();
+        self.system.sys_loaded = true;
     }
 
     pub fn refresh_processes(&mut self) {
@@ -1502,7 +1439,7 @@ impl AppState {
             tx.finish(Outcome::FileOp(msg));
         });
         if self.begin_task(id, name) {
-            self.fm_task = id;
+            self.task_ui.fm_task = id;
         }
     }
 
@@ -1523,7 +1460,7 @@ impl AppState {
             tx.finish(Outcome::FileOp(r.map(|n| format!("已彻底删除 {n} 项"))));
         });
         if self.begin_task(id, "彻底删除") {
-            self.fm_task = id;
+            self.task_ui.fm_task = id;
         }
     }
 
@@ -1584,7 +1521,7 @@ impl AppState {
             self.notify_info("请先输入搜索关键字");
             return;
         }
-        if self.fm_search_task != 0 {
+        if self.task_ui.fm_search_task != 0 {
             self.notify_info("递归搜索正在进行中…");
             return;
         }
@@ -1598,20 +1535,36 @@ impl AppState {
             tx.finish(Outcome::FmSearch(r));
         });
         if self.begin_task(id, "递归搜索") {
-            self.fm_search_task = id;
+            self.task_ui.fm_search_task = id;
         }
     }
 
     /// 异步计算文件 SHA-256（完成经 poll 回填哈希页并复制到剪贴板）
     pub fn fm_start_hash(&mut self, path: PathBuf) {
+        self.start_hash(path, true, false);
+    }
+
+    fn start_hash(&mut self, path: PathBuf, copy_to_clipboard: bool, named_result: bool) {
+        if self.task_ui.fm_hash_task != 0 {
+            self.notify_info("SHA-256 计算正在进行中…");
+            return;
+        }
         let path_s = path.to_string_lossy().into_owned();
         let tasks = self.tasks.clone();
-        let id = tasks.start("SHA-256 校验", TaskKind::FileHash, move |_cancel, tx| {
-            let r = hash::hash_file(&path_s);
-            tx.finish(Outcome::FileHash(path, r));
+        let id = tasks.start("SHA-256 校验", TaskKind::FileHash, move |cancel, tx| {
+            let result = hash::hash_file_cancelable(&path_s, &cancel);
+            tx.finish(Outcome::FileHash {
+                path,
+                result,
+                copy_to_clipboard,
+                named_result,
+            });
         });
         if self.begin_task(id, "SHA-256 校验") {
-            self.fm_hash_task = id;
+            self.task_ui.fm_hash_task = id;
+            if named_result {
+                self.hash_result = "正在计算 SHA-256…".into();
+            }
         }
     }
 
@@ -1641,16 +1594,15 @@ impl AppState {
 
     /// 用户与组枚举可能访问本地 SAM 数据库，统一放到后台任务，避免阻塞 UI。
     pub fn refresh_users(&mut self) {
-        if self.task_running(self.users_task) {
+        if self.task_running(self.task_ui.users_task) {
             // 合并期间的刷新请求；当前任务结束后会自动启动一次新任务，
             // 避免 mutation 后的刷新被旧任务覆盖。
-            self.users_refresh_requested = true;
+            self.task_ui.users_refresh_requested = true;
             return;
         }
-        self.users_refresh_requested = false;
+        self.task_ui.users_refresh_requested = false;
         // 标记为已初始化，避免每个 UI 帧重复启动同一个任务；失败后可手动刷新。
         self.users_loaded = true;
-        self.users_status = "正在后台读取本地用户和组…".into();
         let tasks = self.tasks.clone();
         let id = tasks.start("用户与组", TaskKind::Users, move |cancel, tx| {
             if cancel.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1671,7 +1623,10 @@ impl AppState {
             tx.finish(Outcome::Users(result));
         });
         if self.begin_task(id, "用户与组") {
-            self.users_task = id;
+            self.task_ui.users_task = id;
+            self.users_status = "正在后台读取本地用户和组…".into();
+        } else {
+            self.users_status = "用户与组任务启动失败，请稍后手动刷新。".into();
         }
     }
 
@@ -1685,14 +1640,11 @@ impl AppState {
             self.notify_info("请先在左侧选中一个组");
             return;
         };
-        if self.task_running(self.group_members_task) {
-            self.group_members_refresh_requested = true;
+        if self.task_running(self.task_ui.group_members_task) {
+            self.task_ui.group_members_refresh_requested = true;
             return;
         }
-        self.group_members_refresh_requested = false;
-        self.members.clear();
-        self.member_selected = None;
-        self.group_members_status = format!("正在后台读取“{group}”的成员…");
+        self.task_ui.group_members_refresh_requested = false;
         let tasks = self.tasks.clone();
         let task_group = group.clone();
         let id = tasks.start("组员查询", TaskKind::GroupMembers, move |cancel, tx| {
@@ -1709,7 +1661,12 @@ impl AppState {
             tx.finish(Outcome::GroupMembers(result));
         });
         if self.begin_task(id, "组员查询") {
-            self.group_members_task = id;
+            self.task_ui.group_members_task = id;
+            self.members.clear();
+            self.member_selected = None;
+            self.group_members_status = format!("正在后台读取“{group}”的成员…");
+        } else {
+            self.group_members_status = "组员查询任务启动失败，请稍后重试。".into();
         }
     }
 
@@ -1766,7 +1723,6 @@ impl AppState {
             self.notify_info("请输入要 Ping 的主机名或 IP");
             return;
         }
-        self.ping_output = "正在 Ping…（结果将逐条返回，可随时取消）".into();
         let tasks = self.tasks.clone();
         let id = tasks.start("Ping 测试", TaskKind::Ping, move |cancel, tx| {
             let r = ping::ping(&host, 4, 1000, &cancel, &mut |s| tx.report(s, None));
@@ -1777,7 +1733,8 @@ impl AppState {
             tx.finish(Outcome::Ping(out.0, out.1));
         });
         if self.begin_task(id, "Ping") {
-            self.ping_task = id;
+            self.task_ui.ping_task = id;
+            self.ping_output = "正在 Ping…（结果将逐条返回，可随时取消）".into();
         }
     }
 
@@ -1794,8 +1751,6 @@ impl AppState {
                 return;
             }
         };
-        self.probe_output = "探测中…".into();
-        self.probe_lines.clear();
         let tasks = self.tasks.clone();
         let id = tasks.start("端口探测", TaskKind::Port, move |cancel, tx| {
             let r = port::probe(&host, p, &cancel, &mut |s| tx.report(s, None));
@@ -1806,7 +1761,9 @@ impl AppState {
             tx.finish(Outcome::Port(out.0, out.1));
         });
         if self.begin_task(id, "端口探测") {
-            self.probe_task = id;
+            self.task_ui.probe_task = id;
+            self.probe_output = "探测中…".into();
+            self.probe_lines.clear();
         }
     }
 
@@ -1820,9 +1777,6 @@ impl AppState {
         let mb: u64 = self.find_mb.trim().parse().unwrap_or(100);
         let limit: usize = self.find_limit.trim().parse().unwrap_or(500);
         let limit = limit.clamp(1, 5000);
-        self.find_big = None;
-        self.find_big_selected = None;
-        self.find_status = "正在扫描大文件…".into();
         let tasks = self.tasks.clone();
         let id = tasks.start("搜索大文件", TaskKind::FindBig, move |cancel, tx| {
             let r = find::find_large(
@@ -1835,7 +1789,10 @@ impl AppState {
             tx.finish(Outcome::FindBig(r));
         });
         if self.begin_task(id, "大文件搜索") {
-            self.find_big_task = id;
+            self.task_ui.find_big_task = id;
+            self.find_big = None;
+            self.find_big_selected = None;
+            self.find_status = "正在扫描大文件…".into();
         }
     }
 
@@ -1851,16 +1808,16 @@ impl AppState {
             self.notify_info("请输入文件名关键字");
             return;
         }
-        self.find_name = None;
-        self.find_name_selected = None;
-        self.find_status = "正在搜索文件…".into();
         let tasks = self.tasks.clone();
         let id = tasks.start("文件名搜索", TaskKind::FindName, move |cancel, tx| {
             let r = find::search_files(&dir, &pat, 1000, &cancel, &mut |s| tx.report(s, None));
             tx.finish(Outcome::FindName(r));
         });
         if self.begin_task(id, "文件名搜索") {
-            self.find_name_task = id;
+            self.task_ui.find_name_task = id;
+            self.find_name = None;
+            self.find_name_selected = None;
+            self.find_status = "正在搜索文件…".into();
         }
     }
 
@@ -1870,9 +1827,6 @@ impl AppState {
             self.notify_info("请先选择目录");
             return;
         }
-        self.du_analysis = None;
-        self.du_selected = None;
-        self.du_summary = "正在分析目录占用…".into();
         let tasks = self.tasks.clone();
         let id = tasks.start(
             "磁盘占用分析",
@@ -1883,7 +1837,10 @@ impl AppState {
             },
         );
         if self.begin_task(id, "占用分析") {
-            self.du_task = id;
+            self.task_ui.du_task = id;
+            self.du_analysis = None;
+            self.du_selected = None;
+            self.du_summary = "正在分析目录占用…".into();
         }
     }
 
@@ -1893,11 +1850,6 @@ impl AppState {
             self.notify_info("请先填写目录");
             return;
         }
-        self.dup_out = None;
-        self.dup_rows.clear();
-        self.dup_delete.clear();
-        self.dup_selected = None;
-        self.dup_status = "正在扫描查找重复文件…".into();
         let tasks = self.tasks.clone();
         let id = tasks.start(
             "重复文件查找",
@@ -1908,7 +1860,12 @@ impl AppState {
             },
         );
         if self.begin_task(id, "重复查找") {
-            self.dup_task = id;
+            self.task_ui.dup_task = id;
+            self.dup_out = None;
+            self.dup_rows.clear();
+            self.dup_delete.clear();
+            self.dup_selected = None;
+            self.dup_status = "正在扫描查找重复文件…".into();
         }
     }
 
@@ -1925,9 +1882,6 @@ impl AppState {
             return;
         }
         let with_cursor = self.shot_cursor;
-        if delay > 0 {
-            self.shot_info = format!("{delay} 秒后开始截图…");
-        }
         let tasks = self.tasks.clone();
         let id = tasks.start("截图", TaskKind::Shot, move |cancel, tx| {
             let mut remaining_ms = delay.saturating_mul(1000);
@@ -1949,7 +1903,10 @@ impl AppState {
             tx.finish(Outcome::Shot(r));
         });
         if self.begin_task(id, "截图") {
-            self.shot_task = id;
+            self.task_ui.shot_task = id;
+            if delay > 0 {
+                self.shot_info = format!("{delay} 秒后开始截图…");
+            }
         }
     }
 
@@ -1965,7 +1922,7 @@ impl AppState {
             },
         );
         if self.begin_task(id, "硬件信息采集") {
-            self.hardware_task = id;
+            self.task_ui.hardware_task = id;
             self.hardware_loaded = false;
         }
     }
@@ -1983,7 +1940,7 @@ impl AppState {
             tx.finish(Outcome::Diagnostics(items));
         });
         if self.begin_task(id, "系统诊断") {
-            self.diag_task = id;
+            self.task_ui.diag_task = id;
             self.diag_status = "诊断进行中…".into();
         }
     }
@@ -2000,11 +1957,15 @@ impl AppState {
     }
 
     pub fn perf_leave(&mut self) {
+        if self.task_ui.perf_top_task != 0 {
+            self.tasks.cancel(self.task_ui.perf_top_task);
+        }
         if self.perf_active {
             self.perf_collector.close_pdh();
             self.perf_active = false;
-            self.perf_top_busy = false;
         }
+        // 等待已有采样的终态事件；重进页面前不能把 busy 清掉并重复启动。
+        self.task_ui.perf_top_busy = self.task_ui.perf_top_task != 0;
     }
 
     pub fn perf_tick(&mut self) {
@@ -2020,7 +1981,7 @@ impl AppState {
             self.perf_last_sample = Some(s);
             self.perf_battery = Some(b);
         }
-        if !self.perf_top_busy
+        if !self.task_ui.perf_top_busy
             && now.duration_since(self.perf_last_top_start) >= Duration::from_secs(3)
         {
             self.start_perf_top();
@@ -2043,18 +2004,18 @@ impl AppState {
                 waited_ms += 100;
             }
             if cancel.load(std::sync::atomic::Ordering::SeqCst) {
-                tx.finish(Outcome::PerfTop(Vec::new()));
+                tx.finish(Outcome::PerfTop(Vec::new(), true));
                 return;
             }
             let b = perf::process_times_map();
             let dt100 = unsafe { crate::platform::windows::ffi::GetTickCount64() }
                 .saturating_sub(t0)
                 .saturating_mul(10_000);
-            tx.finish(Outcome::PerfTop(perf::top10(&a, &b, dt100, cores)));
+            tx.finish(Outcome::PerfTop(perf::top10(&a, &b, dt100, cores), false));
         });
         if id != 0 {
-            self.perf_top_task = id;
-            self.perf_top_busy = true;
+            self.task_ui.perf_top_task = id;
+            self.task_ui.perf_top_busy = true;
         }
     }
 
@@ -2084,17 +2045,16 @@ impl AppState {
     }
 
     fn is_current_pending(&self, task_id: u64) -> bool {
-        matches!(task_id, id if id == self.ping_task || id == self.probe_task || id == self.find_big_task || id == self.find_name_task || id == self.du_task || id == self.dup_task || id == self.shot_task || id == self.diag_task || id == self.hardware_task || id == self.users_task || id == self.group_members_task)
-            && task_id != 0
+        self.task_ui.is_current_pending(task_id)
     }
 
     pub fn apply_outcome(&mut self, task_id: u64, outcome: Outcome) {
         match outcome {
             Outcome::Ping(res, cancelled) => {
-                if task_id != self.ping_task {
+                if task_id != self.task_ui.ping_task {
                     return;
                 }
-                self.ping_task = 0;
+                self.task_ui.ping_task = 0;
                 match res {
                     Ok(lines) => {
                         let mut text = lines.join("\n");
@@ -2102,16 +2062,24 @@ impl AppState {
                             text.push_str("\n[已取消 — 结果为部分输出]");
                         }
                         self.ping_output = text;
-                        self.set_status("Ping 完成");
+                        self.set_status(if cancelled {
+                            "Ping 已取消（部分结果）"
+                        } else {
+                            "Ping 完成"
+                        });
                     }
-                    Err(e) => self.notify_error(format!("Ping 失败：{e}")),
+                    Err(e) => {
+                        self.ping_output = format!("Ping 失败：{e}");
+                        self.set_status("Ping 失败");
+                        self.notify_error(format!("Ping 失败：{e}"));
+                    }
                 }
             }
             Outcome::Port(res, cancelled) => {
-                if task_id != self.probe_task {
+                if task_id != self.task_ui.probe_task {
                     return;
                 }
-                self.probe_task = 0;
+                self.task_ui.probe_task = 0;
                 match res {
                     Ok(lines) => {
                         self.probe_lines = lines.clone();
@@ -2124,20 +2092,46 @@ impl AppState {
                             self.probe_output = "完成（多地址结果见详情）".into();
                             self.notify_info(lines.join("\n"));
                         }
-                        self.set_status("端口探测完成");
+                        self.set_status(if cancelled {
+                            "端口探测已取消"
+                        } else {
+                            "端口探测完成"
+                        });
                     }
                     Err(e) => {
                         self.probe_output = format!("探测失败：{e}");
+                        self.set_status("端口探测失败");
+                        self.notify_error(e);
+                    }
+                }
+            }
+            Outcome::Dns(res) => {
+                if task_id != self.task_ui.dns_task {
+                    return;
+                }
+                self.task_ui.dns_task = 0;
+                match res {
+                    Ok(rows) => {
+                        if rows.is_empty() {
+                            self.notify_info("查询成功，但没有该类型的记录");
+                        }
+                        self.dns_rows = rows;
+                        self.dns_selected = None;
+                        self.set_status("DNS 查询完成");
+                    }
+                    Err(e) if e == "已取消" => self.set_status("DNS 查询已取消"),
+                    Err(e) => {
+                        self.set_status("DNS 查询失败");
                         self.notify_error(e);
                     }
                 }
             }
             Outcome::Users(res) => {
-                if task_id != self.users_task {
+                if task_id != self.task_ui.users_task {
                     return;
                 }
-                self.users_task = 0;
-                let refresh_requested = std::mem::take(&mut self.users_refresh_requested);
+                self.task_ui.users_task = 0;
+                let refresh_requested = std::mem::take(&mut self.task_ui.users_refresh_requested);
                 match res {
                     Ok((user_rows, group_rows)) => {
                         self.users = user_rows;
@@ -2146,7 +2140,7 @@ impl AppState {
                         self.group_selected = None;
                         self.member_selected = None;
                         self.members.clear();
-                        if !self.task_running(self.group_members_task) {
+                        if !self.task_running(self.task_ui.group_members_task) {
                             self.group_members_status = "选择组后点击“查询成员”。".into();
                         }
                         self.users_status = format!(
@@ -2171,11 +2165,12 @@ impl AppState {
                 }
             }
             Outcome::GroupMembers(res) => {
-                if task_id != self.group_members_task {
+                if task_id != self.task_ui.group_members_task {
                     return;
                 }
-                self.group_members_task = 0;
-                let refresh_requested = std::mem::take(&mut self.group_members_refresh_requested);
+                self.task_ui.group_members_task = 0;
+                let refresh_requested =
+                    std::mem::take(&mut self.task_ui.group_members_refresh_requested);
                 match res {
                     Ok((group, rows)) => {
                         if self.selected_group_name().as_deref() == Some(group.as_str()) {
@@ -2204,10 +2199,10 @@ impl AppState {
                 }
             }
             Outcome::FindBig(res) => {
-                if task_id != self.find_big_task {
+                if task_id != self.task_ui.find_big_task {
                     return;
                 }
-                self.find_big_task = 0;
+                self.task_ui.find_big_task = 0;
                 match res {
                     Ok(out) => {
                         self.find_status = find_summary("大文件", &out);
@@ -2221,10 +2216,10 @@ impl AppState {
                 }
             }
             Outcome::FindName(res) => {
-                if task_id != self.find_name_task {
+                if task_id != self.task_ui.find_name_task {
                     return;
                 }
-                self.find_name_task = 0;
+                self.task_ui.find_name_task = 0;
                 match res {
                     Ok(out) => {
                         self.find_status = find_summary("文件名搜索", &out);
@@ -2238,10 +2233,10 @@ impl AppState {
                 }
             }
             Outcome::FileOp(res) => {
-                if task_id != self.fm_task {
+                if task_id != self.task_ui.fm_task {
                     return;
                 }
-                self.fm_task = 0;
+                self.task_ui.fm_task = 0;
                 match res {
                     Ok(m) => {
                         self.notify_success(m);
@@ -2256,10 +2251,10 @@ impl AppState {
                 self.fm_checked.clear();
             }
             Outcome::FmSearch(res) => {
-                if task_id != self.fm_search_task {
+                if task_id != self.task_ui.fm_search_task {
                     return;
                 }
-                self.fm_search_task = 0;
+                self.task_ui.fm_search_task = 0;
                 match res {
                     Ok((root, results, truncated)) => {
                         let n = results.len();
@@ -2279,27 +2274,60 @@ impl AppState {
                     Err(e) => self.notify_error(e),
                 }
             }
-            Outcome::FileHash(path, res) => {
-                if task_id != self.fm_hash_task {
+            Outcome::FileHash {
+                path,
+                result,
+                copy_to_clipboard,
+                named_result,
+            } => {
+                if task_id != self.task_ui.fm_hash_task {
                     return;
                 }
-                self.fm_hash_task = 0;
-                match res {
+                self.task_ui.fm_hash_task = 0;
+                match result {
                     Ok(hex) => {
-                        self.hash_path = path.display().to_string();
-                        self.hash_result = hex.clone();
-                        let _ = crate::platform::windows::clipboard::set_text(&hex);
-                        let short: String = hex.chars().take(16).collect();
-                        self.notify_success(format!("SHA-256 已复制到剪贴板：{short}…"));
+                        self.hash_path = path.to_string_lossy().into_owned();
+                        self.hash_result = if named_result {
+                            let name = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| self.hash_path.clone());
+                            format!("{name}  SHA-256：{hex}")
+                        } else {
+                            hex.clone()
+                        };
+                        if copy_to_clipboard {
+                            match crate::platform::windows::clipboard::set_text(&hex) {
+                                Ok(()) => {
+                                    let short: String = hex.chars().take(16).collect();
+                                    self.notify_success(format!(
+                                        "SHA-256 已复制到剪贴板：{short}…"
+                                    ));
+                                }
+                                Err(e) => {
+                                    self.notify_error(format!("SHA-256 已计算，但复制失败：{e}"))
+                                }
+                            }
+                        } else {
+                            self.set_status("SHA-256 计算完成");
+                        }
                     }
-                    Err(e) => self.notify_error(e),
+                    Err(e) if e == "已取消" => {
+                        self.hash_result = "SHA-256 计算已取消".into();
+                        self.set_status("SHA-256 计算已取消");
+                    }
+                    Err(e) => {
+                        self.hash_result = "计算失败".into();
+                        self.set_status("SHA-256 计算失败");
+                        self.notify_error(format!("计算哈希失败：{e}"));
+                    }
                 }
             }
             Outcome::Du(res) => {
-                if task_id != self.du_task {
+                if task_id != self.task_ui.du_task {
                     return;
                 }
-                self.du_task = 0;
+                self.task_ui.du_task = 0;
                 match res {
                     Ok(a) => {
                         let sum = du::summary_line(&a);
@@ -2310,15 +2338,16 @@ impl AppState {
                     }
                     Err(e) => {
                         self.du_summary = format!("分析失败：{e}");
+                        self.set_status("占用分析失败");
                         self.notify_error(e);
                     }
                 }
             }
             Outcome::Dup(res) => {
-                if task_id != self.dup_task {
+                if task_id != self.task_ui.dup_task {
                     return;
                 }
-                self.dup_task = 0;
+                self.task_ui.dup_task = 0;
                 match res {
                     Ok(out) => {
                         let mut rows = Vec::new();
@@ -2351,27 +2380,30 @@ impl AppState {
                     Err(e) => {
                         if e == "已取消" {
                             self.dup_status = "已取消".into();
+                            self.set_status("重复文件查找已取消");
                         } else {
+                            self.dup_status = format!("查找失败：{e}");
+                            self.set_status("重复文件查找失败");
                             self.notify_error(e);
                         }
                     }
                 }
             }
-            Outcome::PerfTop(rows) => {
-                if task_id != self.perf_top_task {
+            Outcome::PerfTop(rows, _cancelled) => {
+                if task_id != self.task_ui.perf_top_task {
                     return;
                 }
-                self.perf_top_task = 0;
-                self.perf_top_busy = false;
+                self.task_ui.perf_top_task = 0;
+                self.task_ui.perf_top_busy = false;
                 if !rows.is_empty() {
                     self.perf_top_rows = rows;
                 }
             }
             Outcome::Shot(res) => {
-                if task_id != self.shot_task {
+                if task_id != self.task_ui.shot_task {
                     return;
                 }
-                self.shot_task = 0;
+                self.task_ui.shot_task = 0;
                 match res {
                     Ok(s) => {
                         let (w, h) = (s.w, s.h);
@@ -2401,10 +2433,10 @@ impl AppState {
                 }
             }
             Outcome::Diagnostics(items) => {
-                if task_id != self.diag_task {
+                if task_id != self.task_ui.diag_task {
                     return;
                 }
-                self.diag_task = 0;
+                self.task_ui.diag_task = 0;
                 let (score, _) = crate::services::diagnostics_service::health_score(&items);
                 self.diag_status = format!("诊断完成：{score} 分（{} 项检查）", items.len());
                 self.diag_items = items;
@@ -2412,10 +2444,10 @@ impl AppState {
                 self.set_status(self.diag_status.clone());
             }
             Outcome::Hardware(rows) => {
-                if task_id != self.hardware_task {
+                if task_id != self.task_ui.hardware_task {
                     return;
                 }
-                self.hardware_task = 0;
+                self.task_ui.hardware_task = 0;
                 self.hardware_rows = rows;
                 self.hardware_loaded = true;
                 self.set_status("硬件信息采集完成");
@@ -2423,39 +2455,22 @@ impl AppState {
             Outcome::Failed(msg) => {
                 // 工作线程 panic 兜底（task_manager 的 catch_unwind）：清理对应页面的
                 // pending 标记，避免页面以为任务仍在运行；详情进通知与日志。
-                let was_perf_top = task_id == self.perf_top_task;
-                let was_users = task_id == self.users_task;
-                let was_group_members = task_id == self.group_members_task;
+                let was_perf_top = task_id == self.task_ui.perf_top_task;
+                let was_users = task_id == self.task_ui.users_task;
+                let was_group_members = task_id == self.task_ui.group_members_task;
                 let users_refresh_requested = if was_users {
-                    std::mem::take(&mut self.users_refresh_requested)
+                    std::mem::take(&mut self.task_ui.users_refresh_requested)
                 } else {
                     false
                 };
                 let group_members_refresh_requested = if was_group_members {
-                    std::mem::take(&mut self.group_members_refresh_requested)
+                    std::mem::take(&mut self.task_ui.group_members_refresh_requested)
                 } else {
                     false
                 };
-                for pending in [
-                    &mut self.ping_task,
-                    &mut self.probe_task,
-                    &mut self.find_big_task,
-                    &mut self.find_name_task,
-                    &mut self.du_task,
-                    &mut self.dup_task,
-                    &mut self.shot_task,
-                    &mut self.diag_task,
-                    &mut self.hardware_task,
-                    &mut self.perf_top_task,
-                    &mut self.users_task,
-                    &mut self.group_members_task,
-                ] {
-                    if *pending == task_id {
-                        *pending = 0;
-                    }
-                }
+                self.task_ui.clear_pending(task_id);
                 if was_perf_top {
-                    self.perf_top_busy = false;
+                    self.task_ui.perf_top_busy = false;
                 }
                 if was_users {
                     self.users_status = "用户与组加载内部错误，请刷新重试。".into();
@@ -2479,7 +2494,7 @@ impl AppState {
     // ———————————————————————— 输入对话框提交 ————————————————————————
 
     pub fn handle_input_submit(&mut self, values: Vec<String>) {
-        let Some(ctx) = self.input_context.take() else {
+        let Some(ctx) = self.dialog.take_input_context() else {
             return;
         };
         match ctx {
@@ -2599,13 +2614,13 @@ impl AppState {
     }
 
     pub fn cancel_input(&mut self) {
-        self.input_context = None;
+        self.dialog.cancel_input();
     }
 
     // ———————————————————————— 确认后执行 ————————————————————————
 
     pub fn execute_pending(&mut self) {
-        let Some(action) = self.pending_action.take() else {
+        let Some(action) = self.dialog.take_pending_action() else {
             return;
         };
         match action {
@@ -2641,7 +2656,7 @@ impl AppState {
                         match source {
                             PageId::Processes => self.refresh_processes(),
                             PageId::Performance => {
-                                self.perf_top_busy = false;
+                                self.task_ui.perf_top_busy = false;
                                 self.perf_last_top_start = Instant::now() - Duration::from_secs(3);
                             }
                             _ => {}
@@ -2676,20 +2691,18 @@ impl AppState {
                     Err(e) => self.notify_error(format!("启动卸载失败：{e}")),
                 }
             }
-            PendingAction::ToggleUserDisabled {
-                name,
-                flags,
-                disable,
-            } => match users::set_disabled(&name, flags, disable) {
-                Ok(()) => {
-                    self.notify_success(format!(
-                        "用户“{name}”已{}",
-                        if disable { "禁用" } else { "启用" }
-                    ));
-                    self.refresh_users();
+            PendingAction::ToggleUserDisabled { name, disable } => {
+                match users::set_disabled(&name, disable) {
+                    Ok(()) => {
+                        self.notify_success(format!(
+                            "用户“{name}”已{}",
+                            if disable { "禁用" } else { "启用" }
+                        ));
+                        self.refresh_users();
+                    }
+                    Err(e) => self.notify_error(e),
                 }
-                Err(e) => self.notify_error(e),
-            },
+            }
             PendingAction::DeleteUser { name } => match users::delete_user(&name) {
                 Ok(()) => {
                     self.notify_success("账户已删除");
@@ -2824,19 +2837,23 @@ impl AppState {
             },
             PendingAction::ResetPreferences => {
                 self.prefs = UserPreferences::default();
-                self.sidebar_collapsed = false;
-                self.recent_pages.clear();
-                self.favorite_pages.clear();
-                self.set_prefs_path(crate::core::settings::prefs_path());
-                if self.clipboard_watcher.is_some() {
-                    self.set_clipboard_listening(true);
-                }
-                match crate::core::settings::save_with_path(&self.prefs_path, &self.prefs) {
+                self.navigation.reset_preferences();
+                self.prefs_dirty = true;
+                let path = crate::core::settings::prefs_path();
+                // 保留本次打算保存的路径；失败后退出也不能静默回写旧路径。
+                self.prefs_path_edit = path.to_string_lossy().into_owned();
+                match self.save_preferences_to(&path) {
                     Ok(()) => {
-                        self.prefs_dirty = false;
+                        // Defaults already contain clipboard_listening = true；直接更新
+                        // watcher，避免 set_clipboard_listening 又把刚保存好的 dirty 置回 true。
+                        if let Some(w) = &self.clipboard_watcher {
+                            w.set_enabled(true);
+                        }
                         self.notify_success("已恢复默认设置并保存（主题：浅色）");
                     }
-                    Err(e) => self.notify_error(format!("已恢复默认设置，但保存失败：{e}")),
+                    Err(e) => self.notify_error(format!(
+                        "已恢复默认设置到内存，但磁盘保存失败：{e}；退出时会重试"
+                    )),
                 }
             }
             PendingAction::StartShutdownWithCancel { plan } => {
@@ -2849,7 +2866,7 @@ impl AppState {
     }
 
     pub fn cancel_pending(&mut self) {
-        self.pending_action = None;
+        self.dialog.cancel_pending();
     }
 
     // ———————————————————————— 同步业务动作 ————————————————————————
@@ -2860,19 +2877,33 @@ impl AppState {
             self.notify_info("请输入要查询的域名");
             return;
         }
+        if self.task_ui.dns_task != 0 {
+            self.notify_info("DNS 查询正在进行中…");
+            return;
+        }
         let Some((_, ty)) = dns::TYPES.get(self.dns_type_idx) else {
             self.notify_info("请选择记录类型");
             return;
         };
-        match dns::query(&domain, *ty) {
-            Ok(rows) => {
-                if rows.is_empty() {
-                    self.notify_info("查询成功，但没有该类型的记录");
-                }
-                self.dns_rows = rows;
-                self.dns_selected = None;
+        let ty = *ty;
+        let tasks = self.tasks.clone();
+        let id = tasks.start("DNS 查询", TaskKind::Dns, move |cancel, tx| {
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                tx.finish(Outcome::Dns(Err("已取消".into())));
+                return;
             }
-            Err(e) => self.notify_error(e),
+            // DnsQuery_W 本身是同步系统调用；放到工作线程后 UI 不再阻塞，
+            // 取消只在调用前后生效，不能假装中断底层 DNS 请求。
+            let result = dns::query(&domain, ty);
+            let result = if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                Err("已取消".into())
+            } else {
+                result
+            };
+            tx.finish(Outcome::Dns(result));
+        });
+        if self.begin_task(id, "DNS 查询") {
+            self.task_ui.dns_task = id;
         }
     }
 
@@ -2882,16 +2913,7 @@ impl AppState {
             self.notify_info("请先选择一个文件");
             return;
         }
-        match hash::hash_file(&path) {
-            Ok(digest) => {
-                let name = path.rsplit(['\\', '/']).next().unwrap_or(&path);
-                self.hash_result = format!("{name}  SHA-256：{digest}");
-            }
-            Err(e) => {
-                self.hash_result = "计算失败".into();
-                self.notify_error(format!("计算哈希失败：{e}"));
-            }
-        }
+        self.start_hash(PathBuf::from(path), false, true);
     }
 
     pub fn do_errcode_query(&mut self) {
@@ -3252,6 +3274,9 @@ fn find_summary(what: &str, out: &find::FindOut) -> String {
     if out.denied > 0 {
         s.push_str(&format!("，不可访问 {}", out.denied));
     }
+    if out.truncated {
+        s.push_str(" [结果已达上限，后续匹配可能未显示]");
+    }
     if out.cancelled {
         s.push_str(" [已取消，部分结果]");
     }
@@ -3299,9 +3324,9 @@ mod tests {
     #[test]
     fn new_state_defaults() {
         let s = AppState::new(UserPreferences::default());
-        assert_eq!(s.current_page, PageId::Dashboard);
-        assert_eq!(s.expanded_nav_group.as_deref(), Some("总览"));
-        assert!(!s.nav_shortcuts_open);
+        assert_eq!(s.navigation.current_page, PageId::Dashboard);
+        assert_eq!(s.navigation.expanded_nav_group.as_deref(), Some("总览"));
+        assert!(!s.navigation.nav_shortcuts_open);
         assert_eq!(s.ping_host, "127.0.0.1");
         assert_eq!(s.errcode_input, "0x80070005");
         assert!(!s.is_elevated() || s.is_elevated());
@@ -3334,9 +3359,12 @@ mod tests {
         let mut s = AppState::new(UserPreferences::default());
         s.navigate_to(PageId::Processes);
         s.navigate_to(PageId::Settings);
-        assert_eq!(s.expanded_nav_group.as_deref(), Some("帮助与设置"));
+        assert_eq!(
+            s.navigation.expanded_nav_group.as_deref(),
+            Some("帮助与设置")
+        );
         s.navigate_to(PageId::Processes);
-        assert_eq!(s.recent_pages.first(), Some(&PageId::Processes));
+        assert_eq!(s.navigation.recent_pages.first(), Some(&PageId::Processes));
         assert_eq!(
             s.prefs.recent_pages.first().map(|x| x.as_str()),
             Some("processes")
@@ -3345,15 +3373,41 @@ mod tests {
         assert!(s.is_favorite(PageId::Registry));
         assert_eq!(s.prefs.favorite_pages, vec!["registry".to_string()]);
         s.clear_recent();
-        assert!(s.recent_pages.is_empty());
+        assert!(s.navigation.recent_pages.is_empty());
         assert!(s.prefs_dirty);
+        s.set_sidebar_collapsed(true);
+        assert!(s.navigation.sidebar_collapsed);
+        assert!(s.prefs.sidebar_collapsed);
+    }
+
+    #[test]
+    fn failed_pref_save_keeps_dirty_error_and_effective_path() {
+        let mut s = AppState::new(UserPreferences::default());
+        let dir = std::env::temp_dir().join(format!(
+            "toolrs-prefs-failure-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let original_path = s.prefs_path.clone();
+        s.prefs.theme = crate::core::settings::ThemeMode::Dark;
+        s.prefs_dirty = true;
+        let result = s.save_preferences_to(&dir);
+        assert!(result.is_err());
+        assert!(s.prefs_dirty);
+        assert!(s.prefs_save_error.is_some());
+        assert_eq!(s.prefs_path, original_path);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn heavy_task_rejection_is_reported_by_manager() {
         // 并发上限逻辑由 TaskManager 本身测试覆盖；此处只验证初始 pending 为 0
         let s = AppState::default();
-        assert_eq!(s.find_big_task, 0);
-        assert_eq!(s.du_task, 0);
+        assert_eq!(s.task_ui.find_big_task, 0);
+        assert_eq!(s.task_ui.du_task, 0);
     }
 }
