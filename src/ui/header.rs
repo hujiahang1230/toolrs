@@ -33,17 +33,17 @@ pub fn show_header(ui: &mut Ui, state: &mut AppState) {
                         &mut state.prefs.theme,
                         ThemeMode::Light,
                         "浅色",
-                    );
+                    ).changed();
                     let dark_changed = ui.selectable_value(
                         &mut state.prefs.theme,
                         ThemeMode::Dark,
                         "深色",
-                    );
+                    ).changed();
                     let system_changed = ui.selectable_value(
                         &mut state.prefs.theme,
                         ThemeMode::System,
                         "跟随系统",
-                    );
+                    ).changed();
                     if light_changed || dark_changed || system_changed {
                         state.prefs_dirty = true;
                     }

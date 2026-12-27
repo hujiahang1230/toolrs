@@ -60,9 +60,7 @@ jobs:
             echo "::group::失败摘要"
             grep -E "panicked|FAILED|^error|failures:|test result|left:|right:|assertion" test-output.txt | head -80
             echo "::endgroup::"
-            grep -A12 -B3 -E 'error\[E0308\]' test-output.txt \
-              | grep -E 'error\[E0308\]|-->|src/|left:|right:|expected|found|mismatched' \
-              | head -180 | sed "s/^/::error::/"
+            grep -E "panicked|FAILED|^error|left:|right:|assertion" test-output.txt | head -40 | sed "s/^/::error::/"
             exit 1
           }
 
