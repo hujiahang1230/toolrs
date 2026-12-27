@@ -130,6 +130,11 @@ impl ToolApp {
 }
 
 impl eframe::App for ToolApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // 透明窗口由 ViewportBuilder 开启；面板自身保留高 alpha，保证文字可读。
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 

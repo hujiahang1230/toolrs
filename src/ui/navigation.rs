@@ -1,7 +1,8 @@
-//! 左侧模块化导航：八个可折叠模块 + 可选快捷入口。
+//! 左侧模块化导航：统一左对齐的模块标题、子页和快捷入口。
 //! 收藏与最近使用仍持久化在偏好中，但默认收起，避免与模块列表重复占用空间。
 
 use crate::app_state::{AppState, PageId};
+use crate::ui::theme::Palette;
 use eframe::egui::{self, Button, Color32, CornerRadius, RichText, Stroke, Ui};
 
 #[derive(Clone, Copy)]
@@ -45,8 +46,11 @@ const NAV_GROUPS: [NavGroup; 8] = [
     },
 ];
 
-const GROUP_ROW_H: f32 = 32.0;
-const PAGE_ROW_H: f32 = 28.0;
+const GROUP_ROW_H: f32 = 38.0;
+const PAGE_ROW_H: f32 = 34.0;
+const SHORTCUT_ROW_H: f32 = 30.0;
+const COLLAPSED_ROW_H: f32 = 38.0;
+const NAV_RADIUS: u8 = 9;
 
 impl NavGroup {
     fn pages(self) -> Vec<PageId> {
@@ -57,27 +61,105 @@ impl NavGroup {
     }
 }
 
-fn nav_button(ui: &Ui, text: RichText, selected: bool) -> Button<'static> {
-    let mut button = Button::new(text)
-        .stroke(Stroke::NONE)
-        .corner_radius(CornerRadius::same(6));
-    if selected {
-        button = button.fill(ui.visuals().selection.bg_fill);
+/// 导航按钮使用右侧占位文本，让主文字左对齐，而不是默认居中。
+fn nav_button(
+    text: RichText,
+    trailing: &'static str,
+    selected: bool,
+    palette: &Palette,
+) -> Button<'static> {
+    let foreground = if selected {
+        palette.nav_selected_fg
     } else {
-        button = button.fill(Color32::TRANSPARENT);
+        palette.text_primary
+    };
+    let trailing = RichText::new(trailing).size(12.0).color(foreground);
+    let mut button = Button::new(text.color(foreground))
+        .right_text(trailing)
+        .corner_radius(CornerRadius::same(NAV_RADIUS))
+        .selected(selected);
+    if selected {
+        button = button
+            .fill(palette.nav_selected)
+            .stroke(Stroke::new(1.0, palette.glass_stroke));
+    } else {
+        button = button.frame(true).stroke(Stroke::NONE);
     }
     button
 }
 
-pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
+fn icon_button(text: RichText, selected: bool, palette: &Palette) -> Button<'static> {
+    let foreground = if selected {
+        palette.nav_selected_fg
+    } else {
+        palette.text_primary
+    };
+    let mut button = Button::new(text.color(foreground))
+        .small()
+        .corner_radius(CornerRadius::same(NAV_RADIUS))
+        .selected(selected);
+    if selected {
+        button = button.fill(palette.nav_selected);
+    } else {
+        button = button.frame(true).stroke(Stroke::NONE);
+    }
+    button
+}
+
+pub fn show_navigation(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
+    // 只覆盖当前侧栏的按钮背景；全局控件继续使用主题中的玻璃表面。
+    {
+        let style = ui.style_mut();
+        style.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+        style.visuals.widgets.hovered.weak_bg_fill = palette.nav_hover;
+        style.visuals.widgets.active.weak_bg_fill = palette.nav_selected;
+    }
+
     let collapsed = state.navigation.sidebar_collapsed;
     ui.vertical(|ui| {
-        ui.horizontal(|ui| {
-            if !collapsed {
-                ui.label(RichText::new("ToolRS").strong().size(17.0));
-            }
+        ui.add_space(2.0);
+        show_brand(ui, state, palette);
+        ui.add_space(12.0);
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if collapsed {
+                    show_collapsed_modules(ui, state, palette);
+                    return;
+                }
+
+                show_quick_access(ui, state, palette);
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(10.0);
+                show_modules(ui, state, palette);
+            });
+    });
+}
+
+fn show_brand(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
+    let collapsed = state.navigation.sidebar_collapsed;
+    ui.horizontal(|ui| {
+        if collapsed {
+            ui.label(RichText::new("T").strong().size(18.0).color(palette.accent));
+        } else {
+            ui.label(
+                RichText::new("ToolRS")
+                    .strong()
+                    .size(19.0)
+                    .color(palette.text_primary),
+            );
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let button = icon_button(
+                RichText::new(if collapsed { "»" } else { "«" }).size(14.0),
+                false,
+                palette,
+            );
             if ui
-                .small_button(if collapsed { "»" } else { "«" })
+                .add_sized([28.0, 28.0], button)
                 .on_hover_text(if collapsed {
                     "展开侧栏"
                 } else {
@@ -88,113 +170,107 @@ pub fn show_navigation(ui: &mut Ui, state: &mut AppState) {
                 state.set_sidebar_collapsed(!state.navigation.sidebar_collapsed);
             }
         });
-        ui.separator();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if collapsed {
-                    show_collapsed_modules(ui, state);
-                    return;
-                }
-
-                ui.label(
-                    RichText::new("功能模块")
-                        .small()
-                        .strong()
-                        .color(ui.visuals().weak_text_color.unwrap_or(Color32::GRAY)),
-                );
-                ui.add_space(2.0);
-
-                // 快捷入口默认收起，保留功能但不与模块列表重复显示。
-                let shortcuts_open = state.navigation.nav_shortcuts_open;
-                if ui
-                    .small_button(format!(
-                        "{}  快捷入口",
-                        if shortcuts_open { "▾" } else { "▸" }
-                    ))
-                    .on_hover_text("展开或收起收藏与最近使用")
-                    .clicked()
-                {
-                    state.navigation.nav_shortcuts_open = !shortcuts_open;
-                }
-                if state.navigation.nav_shortcuts_open {
-                    let favorites = state.navigation.favorite_pages.clone();
-                    let recent = state.navigation.recent_pages.clone();
-                    shortcut_list(ui, state, "收藏", &favorites, "暂无收藏");
-                    shortcut_list(ui, state, "最近使用", &recent, "暂无最近使用");
-                }
-                ui.add_space(4.0);
-                ui.separator();
-                ui.add_space(4.0);
-
-                for group in NAV_GROUPS {
-                    let pages = group.pages();
-                    if pages.len() == 1 {
-                        // 单页模块直接导航，避免“总览”标题与子页重复。
-                        let page = pages[0];
-                        let selected = state.navigation.current_page == page;
-                        let button = nav_button(
-                            ui,
-                            RichText::new(format!("{}  {}", group.icon, group.title))
-                                .strong()
-                                .size(14.0),
-                            selected,
-                        );
-                        if ui
-                            .add_sized([ui.available_width(), GROUP_ROW_H], button)
-                            .clicked()
-                        {
-                            state.navigate_to(page);
-                        }
-                        ui.add_space(3.0);
-                        continue;
-                    }
-                    let expanded =
-                        state.navigation.expanded_nav_group.as_deref() == Some(group.title);
-                    let selected = pages.contains(&state.navigation.current_page);
-                    let header = nav_button(
-                        ui,
-                        RichText::new(format!(
-                            "{}  {}  {}",
-                            if expanded { "▾" } else { "▸" },
-                            group.icon,
-                            group.title
-                        ))
-                        .strong()
-                        .size(13.0),
-                        selected,
-                    );
-                    if ui
-                        .add_sized([ui.available_width(), GROUP_ROW_H], header)
-                        .on_hover_text("点击展开或收起此模块")
-                        .clicked()
-                    {
-                        // 手风琴式展示：一次只展开一个模块，点击当前模块可全部收起。
-                        state.navigation.expanded_nav_group = if expanded {
-                            None
-                        } else {
-                            Some(group.title.to_string())
-                        };
-                    }
-                    if expanded {
-                        ui.add_space(2.0);
-                        for page in pages {
-                            nav_item(ui, state, page, false);
-                        }
-                    }
-                    ui.add_space(3.0);
-                }
-            });
     });
 }
 
-fn show_collapsed_modules(ui: &mut Ui, state: &mut AppState) {
+fn show_quick_access(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
+    let shortcuts_open = state.navigation.nav_shortcuts_open;
+    let button = nav_button(
+        RichText::new("★  快捷入口").size(13.0),
+        if shortcuts_open { "⌃" } else { "⌄" },
+        shortcuts_open,
+        palette,
+    );
+    if ui
+        .add_sized([ui.available_width(), 34.0], button)
+        .on_hover_text("展开或收起收藏与最近使用")
+        .clicked()
+    {
+        state.navigation.nav_shortcuts_open = !state.navigation.nav_shortcuts_open;
+    }
+
+    if state.navigation.nav_shortcuts_open {
+        ui.add_space(4.0);
+        let favorites = state.navigation.favorite_pages.clone();
+        let recent = state.navigation.recent_pages.clone();
+        shortcut_list(ui, state, "收藏", &favorites, "暂无收藏", palette);
+        shortcut_list(ui, state, "最近使用", &recent, "暂无最近使用", palette);
+    }
+}
+
+fn show_modules(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
+    section_title(ui, "功能模块", palette);
+    ui.add_space(6.0);
+
+    for (index, group) in NAV_GROUPS.into_iter().enumerate() {
+        let pages = group.pages();
+        if pages.len() == 1 {
+            // 单页模块直接导航，避免“总览”标题与子页重复。
+            let page = pages[0];
+            let selected = state.navigation.current_page == page;
+            let button = nav_button(
+                RichText::new(format!("{}  {}", group.icon, group.title))
+                    .strong()
+                    .size(14.0),
+                "",
+                selected,
+                palette,
+            );
+            if ui
+                .add_sized([ui.available_width(), GROUP_ROW_H], button)
+                .clicked()
+            {
+                state.navigate_to(page);
+            }
+        } else {
+            let expanded = state.navigation.expanded_nav_group.as_deref() == Some(group.title);
+            let selected = pages.contains(&state.navigation.current_page);
+            let header = nav_button(
+                RichText::new(format!("{}  {}", group.icon, group.title))
+                    .strong()
+                    .size(14.0),
+                if expanded { "⌄" } else { "›" },
+                // 展开时由子页承担当前位置高亮，避免双层同时抢眼。
+                selected && !expanded,
+                palette,
+            );
+            if ui
+                .add_sized([ui.available_width(), GROUP_ROW_H], header)
+                .on_hover_text("点击展开或收起此模块")
+                .clicked()
+            {
+                // 手风琴式展示：一次只展开一个模块，点击当前模块可全部收起。
+                state.navigation.expanded_nav_group = if expanded {
+                    None
+                } else {
+                    Some(group.title.to_string())
+                };
+            }
+            if expanded {
+                ui.add_space(3.0);
+                for page in pages {
+                    nav_item(ui, state, page, palette);
+                }
+            }
+        }
+
+        if index + 1 < NAV_GROUPS.len() {
+            ui.add_space(4.0);
+        }
+    }
+}
+
+fn show_collapsed_modules(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     for group in NAV_GROUPS {
         let pages = group.pages();
         let selected = pages.contains(&state.navigation.current_page);
-        let button = nav_button(ui, RichText::new(group.icon).strong().size(17.0), selected);
+        let button = icon_button(
+            RichText::new(group.icon).strong().size(18.0),
+            selected,
+            palette,
+        );
         let response = ui
-            .add_sized([ui.available_width(), 34.0], button)
+            .add_sized([ui.available_width(), COLLAPSED_ROW_H], button)
             .on_hover_text(group.title);
         if response.clicked() {
             if pages.len() == 1 {
@@ -203,7 +279,7 @@ fn show_collapsed_modules(ui: &mut Ui, state: &mut AppState) {
             state.set_sidebar_collapsed(false);
             state.navigation.expanded_nav_group = Some(group.title.to_string());
         }
-        ui.add_space(3.0);
+        ui.add_space(4.0);
     }
 }
 
@@ -213,97 +289,95 @@ fn shortcut_list(
     title: &str,
     pages: &[PageId],
     empty_text: &str,
+    palette: &Palette,
 ) {
-    section_title(ui, title);
+    section_title(ui, title, palette);
     if pages.is_empty() {
         ui.label(
             RichText::new(empty_text)
                 .small()
-                .color(ui.visuals().weak_text_color.unwrap_or(Color32::GRAY)),
+                .color(palette.text_secondary),
         );
+        ui.add_space(4.0);
         return;
     }
     for &page in pages {
         let selected = state.navigation.current_page == page;
         let button = nav_button(
-            ui,
             RichText::new(format!("{}  {}", page.icon(), page.label())).size(13.0),
+            "",
             selected,
+            palette,
         );
         if ui
-            .add_sized([ui.available_width(), PAGE_ROW_H], button)
+            .add_sized([ui.available_width(), SHORTCUT_ROW_H], button)
             .clicked()
         {
             state.navigate_to(page);
         }
     }
-    ui.add_space(3.0);
+    ui.add_space(4.0);
 }
 
-fn section_title(ui: &mut Ui, text: &str) {
+fn section_title(ui: &mut Ui, text: &str, palette: &Palette) {
     ui.label(
         RichText::new(text)
             .small()
             .strong()
-            .color(ui.visuals().weak_text_color.unwrap_or(Color32::GRAY)),
+            .color(palette.text_secondary),
     );
     ui.add_space(2.0);
 }
 
-fn nav_item(ui: &mut Ui, state: &mut AppState, page: PageId, collapsed: bool) {
+fn nav_item(ui: &mut Ui, state: &mut AppState, page: PageId, palette: &Palette) {
     let selected = state.navigation.current_page == page;
-    if collapsed {
-        let button = nav_button(ui, RichText::new(page.icon()).strong().size(17.0), selected);
-        let response = ui
-            .add_sized([ui.available_width(), PAGE_ROW_H], button)
-            .on_hover_text(page.label());
-        if response.clicked() {
-            state.navigate_to(page);
+    let mut clicked = false;
+    let mut toggle_fav = false;
+    ui.horizontal(|ui| {
+        // 统一子项缩进，并将收藏按钮固定在右侧，避免文字与星号挤在一起。
+        ui.add_space(10.0);
+        let avail = ui.available_width();
+        let button = nav_button(
+            RichText::new(format!("{}  {}", page.icon(), page.label()))
+                .strong()
+                .size(13.0),
+            "",
+            selected,
+            palette,
+        );
+        if ui
+            .add_sized([(avail - 34.0).max(40.0), PAGE_ROW_H], button)
+            .clicked()
+        {
+            clicked = true;
         }
-    } else {
-        let mut clicked = false;
-        let mut toggle_fav = false;
-        ui.horizontal(|ui| {
-            // 子项缩进并给收藏星标固定宽度，避免按钮被侧栏边缘截断。
-            ui.add_space(8.0);
-            let avail = ui.available_width();
-            let button = nav_button(
-                ui,
-                RichText::new(format!("{}  {}", page.icon(), page.label()))
-                    .strong()
-                    .size(13.0),
-                selected,
-            );
-            if ui
-                .add_sized([(avail - 30.0).max(40.0), PAGE_ROW_H], button)
-                .clicked()
-            {
-                clicked = true;
-            }
-            let star = if state.is_favorite(page) {
-                "★"
-            } else {
-                "☆"
-            };
-            let star_button = Button::new(star)
-                .stroke(Stroke::NONE)
-                .corner_radius(CornerRadius::same(4));
-            if ui
-                .add_sized([24.0, 24.0], star_button)
-                .on_hover_text("收藏/取消收藏")
-                .clicked()
-            {
-                toggle_fav = true;
-            }
-        });
-        if clicked {
-            state.navigate_to(page);
+
+        let favorite = state.is_favorite(page);
+        let star = if favorite { "★" } else { "☆" };
+        let star_color = if favorite {
+            palette.warning
+        } else {
+            palette.text_secondary
+        };
+        let star_button = Button::new(RichText::new(star).size(13.0).color(star_color))
+            .frame(false)
+            .small()
+            .corner_radius(CornerRadius::same(5));
+        if ui
+            .add_sized([26.0, 26.0], star_button)
+            .on_hover_text(if favorite { "取消收藏" } else { "收藏" })
+            .clicked()
+        {
+            toggle_fav = true;
         }
-        if toggle_fav {
-            state.toggle_favorite(page);
-        }
+    });
+    if clicked {
+        state.navigate_to(page);
     }
-    ui.add_space(1.0);
+    if toggle_fav {
+        state.toggle_favorite(page);
+    }
+    ui.add_space(2.0);
 }
 
 #[cfg(test)]
