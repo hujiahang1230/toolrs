@@ -127,7 +127,7 @@ pub fn visuals_for(p: &Palette, dark: bool) -> egui::Visuals {
     v.extreme_bg_color = p.card_bg;
     v.text_edit_bg_color = Some(p.card_bg);
     v.selection.bg_fill = p.nav_selected;
-    v.selection.stroke = Stroke::new(1.0, p.accent);
+    v.selection.stroke = Stroke::new(1.0, p.text_primary);
     v.hyperlink_color = p.accent;
     v.warn_fg_color = p.warning;
     v.error_fg_color = p.danger;
@@ -148,10 +148,13 @@ pub fn visuals_for(p: &Palette, dark: bool) -> egui::Visuals {
     apply(&mut v.widgets.hovered, 8);
     v.widgets.hovered.bg_fill = p.sidebar_bg;
     v.widgets.hovered.weak_bg_fill = p.sidebar_bg;
+    // egui 也用 active.fg_stroke 渲染 `.strong()` 文字。这里必须保留主文字色，
+    // 不能把 on_accent 写入 active，否则浅/深主题的标题都会消失。
     apply(&mut v.widgets.active, 8);
-    v.widgets.active.bg_fill = p.accent;
-    v.widgets.active.weak_bg_fill = p.accent;
-    v.widgets.active.fg_stroke = Stroke::new(1.0, p.on_accent);
+    v.widgets.active.bg_fill = p.nav_selected;
+    v.widgets.active.weak_bg_fill = p.nav_selected;
+    v.widgets.active.bg_stroke = Stroke::new(1.0, p.accent);
+    v.widgets.active.fg_stroke = Stroke::new(1.0, p.text_primary);
     apply(&mut v.widgets.open, 8);
     v.widgets.open.bg_fill = p.sidebar_bg;
     v
@@ -162,12 +165,14 @@ pub fn visuals_for(p: &Palette, dark: bool) -> egui::Visuals {
 pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     let dark = mode == ThemeMode::Dark;
     let palette = Palette::from_mode(mode);
-    ctx.set_visuals(visuals_for(&palette, dark));
     let theme = if dark {
         egui::Theme::Dark
     } else {
         egui::Theme::Light
     };
+    // set_visuals 只修改 ctx 当前主题；先同步 theme，避免默认文字与 palette 混用。
+    ctx.set_theme(theme);
+    ctx.set_visuals_of(theme, visuals_for(&palette, dark));
     ctx.style_mut_of(theme, |s| {
         s.spacing.window_margin = egui::Margin::same(12);
         s.spacing.menu_margin = egui::Margin::same(8);
@@ -175,6 +180,7 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
         s.spacing.button_padding = egui::vec2(10.0, 4.0);
         s.visuals.window_corner_radius = CornerRadius::same(RADIUS_LARGE);
     });
+    ctx.request_repaint();
 }
 
 #[cfg(test)]
@@ -232,6 +238,20 @@ mod tests {
         0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
     }
 
+    fn composite_over(foreground: Color32, background: Color32) -> Color32 {
+        let [red, green, blue, alpha] = foreground.to_array();
+        let [back_red, back_green, back_blue, _] = background.to_array();
+        let alpha = f32::from(alpha) / 255.0;
+        let blend = |front: u8, back: u8| {
+            (f32::from(front) * alpha + f32::from(back) * (1.0 - alpha)).round() as u8
+        };
+        Color32::from_rgb(
+            blend(red, back_red),
+            blend(green, back_green),
+            blend(blue, back_blue),
+        )
+    }
+
     #[test]
     fn accent_foreground_has_readable_contrast() {
         for palette in [Palette::light(), Palette::dark()] {
@@ -251,8 +271,10 @@ mod tests {
             let visuals = visuals_for(&palette, dark);
             let active = visuals.widgets.active;
             let foreground = relative_luminance(active.fg_stroke.color);
+            let backdrop = if dark { Color32::BLACK } else { Color32::WHITE };
             for background in [active.bg_fill, active.weak_bg_fill] {
-                let background = relative_luminance(background);
+                // 激活态底色是半透明强调色，按实际合成后的颜色计算对比度。
+                let background = relative_luminance(composite_over(background, backdrop));
                 let contrast =
                     (background.max(foreground) + 0.05) / (background.min(foreground) + 0.05);
                 assert!(
@@ -260,6 +282,32 @@ mod tests {
                     "active widget contrast is too low: {contrast}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn strong_text_uses_primary_color() {
+        for (palette, dark) in [(Palette::light(), false), (Palette::dark(), true)] {
+            let visuals = visuals_for(&palette, dark);
+            assert_eq!(visuals.text_color(), palette.text_primary);
+            assert_eq!(visuals.strong_text_color(), palette.text_primary);
+        }
+    }
+
+    #[test]
+    fn apply_theme_selects_matching_context_theme() {
+        for (mode, expected) in [
+            (ThemeMode::Light, egui::Theme::Light),
+            (ThemeMode::Dark, egui::Theme::Dark),
+        ] {
+            let ctx = egui::Context::default();
+            apply_theme(&ctx, mode);
+            assert_eq!(ctx.theme(), expected);
+            let palette = Palette::from_mode(mode);
+            assert_eq!(
+                ctx.global_style().visuals.strong_text_color(),
+                palette.text_primary
+            );
         }
     }
 }

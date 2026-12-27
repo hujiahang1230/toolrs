@@ -3,7 +3,7 @@
 use crate::ui::components::card::card;
 use crate::ui::theme::Palette;
 use eframe::egui;
-use egui::{Button, Color32, RichText, Ui};
+use egui::{Button, RichText, Ui};
 
 /// 加载中占位（短暂等待提示；长任务使用任务中心进度而非本视图）
 pub fn loading_state(ui: &mut Ui, text: &str) {
@@ -31,7 +31,10 @@ pub fn error_state(
         }
         ui.add_space(8.0);
         if ui
-            .add(Button::new(RichText::new(retry_label).color(Color32::WHITE)).fill(palette.accent))
+            .add(
+                Button::new(RichText::new(retry_label).color(palette.on_accent))
+                    .fill(palette.accent),
+            )
             .clicked()
         {
             retry = true;

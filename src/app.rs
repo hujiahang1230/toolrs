@@ -144,6 +144,8 @@ impl eframe::App for ToolApp {
         if self.applied_theme != Some(key) {
             self.applied_theme = Some(key);
             theme::apply_theme(&ctx, eff_mode);
+            // 根 Ui 会在当前帧保留旧 Style；重置后本帧也使用新主题。
+            ui.reset_style();
         }
         let palette = self.palette(&ctx);
 
