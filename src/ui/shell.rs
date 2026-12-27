@@ -3,7 +3,7 @@
 use crate::app_state::{AppState, PageId};
 use crate::ui::pages;
 use crate::ui::theme::{Palette, FOOTER_H, HEADER_H, PAGE_MARGIN, SIDEBAR_W, SIDEBAR_W_COLLAPSED};
-use eframe::egui::{self, Frame, Margin, ScrollArea, Ui};
+use eframe::egui::{self, Frame, Margin, ScrollArea, Stroke, Ui};
 
 pub fn show_shell(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     let prev_page = state.navigation.current_page;
@@ -20,10 +20,11 @@ pub fn show_shell(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         .frame(
             Frame::NONE
                 .fill(palette.sidebar_bg)
+                .stroke(Stroke::new(1.0, palette.glass_stroke))
                 .inner_margin(Margin::same(10)),
         )
         .show(ui, |ui| {
-            crate::ui::navigation::show_navigation(ui, state);
+            crate::ui::navigation::show_navigation(ui, state, palette);
         });
 
     // 顶部栏

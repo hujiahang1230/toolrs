@@ -1,13 +1,13 @@
-//! 主题 Token（plan.md §6）：浅/深双色的色板映射为 egui `Visuals`。
-//! 尺寸常量集中于此：侧栏 224/68、顶栏 60、底栏 28、页边距 24、卡片内边距 16、圆角 10。
+//! 主题 Token：浅/深双色的玻璃表面映射为 egui `Visuals`。
+//! 尺寸常量集中于此：侧栏 248/72、顶栏 60、底栏 28、页边距 24、卡片内边距 16、圆角 10。
 
 use crate::core::settings::ThemeMode;
 use eframe::egui;
 use egui::{Color32, CornerRadius, Stroke};
 
 /// 侧栏展开/折叠宽度
-pub const SIDEBAR_W: f32 = 224.0;
-pub const SIDEBAR_W_COLLAPSED: f32 = 68.0;
+pub const SIDEBAR_W: f32 = 248.0;
+pub const SIDEBAR_W_COLLAPSED: f32 = 72.0;
 /// 顶部栏 / 底部状态栏高度
 pub const HEADER_H: f32 = 60.0;
 pub const FOOTER_H: f32 = 28.0;
@@ -29,6 +29,10 @@ pub const RADIUS_LARGE: u8 = 14;
 /// 通用控件高度（导航项、工具栏按钮）
 pub const CONTROL_H: f32 = 30.0;
 
+fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
 pub struct Palette {
     pub accent: Color32,
     /// 主强调色上的文字，保证浅/深主题都有足够对比度
@@ -36,6 +40,12 @@ pub struct Palette {
     pub page_bg: Color32,
     pub card_bg: Color32,
     pub sidebar_bg: Color32,
+    /// 玻璃表面的细高光/描边，使用 alpha 保持轻量层次。
+    pub glass_stroke: Color32,
+    /// 导航 hover/选中态的半透明底色和可读前景色
+    pub nav_hover: Color32,
+    pub nav_selected: Color32,
+    pub nav_selected_fg: Color32,
     pub text_primary: Color32,
     pub text_secondary: Color32,
     pub divider: Color32,
@@ -52,39 +62,47 @@ pub struct Palette {
 impl Palette {
     pub fn light() -> Self {
         Self {
-            accent: Color32::from_rgb(0x0F, 0x6C, 0xBD),
+            accent: Color32::from_rgb(0x25, 0x63, 0xEB),
             on_accent: Color32::WHITE,
-            page_bg: Color32::from_rgb(0xF5, 0xF7, 0xFA),
-            card_bg: Color32::WHITE,
-            sidebar_bg: Color32::from_rgb(0xF0, 0xF3, 0xF7),
-            text_primary: Color32::from_rgb(0x24, 0x24, 0x24),
-            text_secondary: Color32::from_rgb(0x61, 0x61, 0x61),
-            divider: Color32::from_rgb(0xE1, 0xE5, 0xEA),
-            danger: Color32::from_rgb(0xC4, 0x2B, 0x1C),
-            success: Color32::from_rgb(0x10, 0x7C, 0x10),
-            warning: Color32::from_rgb(0x9D, 0x5D, 0x00),
-            info: Color32::from_rgb(0x0F, 0x6C, 0xBD),
-            overlay_bg: Color32::WHITE,
-            bg_elevated: Color32::WHITE,
+            page_bg: rgba(0xF4, 0xF7, 0xFC, 235),
+            card_bg: rgba(0xFF, 0xFF, 0xFF, 222),
+            sidebar_bg: rgba(0xEA, 0xF0, 0xF8, 225),
+            glass_stroke: rgba(0x94, 0xA3, 0xB8, 90),
+            nav_hover: rgba(0x25, 0x63, 0xEB, 18),
+            nav_selected: rgba(0x25, 0x63, 0xEB, 26),
+            nav_selected_fg: Color32::from_rgb(0x1D, 0x4E, 0xD8),
+            text_primary: Color32::from_rgb(0x17, 0x20, 0x33),
+            text_secondary: Color32::from_rgb(0x5B, 0x6B, 0x82),
+            divider: rgba(0x94, 0xA3, 0xB8, 80),
+            danger: Color32::from_rgb(0xC4, 0x32, 0x2B),
+            success: Color32::from_rgb(0x15, 0x7A, 0x4A),
+            warning: Color32::from_rgb(0x9A, 0x62, 0x00),
+            info: Color32::from_rgb(0x25, 0x63, 0xEB),
+            overlay_bg: rgba(0xFF, 0xFF, 0xFF, 242),
+            bg_elevated: rgba(0xFF, 0xFF, 0xFF, 242),
         }
     }
 
     pub fn dark() -> Self {
         Self {
-            accent: Color32::from_rgb(0x60, 0xAF, 0xFF),
-            on_accent: Color32::from_rgb(0x20, 0x20, 0x20),
-            page_bg: Color32::from_rgb(0x20, 0x20, 0x20),
-            card_bg: Color32::from_rgb(0x2D, 0x2D, 0x2D),
-            sidebar_bg: Color32::from_rgb(0x27, 0x27, 0x27),
-            text_primary: Color32::from_rgb(0xF5, 0xF5, 0xF5),
-            text_secondary: Color32::from_rgb(0xB4, 0xB4, 0xB4),
-            divider: Color32::from_rgb(0x41, 0x41, 0x41),
-            danger: Color32::from_rgb(0xE8, 0x8B, 0x7D),
-            success: Color32::from_rgb(0x9E, 0xC6, 0x9E),
-            warning: Color32::from_rgb(0xF2, 0xCB, 0x6E),
-            info: Color32::from_rgb(0x7A, 0xC7, 0xFF),
-            overlay_bg: Color32::from_rgb(0x38, 0x38, 0x38),
-            bg_elevated: Color32::from_rgb(0x38, 0x38, 0x38),
+            accent: Color32::from_rgb(0x7A, 0xA7, 0xFF),
+            on_accent: Color32::from_rgb(0x10, 0x18, 0x28),
+            page_bg: rgba(0x0F, 0x17, 0x2A, 226),
+            card_bg: rgba(0x1E, 0x2A, 0x3D, 214),
+            sidebar_bg: rgba(0x11, 0x1B, 0x30, 220),
+            glass_stroke: rgba(0xC7, 0xD2, 0xE4, 45),
+            nav_hover: rgba(0xC7, 0xD2, 0xE4, 22),
+            nav_selected: rgba(0x7A, 0xA7, 0xFF, 38),
+            nav_selected_fg: Color32::from_rgb(0xD6, 0xE4, 0xFF),
+            text_primary: Color32::from_rgb(0xF4, 0xF7, 0xFB),
+            text_secondary: Color32::from_rgb(0xA5, 0xB2, 0xC5),
+            divider: rgba(0x94, 0xA3, 0xB8, 55),
+            danger: Color32::from_rgb(0xF0, 0x8A, 0x80),
+            success: Color32::from_rgb(0x8F, 0xD3, 0xA8),
+            warning: Color32::from_rgb(0xE7, 0xC5, 0x6D),
+            info: Color32::from_rgb(0x8F, 0xC5, 0xFF),
+            overlay_bg: rgba(0x1E, 0x2A, 0x3D, 242),
+            bg_elevated: rgba(0x1E, 0x2A, 0x3D, 242),
         }
     }
 
@@ -96,7 +114,7 @@ impl Palette {
     }
 }
 
-/// 由模式构建 egui Visuals（强调色、页面/卡片底色、分隔线、危险/成功/警告色）
+/// 由模式构建 egui Visuals（强调色、玻璃表面、分隔线、危险/成功/警告色）
 pub fn visuals_for(p: &Palette, dark: bool) -> egui::Visuals {
     let mut v = if dark {
         egui::Visuals::dark()
@@ -108,29 +126,34 @@ pub fn visuals_for(p: &Palette, dark: bool) -> egui::Visuals {
     v.faint_bg_color = p.sidebar_bg;
     v.extreme_bg_color = p.card_bg;
     v.text_edit_bg_color = Some(p.card_bg);
-    v.selection.bg_fill = p.accent.gamma_multiply(0.25);
+    v.selection.bg_fill = p.nav_selected;
     v.selection.stroke = Stroke::new(1.0, p.accent);
     v.hyperlink_color = p.accent;
     v.warn_fg_color = p.warning;
     v.error_fg_color = p.danger;
     v.window_corner_radius = CornerRadius::same(RADIUS_LARGE);
     v.menu_corner_radius = CornerRadius::same(RADIUS_LARGE);
-    v.window_stroke = Stroke::new(1.0, p.divider);
+    v.window_stroke = Stroke::new(1.0, p.glass_stroke);
 
     let apply = |w: &mut egui::style::WidgetVisuals, radius: u8| {
         w.corner_radius = CornerRadius::same(radius);
-        w.bg_stroke = Stroke::new(1.0, p.divider);
+        w.bg_stroke = Stroke::new(1.0, p.glass_stroke);
         w.fg_stroke = Stroke::new(1.0, p.text_primary);
     };
     apply(&mut v.widgets.noninteractive, 10);
     v.widgets.noninteractive.bg_fill = p.card_bg;
     apply(&mut v.widgets.inactive, 8);
+    v.widgets.inactive.bg_fill = p.card_bg;
     v.widgets.inactive.weak_bg_fill = p.card_bg;
     apply(&mut v.widgets.hovered, 8);
+    v.widgets.hovered.bg_fill = p.sidebar_bg;
+    v.widgets.hovered.weak_bg_fill = p.sidebar_bg;
     apply(&mut v.widgets.active, 8);
     v.widgets.active.bg_fill = p.accent;
-    v.widgets.open.bg_fill = p.sidebar_bg;
+    v.widgets.active.weak_bg_fill = p.accent;
+    v.widgets.active.fg_stroke = Stroke::new(1.0, p.on_accent);
     apply(&mut v.widgets.open, 8);
+    v.widgets.open.bg_fill = p.sidebar_bg;
     v
 }
 
@@ -171,6 +194,22 @@ mod tests {
     }
 
     #[test]
+    fn glass_surfaces_keep_transparency() {
+        for palette in [Palette::light(), Palette::dark()] {
+            for color in [
+                palette.page_bg,
+                palette.card_bg,
+                palette.sidebar_bg,
+                palette.nav_hover,
+                palette.nav_selected,
+            ] {
+                let alpha = color.to_array()[3];
+                assert!(alpha > 0 && alpha < 255, "surface must be translucent");
+            }
+        }
+    }
+
+    #[test]
     fn spacing_tokens_increase() {
         assert!(SPACE_1 < SPACE_2 && SPACE_2 < SPACE_3 && SPACE_3 < SPACE_4);
         assert!(SPACE_4 < SPACE_5 && SPACE_5 < SPACE_6);
@@ -203,6 +242,24 @@ mod tests {
                 contrast >= 4.5,
                 "accent foreground contrast is too low: {contrast}"
             );
+        }
+    }
+
+    #[test]
+    fn active_widget_foreground_has_readable_contrast() {
+        for (palette, dark) in [(Palette::light(), false), (Palette::dark(), true)] {
+            let visuals = visuals_for(&palette, dark);
+            let active = visuals.widgets.active;
+            let foreground = relative_luminance(active.fg_stroke.color);
+            for background in [active.bg_fill, active.weak_bg_fill] {
+                let background = relative_luminance(background);
+                let contrast =
+                    (background.max(foreground) + 0.05) / (background.min(foreground) + 0.05);
+                assert!(
+                    contrast >= 4.5,
+                    "active widget contrast is too low: {contrast}"
+                );
+            }
         }
     }
 }
