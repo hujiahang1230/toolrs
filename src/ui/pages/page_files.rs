@@ -1182,6 +1182,7 @@ fn file_grid(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             });
                         })
                         .response
+                        .interact(Sense::click())
                         .with_mouse()
                         .on_hover_text(if e.is_dir {
                             "双击进入文件夹；右键查看文件操作"

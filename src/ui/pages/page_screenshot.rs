@@ -477,7 +477,7 @@ fn show_preview(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         }
                     }
                 } else if tool != ShotTool::Select {
-                    if response.drag_started() {
+                    if response.drag_started_by(egui::PointerButton::Primary) {
                         if let Some(pos) = response.interact_pointer_pos() {
                             let point = image_point(&response, pos, zoom, w, h);
                             state.shot_editor.drag_start = Some(point);
@@ -489,7 +489,7 @@ fn show_preview(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             }
                         }
                     }
-                    if response.dragged() {
+                    if response.dragged_by(egui::PointerButton::Primary) {
                         if let Some(pos) = response.interact_pointer_pos() {
                             if state.shot_editor.drag_start.is_some() {
                                 let point = image_point(&response, pos, zoom, w, h);
@@ -503,7 +503,7 @@ fn show_preview(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             }
                         }
                     }
-                    if response.drag_stopped() {
+                    if response.drag_stopped_by(egui::PointerButton::Primary) {
                         let start = state.shot_editor.drag_start;
                         let end = response
                             .interact_pointer_pos()
