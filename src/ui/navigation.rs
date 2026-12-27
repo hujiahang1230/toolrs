@@ -142,12 +142,7 @@ fn show_brand(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     let collapsed = state.navigation.sidebar_collapsed;
     ui.horizontal(|ui| {
         if collapsed {
-            ui.label(
-                RichText::new("T")
-                    .strong()
-                    .size(18.0)
-                    .color(palette.accent),
-            );
+            ui.label(RichText::new("T").strong().size(18.0).color(palette.accent));
         } else {
             ui.label(
                 RichText::new("ToolRS")
@@ -165,7 +160,11 @@ fn show_brand(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             );
             if ui
                 .add_sized([28.0, 28.0], button)
-                .on_hover_text(if collapsed { "展开侧栏" } else { "收起侧栏" })
+                .on_hover_text(if collapsed {
+                    "展开侧栏"
+                } else {
+                    "收起侧栏"
+                })
                 .clicked()
             {
                 state.set_sidebar_collapsed(!state.navigation.sidebar_collapsed);
@@ -224,8 +223,7 @@ fn show_modules(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 state.navigate_to(page);
             }
         } else {
-            let expanded =
-                state.navigation.expanded_nav_group.as_deref() == Some(group.title);
+            let expanded = state.navigation.expanded_nav_group.as_deref() == Some(group.title);
             let selected = pages.contains(&state.navigation.current_page);
             let header = nav_button(
                 RichText::new(format!("{}  {}", group.icon, group.title))
