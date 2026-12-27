@@ -14,7 +14,7 @@
 //! - 取消: 每 4096 个目录项检查一次; 进度: 每 16384 项汇报一次 (UI 层再节流)。
 
 use crate::platform::windows::ffi;
-use crate::util::{last_error, wbuf, wide};
+use crate::util::{last_error, os_error, wbuf, wide};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 // ------------------------------------------------------------------ 约定常量
@@ -148,6 +148,33 @@ pub fn api_path(p: &str) -> String {
     add_prefix(p)
 }
 
+/// 扫描根需要始终使用与递归枚举一致的 API 路径。相对路径保持原样，
+/// 本地盘符/UNC 绝对路径使用 verbatim 前缀，长路径才不会只在校验时生效。
+fn root_api_path(p: &str) -> String {
+    if p.starts_with(r"\\?\") || p.starts_with(r"\\.\") {
+        return p.to_string();
+    }
+    let bytes = p.as_bytes();
+    let drive_root = bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || matches!(bytes.get(2).copied(), Some(b'\\' | b'/')));
+    if p.starts_with(r"\\") || drive_root {
+        add_prefix(p)
+    } else {
+        p.to_string()
+    }
+}
+
+/// 拼接子项时保留根目录的结束分隔符，避免 C:\\ 被裁成 C:。
+fn join_child(dir: &str, name: &str) -> String {
+    if dir.ends_with('\\') || dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}\\{name}")
+    }
+}
+
 /// 云占位属性判定 (纯函数)
 pub fn is_cloud_placeholder(attrs: u32) -> bool {
     attrs & ffi::FILE_ATTRIBUTE_OFFLINE != 0
@@ -179,6 +206,8 @@ struct Ctx<'a> {
     progress: &'a mut dyn FnMut(String),
     stats: Stats,
     steps: usize,
+    /// 非正常枚举终止错误；与用户主动停止/取消区分，最终不能静默返回成功。
+    fatal_error: Option<String>,
 }
 
 /// 递归扫描 (返回 false = 访问者要求停止 / 已取消)
@@ -196,17 +225,36 @@ fn walk(
     if depth > ctx.opts.max_depth.max(1) {
         return true; // 深度防护: 不再下沉 (reparse 已跳, 正常树不会触发)
     }
-    let pattern = format!("{dir_full}\\*");
+    let pattern = if dir_full.ends_with('\\') || dir_full.ends_with('/') {
+        format!("{dir_full}*")
+    } else {
+        format!("{dir_full}\\*")
+    };
     let pat_w = wide(&pattern);
     let mut fd: ffi::WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
     let h = unsafe { ffi::FindFirstFileW(pat_w.as_ptr(), &mut fd) };
     if h == ffi::INVALID_HANDLE_VALUE {
-        // 目录枚举失败: 按错误码分类, 不静默
-        match classify_io_error(last_err_code()) {
+        let code = last_err_code();
+        // 空目录的 FindFirstFileW 会返回 ERROR_FILE_NOT_FOUND；它仍是成功枚举，
+        // 必须计入目录并通知访问者，不能像读取失败一样漏掉。
+        if code == ffi::ERROR_FILE_NOT_FOUND {
+            ctx.stats.dirs += 1;
+            on_dir(dir_display, true);
+            return true;
+        }
+        match classify_io_error(code) {
             "denied_acl" => ctx.stats.denied_acl += 1,
             _ => ctx.stats.denied_share += 1,
         }
         on_dir(dir_display, false); // 4.2: 不可读目录也要出现在树里
+        if depth == 0 {
+            ctx.fatal_error = Some(format!(
+                "枚举根目录 {} 失败: {}",
+                dir_display,
+                os_error(code)
+            ));
+            return false;
+        }
         return true;
     }
     ctx.stats.dirs += 1;
@@ -214,8 +262,8 @@ fn walk(
     loop {
         let name = wbuf(&fd.cFileName);
         if name != "." && name != ".." {
-            let full = format!("{dir_full}\\{name}");
-            let display = format!("{dir_display}\\{name}");
+            let full = join_child(dir_full, &name);
+            let display = join_child(dir_display, &name);
             let attrs = fd.dwFileAttributes;
             let size = ((fd.nFileSizeHigh as u64) << 32) | (fd.nFileSizeLow as u64);
 
@@ -289,11 +337,22 @@ fn walk(
             return false;
         }
         if unsafe { ffi::FindNextFileW(h, &mut fd) } == 0 {
+            let code = last_err_code();
+            if code != ffi::ERROR_NO_MORE_FILES {
+                match classify_io_error(code) {
+                    "denied_acl" => ctx.stats.denied_acl += 1,
+                    _ => ctx.stats.denied_share += 1,
+                }
+                ctx.fatal_error =
+                    Some(format!("枚举目录 {} 失败: {}", dir_display, os_error(code)));
+                unsafe { ffi::FindClose(h) };
+                return false;
+            }
             break;
         }
     }
     unsafe { ffi::FindClose(h) };
-    !(ctx.stats.cancelled || ctx.stopped())
+    !(ctx.stats.cancelled || ctx.stopped() || ctx.fatal_error.is_some())
 }
 
 impl Ctx<'_> {
@@ -321,8 +380,8 @@ impl Ctx<'_> {
 /// - 云占位 (扫描间隙属性变化) → Ok(None)
 /// - 打开失败 → Err(错误码) 由调用方分类计数
 fn query_alloc_size(full: &str) -> Result<Option<u64>, u32> {
-    let w = add_prefix(full);
-    let w = wide(&w);
+    // full 可能已经是 verbatim/device 路径，也可能是相对路径；不能盲目加前缀。
+    let w = wide(&api_path(full));
     unsafe {
         let h = ffi::CreateFileW(
             w.as_ptr(),
@@ -343,9 +402,10 @@ fn query_alloc_size(full: &str) -> Result<Option<u64>, u32> {
             &mut info as *mut _ as *mut _,
             std::mem::size_of::<ffi::FILE_STANDARD_INFO>() as u32,
         );
+        let error = if ok == 0 { last_err_code() } else { 0 };
         ffi::CloseHandle(h);
         if ok == 0 {
-            return Err(last_err_code());
+            return Err(error);
         }
         Ok(Some(info.AllocationSize))
     }
@@ -364,27 +424,24 @@ pub fn scan(
     if root.trim().is_empty() {
         return Err("请先填写目录".into());
     }
-    // 根校验 (展示路径与 API 路径均可)
-    let root_api = if root.starts_with(r"\\") || root.contains(r"\\?\") {
-        root.to_string()
-    } else {
-        add_prefix(root)
-    };
+    // 根校验与递归枚举必须使用同一 API 路径，尤其对长路径。
+    let root_api = root_api_path(root);
     let root_w = wide(&root_api);
     let attrs = unsafe { ffi::GetFileAttributesW(root_w.as_ptr()) };
     if attrs == ffi::INVALID_FILE_ATTRIBUTES {
+        let code = last_err_code();
         return Err(format!(
             "无法访问 {} ({})",
             strip_prefix(root),
-            last_error()
+            os_error(code)
         ));
     }
     if attrs & ffi::FILE_ATTRIBUTE_DIRECTORY == 0 {
         return Err(format!("{} 不是目录", strip_prefix(root)));
     }
 
-    let root_display = strip_prefix(root).trim_end_matches('\\').to_string();
-    let root_full = root.trim_end_matches('\\').to_string();
+    let root_display = strip_prefix(root);
+    let root_full = root_api;
 
     let mut ctx = Ctx {
         opts,
@@ -392,10 +449,15 @@ pub fn scan(
         progress,
         stats: Stats::default(),
         steps: 0,
+        fatal_error: None,
     };
     // 每个成功枚举的目录 (含根) 由 walk 计入 stats.dirs
     walk(&root_display, &root_full, 0, &mut ctx, on_file, on_dir);
-    Ok(ctx.stats)
+    if let Some(error) = ctx.fatal_error {
+        Err(error)
+    } else {
+        Ok(ctx.stats)
+    }
 }
 
 #[cfg(test)]
@@ -414,6 +476,18 @@ mod tests {
                                                           // 往返
         assert_eq!(strip_prefix(&add_prefix(r"C:\a\b")), r"C:\a\b");
         assert_eq!(strip_prefix(&add_prefix(r"\\s\v")), r"\\s\v");
+    }
+
+    #[test]
+    fn root_api_and_child_paths_keep_roots_consistent() {
+        assert_eq!(root_api_path(r"C:\data"), r"\\?\C:\data");
+        assert_eq!(root_api_path(r"C:\"), r"\\?\C:\");
+        assert_eq!(root_api_path("C:"), r"\\?\C:\");
+        assert_eq!(root_api_path(r"\\srv\share"), r"\\?\UNC\srv\share");
+        assert_eq!(root_api_path("relative\\path"), "relative\\path");
+        assert_eq!(join_child(r"C:\", "a.txt"), r"C:\a.txt");
+        assert_eq!(join_child(r"C:\data", "a.txt"), r"C:\data\a.txt");
+        assert_eq!(join_child(r"\\?\C:\", "a.txt"), r"\\?\C:\a.txt");
     }
 
     #[test]

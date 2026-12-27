@@ -17,12 +17,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         "只读检查系统、硬件、存储、网络、启动项与关键服务；健康评分由明确规则计算（严重 -15 / 警告 -5），未知项不扣分。本页不修改任何系统设置。",
         |ui| {
             ui.horizontal(|ui| {
-                let running = state.task_running(state.diag_task);
+                let running = state.task_running(state.task_ui.diag_task);
                 if ui.add_enabled(!running, egui::Button::new("开始诊断")).clicked() {
                     state.start_diagnostics();
                 }
                 if running && ui.button("取消").clicked() {
-                    state.cancel_task(state.diag_task);
+                    state.cancel_task(state.task_ui.diag_task);
                 }
                 if !state.diag_items.is_empty() && ui.button("导出 HTML 报告").clicked() {
                     export_html_report(state);

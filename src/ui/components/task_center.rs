@@ -9,11 +9,12 @@ use eframe::egui;
 use egui::{RichText, ScrollArea, Vec2, Window};
 
 pub fn show_task_center(ctx: &egui::Context, state: &mut AppState, palette: &Palette) {
-    if !state.show_task_center {
+    if !state.task_ui.show_task_center {
         return;
     }
     let records = state.tasks.snapshot();
     let recent: Vec<String> = state
+        .global_ui
         .notifications
         .items()
         .take(6)
@@ -111,6 +112,6 @@ pub fn show_task_center(ctx: &egui::Context, state: &mut AppState, palette: &Pal
         state.cancel_task(id);
     }
     if close {
-        state.show_task_center = false;
+        state.task_ui.close_task_center();
     }
 }

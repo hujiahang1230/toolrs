@@ -1,7 +1,7 @@
 //! 手工编写的 Win32 API 绑定（零第三方依赖）
 //!
 //! 所有结构体均带有 `#[repr(C)]`，并在文件末尾用编译期断言
-//! 校验其在 x86_64-pc-windows-gnu 目标下的内存布局。
+//! 校验其在 x86/x64 Windows 目标下的内存布局。
 
 // Win32 常量/结构体按微软命名惯例 (camelCase)，此处不做风格转换
 #![allow(
@@ -467,6 +467,7 @@ extern "system" {
         lpName: *const WCHAR,
     ) -> HANDLE;
     pub fn GetLastError() -> u32;
+    pub fn SetLastError(dwErrCode: u32);
     pub fn K32GetProcessMemoryInfo(
         Process: HANDLE,
         ppsmemCounters: *mut PROCESS_MEMORY_COUNTERS_EX,
@@ -496,6 +497,7 @@ extern "system" {
     pub fn GlobalAlloc(uFlags: UINT, dwBytes: usize) -> HANDLE;
     pub fn GlobalLock(hMem: HANDLE) -> *mut c_void;
     pub fn GlobalUnlock(hMem: HANDLE) -> BOOL;
+    pub fn GlobalSize(hMem: HANDLE) -> usize;
     pub fn GlobalFree(hMem: HANDLE) -> HANDLE;
     pub fn GetModuleHandleW(lpModuleName: *const WCHAR) -> HANDLE;
 }
@@ -667,7 +669,9 @@ pub const WM_DESTROY: u32 = 0x0002;
 pub const WM_PAINT: u32 = 0x000F;
 pub const WM_ERASEBKGND: u32 = 0x0014;
 pub const EN_CHANGE: u32 = 0x0300; // 编辑框文本变化通知 (WM_COMMAND code)
+pub const MOVEFILE_REPLACE_EXISTING: u32 = 0x0000_0001;
 pub const MOVEFILE_COPY_ALLOWED: u32 = 0x0000_0002;
+pub const MOVEFILE_WRITE_THROUGH: u32 = 0x0000_0008;
 pub const WM_DPICHANGED: u32 = 0x02E0;
 pub const WM_GETMINMAXINFO: u32 = 0x0024;
 pub const SWP_NOZORDER: u32 = 0x0004;
@@ -1297,39 +1301,40 @@ extern "system" {
 }
 
 // ---------------------------------------------------------------------------
-// 编译期布局断言（x86_64-pc-windows-gnu）
+// 编译期布局断言（x86/x64 Windows）
 // ---------------------------------------------------------------------------
 const _: () = {
+    const X64: bool = std::mem::size_of::<usize>() == 8;
     assert!(std::mem::size_of::<MEMORYSTATUSEX>() == 64);
-    assert!(std::mem::size_of::<SYSTEM_INFO>() == 48);
+    assert!(std::mem::size_of::<SYSTEM_INFO>() == if X64 { 48 } else { 36 });
     assert!(std::mem::size_of::<OSVERSIONINFOEXW>() == 540);
-    assert!(std::mem::size_of::<PROCESSENTRY32W>() == 568);
-    assert!(std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() == 80);
+    assert!(std::mem::size_of::<PROCESSENTRY32W>() == if X64 { 568 } else { 556 });
+    assert!(std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() == if X64 { 80 } else { 44 });
     assert!(std::mem::size_of::<SERVICE_STATUS>() == 28);
     assert!(std::mem::size_of::<SERVICE_STATUS_PROCESS>() == 36);
-    assert!(std::mem::size_of::<ENUM_SERVICE_STATUSW>() == 48);
+    assert!(std::mem::size_of::<ENUM_SERVICE_STATUSW>() == if X64 { 48 } else { 36 });
     assert!(std::mem::size_of::<MIB_TCPROW2>() == 28);
     assert!(std::mem::size_of::<MIB_TCP6ROW2>() == 60);
-    assert!(std::mem::size_of::<SOCKET_ADDRESS>() == 16);
-    assert!(std::mem::size_of::<IP_ADAPTER_UNICAST_ADDRESS>() == 64);
-    assert!(std::mem::size_of::<IP_ADAPTER_ADDRESSES>() == 184);
+    assert!(std::mem::size_of::<SOCKET_ADDRESS>() == if X64 { 16 } else { 8 });
+    assert!(std::mem::size_of::<IP_ADAPTER_UNICAST_ADDRESS>() == if X64 { 64 } else { 52 });
+    assert!(std::mem::size_of::<IP_ADAPTER_ADDRESSES>() == if X64 { 184 } else { 144 });
     // 截图相关
     assert!(std::mem::size_of::<RECT>() == 16);
     assert!(std::mem::size_of::<POINT>() == 8);
-    assert!(std::mem::size_of::<MSG>() == 48);
-    assert!(std::mem::size_of::<WNDCLASSEXW>() == 80);
-    assert!(std::mem::size_of::<PAINTSTRUCT>() == 72);
+    assert!(std::mem::size_of::<MSG>() == if X64 { 48 } else { 32 });
+    assert!(std::mem::size_of::<WNDCLASSEXW>() == if X64 { 80 } else { 48 });
+    assert!(std::mem::size_of::<PAINTSTRUCT>() == if X64 { 72 } else { 64 });
     assert!(std::mem::size_of::<MONITORINFOEXW>() == 104);
-    assert!(std::mem::size_of::<CURSORINFO>() == 24);
-    assert!(std::mem::size_of::<ICONINFO>() == 32);
+    assert!(std::mem::size_of::<CURSORINFO>() == if X64 { 24 } else { 20 });
+    assert!(std::mem::size_of::<ICONINFO>() == if X64 { 32 } else { 20 });
     assert!(std::mem::size_of::<BITMAPINFOHEADER>() == 40);
     assert!(std::mem::size_of::<BITMAPFILEHEADER>() == 14);
     // GUI 相关
-    assert!(std::mem::size_of::<NMHDR>() == 24);
-    assert!(std::mem::size_of::<LVITEMW>() == 88);
-    assert!(std::mem::size_of::<LVCOLUMNW>() == 56);
+    assert!(std::mem::size_of::<NMHDR>() == if X64 { 24 } else { 12 });
+    assert!(std::mem::size_of::<LVITEMW>() == if X64 { 88 } else { 60 });
+    assert!(std::mem::size_of::<LVCOLUMNW>() == if X64 { 56 } else { 44 });
     assert!(std::mem::size_of::<INITCOMMONCONTROLSEX>() == 8);
-    assert!(std::mem::size_of::<OPENFILENAMEW>() == 152);
+    assert!(std::mem::size_of::<OPENFILENAMEW>() == if X64 { 152 } else { 88 });
 };
 
 // ===========================================================================
@@ -1357,7 +1362,7 @@ pub const BIF_RETURNONLYFSDIRS: DWORD = 0x0000_0001;
 
 // —— 结构体 ——
 
-/// WIN32_FIND_DATAW: 与 Windows 头文件逐字段同布局, x64 下 592 字节。
+/// WIN32_FIND_DATAW: 与 Windows 头文件逐字段同布局, x86/x64 均为 592 字节。
 /// 时间字段用既有 FILETIME (两个 DWORD, 对齐 4) —— 若写成 u64, repr(C)
 /// 会按 8 对齐插入填充, 偏移将与 Windows 头文件不一致
 #[repr(C)]
@@ -1374,16 +1379,28 @@ pub struct WIN32_FIND_DATAW {
     pub cAlternateFileName: [WCHAR; 14],
 }
 
-/// ICMP_ECHO_REPLY (iphlpapi): x64 布局 40 字节
+/// IP_OPTION_INFORMATION (ipexport.h)。OptionsData 是指针，结构本身按
+/// 目标指针宽度对齐；ICMP_ECHO_REPLY 中的 Options 是该结构的值，不是指针。
+#[repr(C)]
+pub struct IP_OPTION_INFORMATION {
+    pub Ttl: u8,
+    pub Tos: u8,
+    pub Flags: u8,
+    pub OptionsSize: u8,
+    pub OptionsData: *mut u8,
+}
+
+/// ICMP_ECHO_REPLY (iphlpapi)。DataSize/Reserved 均为 USHORT；Options 为
+/// 内嵌 IP_OPTION_INFORMATION，x64/ x86 的总大小分别为 40/28 字节。
 #[repr(C)]
 pub struct ICMP_ECHO_REPLY {
     pub Address: u32,
     pub Status: u32,
     pub RoundTripTime: u32,
-    pub DataSize: DWORD,
+    pub DataSize: u16,
     pub Reserved: u16,
     pub Data: *mut c_void,
-    pub Options: *mut c_void,
+    pub Options: IP_OPTION_INFORMATION,
 }
 
 /// DNS_TXT_DATA / DNS_MX_DATA: 仅按需读取, 不整体分配
@@ -1391,13 +1408,14 @@ pub struct ICMP_ECHO_REPLY {
 #[derive(Copy, Clone)]
 pub struct DNS_TXT_DATA {
     pub dwStringCount: DWORD,
-    pub pStringArray: *mut *mut i8,
+    pub pStringArray: *mut *mut WCHAR,
 }
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct DNS_MX_DATA {
+    pub pNameExchange: *mut WCHAR,
     pub wPreference: WORD,
-    pub pNameExchange: *mut i8,
+    pub Pad: WORD,
 }
 
 /// DNS 记录 Data 联合: 只声明本项目用到的成员
@@ -1406,7 +1424,7 @@ pub struct DNS_MX_DATA {
 pub union DNS_DATA_UNION {
     pub a: DWORD,
     pub aaaa: [u8; 16],
-    pub host: *mut i8,
+    pub host: *mut WCHAR,
     pub txt: DNS_TXT_DATA,
     pub mx: DNS_MX_DATA,
 }
@@ -1424,7 +1442,7 @@ pub struct DNS_RECORDW {
     pub Data: DNS_DATA_UNION,
 }
 
-/// BROWSEINFOW (shlobj.h): x64 布局 64 字节
+/// BROWSEINFOW (shlobj.h): x64 64 字节, x86 32 字节
 #[repr(C)]
 pub struct BROWSEINFOW {
     pub hwndOwner: isize,
@@ -1513,18 +1531,27 @@ extern "system" {
 }
 
 const _: () = {
+    const X64: bool = std::mem::size_of::<usize>() == 8;
     assert!(std::mem::size_of::<WIN32_FIND_DATAW>() == 592);
-    assert!(std::mem::size_of::<ICMP_ECHO_REPLY>() == 40);
-    assert!(std::mem::size_of::<BROWSEINFOW>() == 64);
+    assert!(std::mem::size_of::<IP_OPTION_INFORMATION>() == if X64 { 16 } else { 8 });
+    assert!(std::mem::offset_of!(IP_OPTION_INFORMATION, OptionsData) == if X64 { 8 } else { 4 });
+    assert!(std::mem::size_of::<ICMP_ECHO_REPLY>() == if X64 { 40 } else { 28 });
+    assert!(std::mem::offset_of!(ICMP_ECHO_REPLY, DataSize) == 12);
+    assert!(std::mem::offset_of!(ICMP_ECHO_REPLY, Reserved) == 14);
+    assert!(std::mem::offset_of!(ICMP_ECHO_REPLY, Data) == 16);
+    assert!(std::mem::offset_of!(ICMP_ECHO_REPLY, Options) == if X64 { 24 } else { 20 });
+    assert!(std::mem::size_of::<BROWSEINFOW>() == if X64 { 64 } else { 32 });
     // DNS_RECORDW 头部偏移 (Data 联合大小与 SDK 可能不同, 但本项目仅按偏移读取)
     assert!(std::mem::offset_of!(DNS_RECORDW, pNext) == 0);
-    assert!(std::mem::offset_of!(DNS_RECORDW, pName) == 8);
-    assert!(std::mem::offset_of!(DNS_RECORDW, wType) == 16);
-    assert!(std::mem::offset_of!(DNS_RECORDW, Flags) == 20);
-    assert!(std::mem::offset_of!(DNS_RECORDW, dwTtl) == 24);
-    assert!(std::mem::offset_of!(DNS_RECORDW, Data) == 32);
-    assert!(std::mem::offset_of!(DNS_TXT_DATA, pStringArray) == 8);
-    assert!(std::mem::offset_of!(DNS_MX_DATA, pNameExchange) == 8);
+    assert!(std::mem::offset_of!(DNS_RECORDW, pName) == if X64 { 8 } else { 4 });
+    assert!(std::mem::offset_of!(DNS_RECORDW, wType) == if X64 { 16 } else { 8 });
+    assert!(std::mem::offset_of!(DNS_RECORDW, Flags) == if X64 { 20 } else { 12 });
+    assert!(std::mem::offset_of!(DNS_RECORDW, dwTtl) == if X64 { 24 } else { 16 });
+    assert!(std::mem::offset_of!(DNS_RECORDW, Data) == if X64 { 32 } else { 24 });
+    assert!(std::mem::offset_of!(DNS_TXT_DATA, pStringArray) == if X64 { 8 } else { 4 });
+    assert!(std::mem::offset_of!(DNS_MX_DATA, pNameExchange) == 0);
+    assert!(std::mem::offset_of!(DNS_MX_DATA, wPreference) == if X64 { 8 } else { 4 });
+    assert!(std::mem::size_of::<DNS_MX_DATA>() == if X64 { 16 } else { 8 });
 };
 
 // ---------------------------------------------------------------------------
@@ -1613,6 +1640,12 @@ extern "system" {
         parm_err: *mut DWORD,
     ) -> NET_API_STATUS;
     pub fn NetUserDel(servername: *const WCHAR, username: *const WCHAR) -> NET_API_STATUS;
+    pub fn NetUserGetInfo(
+        servername: *const WCHAR,
+        username: *const WCHAR,
+        level: DWORD,
+        bufptr: *mut *mut u8,
+    ) -> NET_API_STATUS;
     pub fn NetUserSetInfo(
         servername: *const WCHAR,
         username: *const WCHAR,
@@ -1683,19 +1716,20 @@ extern "system" {
     ) -> BOOL;
 }
 
-// 结构体布局断言 (x64)
+// 结构体布局断言 (x86/x64)
 const _: () = {
-    assert!(std::mem::size_of::<USER_INFO_1>() == 56);
-    assert!(std::mem::offset_of!(USER_INFO_1, usri1_password_age) == 16);
-    assert!(std::mem::offset_of!(USER_INFO_1, usri1_priv) == 20);
-    assert!(std::mem::offset_of!(USER_INFO_1, usri1_home_dir) == 24);
-    assert!(std::mem::offset_of!(USER_INFO_1, usri1_comment) == 32);
-    assert!(std::mem::offset_of!(USER_INFO_1, usri1_flags) == 40);
-    assert!(std::mem::offset_of!(USER_INFO_1, usri1_script_path) == 48);
-    assert!(std::mem::size_of::<USER_INFO_1003>() == 8);
+    const X64: bool = std::mem::size_of::<usize>() == 8;
+    assert!(std::mem::size_of::<USER_INFO_1>() == if X64 { 56 } else { 32 });
+    assert!(std::mem::offset_of!(USER_INFO_1, usri1_password_age) == if X64 { 16 } else { 8 });
+    assert!(std::mem::offset_of!(USER_INFO_1, usri1_priv) == if X64 { 20 } else { 12 });
+    assert!(std::mem::offset_of!(USER_INFO_1, usri1_home_dir) == if X64 { 24 } else { 16 });
+    assert!(std::mem::offset_of!(USER_INFO_1, usri1_comment) == if X64 { 32 } else { 20 });
+    assert!(std::mem::offset_of!(USER_INFO_1, usri1_flags) == if X64 { 40 } else { 24 });
+    assert!(std::mem::offset_of!(USER_INFO_1, usri1_script_path) == if X64 { 48 } else { 28 });
+    assert!(std::mem::size_of::<USER_INFO_1003>() == if X64 { 8 } else { 4 });
     assert!(std::mem::size_of::<USER_INFO_1008>() == 4);
-    assert!(std::mem::size_of::<LOCALGROUP_INFO_1>() == 16);
-    assert!(std::mem::size_of::<LOCALGROUP_MEMBERS_INFO_3>() == 8);
+    assert!(std::mem::size_of::<LOCALGROUP_INFO_1>() == if X64 { 16 } else { 8 });
+    assert!(std::mem::size_of::<LOCALGROUP_MEMBERS_INFO_3>() == if X64 { 8 } else { 4 });
 };
 
 // ===========================================================================
@@ -1843,9 +1877,12 @@ pub struct NMTVCUSTOMDRAW {
     pub iLevel: i32,
 }
 
-const _: () = assert!(std::mem::size_of::<TVITEMW>() == 56);
-const _: () = assert!(std::mem::size_of::<TVINSERTSTRUCTW>() == 72);
-const _: () = assert!(std::mem::size_of::<NMCUSTOMDRAW>() == 80);
+const _: () = {
+    const X64: bool = std::mem::size_of::<usize>() == 8;
+    assert!(std::mem::size_of::<TVITEMW>() == if X64 { 56 } else { 40 });
+    assert!(std::mem::size_of::<TVINSERTSTRUCTW>() == if X64 { 72 } else { 48 });
+    assert!(std::mem::size_of::<NMCUSTOMDRAW>() == if X64 { 80 } else { 48 });
+};
 
 // --- PDH (v0.3 4.4 磁盘性能; 生命周期: Open→Collect每秒→Close, 页面负责) ---
 pub const PDH_FMT_DOUBLE: u32 = 0x0000_0200;
@@ -2238,7 +2275,10 @@ pub struct ACTCTXW {
     pub lpApplicationName: *const u16,
     pub hModule: isize,
 }
-const _: () = assert!(std::mem::size_of::<ACTCTXW>() == 56);
+const _: () = {
+    const X64: bool = std::mem::size_of::<usize>() == 8;
+    assert!(std::mem::size_of::<ACTCTXW>() == if X64 { 56 } else { 32 });
+};
 
 #[repr(C)]
 pub struct MINMAXINFO {

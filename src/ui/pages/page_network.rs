@@ -119,7 +119,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     ui.add(TextEdit::singleline(&mut state.net_host).desired_width(200.0));
                     ui.label("端口：");
                     ui.add(TextEdit::singleline(&mut state.net_port).desired_width(80.0));
-                    let running = state.task_running(state.probe_task);
+                    let running = state.task_running(state.task_ui.probe_task);
                     if ui
                         .add_enabled(!running, egui::Button::new("探测"))
                         .clicked()
@@ -127,7 +127,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         state.start_port_probe();
                     }
                     if running && ui.button("取消").clicked() {
-                        state.cancel_task(state.probe_task);
+                        state.cancel_task(state.task_ui.probe_task);
                     }
                 });
                 ui.label(RichText::new(&state.probe_output).italics());

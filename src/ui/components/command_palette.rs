@@ -7,10 +7,10 @@ use eframe::egui;
 use egui::{RichText, ScrollArea, Vec2, Window};
 
 pub fn show_command_palette(ctx: &egui::Context, state: &mut AppState, palette: &Palette) {
-    if !state.show_command_palette {
+    if !state.global_ui.show_command_palette {
         return;
     }
-    let matches = match_pages(&state.command_query);
+    let matches = match_pages(&state.global_ui.command_query);
     let mut chosen: Option<PageId> = None;
     let mut close = false;
 
@@ -23,12 +23,12 @@ pub fn show_command_palette(ctx: &egui::Context, state: &mut AppState, palette: 
             ui.set_min_width(380.0);
             ui.set_max_width(540.0);
             let resp = ui.add(
-                egui::TextEdit::singleline(&mut state.command_query)
+                egui::TextEdit::singleline(&mut state.global_ui.command_query)
                     .hint_text("搜索页面（名称 / 分组 / 关键词，如 ping、进程、注册表）")
                     .desired_width(360.0),
             );
-            if state.command_focus_pending {
-                state.command_focus_pending = false;
+            if state.global_ui.command_focus_pending {
+                state.global_ui.command_focus_pending = false;
                 resp.request_focus();
             }
             if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -85,11 +85,9 @@ pub fn show_command_palette(ctx: &egui::Context, state: &mut AppState, palette: 
 
     if let Some(page) = chosen {
         state.navigate_to(page);
-        state.show_command_palette = false;
-        state.command_query.clear();
+        state.global_ui.close_command_palette();
     }
     if close {
-        state.show_command_palette = false;
-        state.command_query.clear();
+        state.global_ui.close_command_palette();
     }
 }

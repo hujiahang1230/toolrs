@@ -140,20 +140,46 @@ impl Sha256 {
     }
 }
 
-/// 计算文件 SHA-256，返回小写十六进制
+/// 计算文件 SHA-256，返回小写十六进制。
 pub fn hash_file(path: &str) -> Result<String, String> {
+    hash_file_inner(path, None)
+}
+
+/// 后台任务版本：在每个读块之间响应取消，避免大文件无法及时退出。
+pub fn hash_file_cancelable(
+    path: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<String, String> {
+    hash_file_inner(path, Some(cancel))
+}
+
+fn hash_file_inner(
+    path: &str,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<String, String> {
+    use std::sync::atomic::Ordering;
+    let check_cancel = || {
+        if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
+            Err("已取消".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    check_cancel()?;
     // 与文件管理器共用长路径转换；短路径保持原样。
     let api_path = crate::tools::scan::api_path(path);
     let mut f = std::fs::File::open(&api_path).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
     loop {
+        check_cancel()?;
         let n = f.read(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
     }
+    check_cancel()?;
     let digest = hasher.finalize();
     Ok(digest
         .iter()
@@ -202,6 +228,15 @@ mod tests {
         assert_eq!(
             s,
             "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
+    fn cancelable_hash_honors_pre_cancelled_token() {
+        let cancel = std::sync::atomic::AtomicBool::new(true);
+        assert_eq!(
+            hash_file_cancelable("this-file-does-not-exist", &cancel),
+            Err("已取消".into())
         );
     }
 

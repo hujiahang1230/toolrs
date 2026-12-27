@@ -15,8 +15,8 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     if !state.users_loaded {
         state.refresh_users();
     }
-    let users_loading = state.task_running(state.users_task);
-    let members_loading = state.task_running(state.group_members_task);
+    let users_loading = state.task_running(state.task_ui.users_task);
+    let members_loading = state.task_running(state.task_ui.group_members_task);
     page_scaffold(
         ui,
         "用户账户",
@@ -172,7 +172,6 @@ fn toggle_user(state: &mut AppState) {
         "禁用后该账户将无法登录本机。",
         PendingAction::ToggleUserDisabled {
             name: u.name,
-            flags: u.flags,
             disable,
         },
     );

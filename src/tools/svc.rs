@@ -3,6 +3,24 @@
 use crate::platform::windows::ffi;
 use crate::util::*;
 
+struct ScmGuard(ffi::SC_HANDLE);
+impl Drop for ScmGuard {
+    fn drop(&mut self) {
+        unsafe {
+            ffi::CloseServiceHandle(self.0);
+        }
+    }
+}
+
+struct ServiceGuard(ffi::SC_HANDLE);
+impl Drop for ServiceGuard {
+    fn drop(&mut self) {
+        unsafe {
+            ffi::CloseServiceHandle(self.0);
+        }
+    }
+}
+
 pub struct SvcRow {
     pub name: String,
     pub display: String,
@@ -100,6 +118,7 @@ fn query_status(svc: ffi::SC_HANDLE) -> Result<ffi::SERVICE_STATUS_PROCESS, Stri
 /// 枚举服务 (0x13F = Win32 | 交互 | 驱动)
 pub fn collect_services(filter: Option<&str>) -> Result<Vec<SvcRow>, String> {
     let scm = open_scm()?;
+    let _scm_guard = ScmGuard(scm);
     let service_type: ffi::DWORD = 0x13F;
     let mut rows: Vec<SvcRow> = Vec::new();
     let mut resume: ffi::DWORD = 0;
@@ -125,7 +144,6 @@ pub fn collect_services(filter: Option<&str>) -> Result<Vec<SvcRow>, String> {
             if needed == 0
                 || (code != ffi::ERROR_MORE_DATA && code != ffi::ERROR_INSUFFICIENT_BUFFER)
             {
-                unsafe { ffi::CloseServiceHandle(scm) };
                 return Err(format!("枚举服务失败: {}", os_error(code)));
             }
         }
@@ -147,7 +165,6 @@ pub fn collect_services(filter: Option<&str>) -> Result<Vec<SvcRow>, String> {
         if ok == 0 && returned == 0 {
             let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
             if code != ffi::ERROR_MORE_DATA {
-                unsafe { ffi::CloseServiceHandle(scm) };
                 return Err(format!("枚举服务失败: {}", os_error(code)));
             }
         }
@@ -177,7 +194,6 @@ pub fn collect_services(filter: Option<&str>) -> Result<Vec<SvcRow>, String> {
             break;
         }
     }
-    unsafe { ffi::CloseServiceHandle(scm) };
     rows.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(rows)
 }
@@ -185,12 +201,10 @@ pub fn collect_services(filter: Option<&str>) -> Result<Vec<SvcRow>, String> {
 /// 查询单个服务详情
 pub fn query(name: &str) -> Result<Vec<(String, String)>, String> {
     let scm = open_scm()?;
+    let _scm_guard = ScmGuard(scm);
     let svc = open_service(scm, name, ffi::SERVICE_QUERY_STATUS)?;
+    let _svc_guard = ServiceGuard(svc);
     let ssp = query_status(svc)?;
-    unsafe {
-        ffi::CloseServiceHandle(svc);
-        ffi::CloseServiceHandle(scm);
-    }
     let mut out = vec![
         (
             "状态".to_string(),
@@ -208,16 +222,14 @@ pub fn query(name: &str) -> Result<Vec<(String, String)>, String> {
 /// 启动服务，返回提示消息
 pub fn start(name: &str) -> Result<String, String> {
     let scm = open_scm()?;
+    let _scm_guard = ScmGuard(scm);
     let svc = open_service(scm, name, ffi::SERVICE_START | ffi::SERVICE_QUERY_STATUS)?;
+    let _svc_guard = ServiceGuard(svc);
     let ok = unsafe { ffi::StartServiceW(svc, 0, std::ptr::null()) };
     let msg;
     if ok == 0 {
         let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
         if code != ffi::ERROR_SERVICE_ALREADY_RUNNING {
-            unsafe {
-                ffi::CloseServiceHandle(svc);
-                ffi::CloseServiceHandle(scm);
-            }
             return Err(format!("启动服务 “{name}” 失败: {}", os_error(code)));
         }
         msg = format!("服务 “{name}” 已在运行");
@@ -228,25 +240,19 @@ pub fn start(name: &str) -> Result<String, String> {
             state_name(ssp.dwCurrentState)
         );
     }
-    unsafe {
-        ffi::CloseServiceHandle(svc);
-        ffi::CloseServiceHandle(scm);
-    }
     Ok(msg)
 }
 
 /// 停止服务，返回提示消息
 pub fn stop(name: &str) -> Result<String, String> {
     let scm = open_scm()?;
+    let _scm_guard = ScmGuard(scm);
     let svc = open_service(scm, name, ffi::SERVICE_STOP | ffi::SERVICE_QUERY_STATUS)?;
+    let _svc_guard = ServiceGuard(svc);
     let mut status: ffi::SERVICE_STATUS = Default::default();
     let ok = unsafe { ffi::ControlService(svc, ffi::SERVICE_CONTROL_STOP, &mut status) };
     if ok == 0 {
         let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
-        unsafe {
-            ffi::CloseServiceHandle(svc);
-            ffi::CloseServiceHandle(scm);
-        }
         if code == ffi::ERROR_SERVICE_NOT_ACTIVE {
             return Ok(format!("服务 “{name}” 未在运行"));
         }
@@ -256,10 +262,6 @@ pub fn stop(name: &str) -> Result<String, String> {
         "已请求停止服务 “{name}” (当前: {})",
         state_name(status.dwCurrentState)
     );
-    unsafe {
-        ffi::CloseServiceHandle(svc);
-        ffi::CloseServiceHandle(scm);
-    }
     Ok(msg)
 }
 
@@ -426,7 +428,7 @@ pub fn autostart_rows() -> Result<Vec<AutoRow>, String> {
         if st as u32 == ffi::ERROR_NO_MORE_ITEMS || st != 0 {
             break;
         }
-        let name = crate::util::wbuf(&name_buf[..name_len as usize + 1]);
+        let name = crate::util::wbuf(&name_buf[..name_len as usize]);
         if let Some(start) = read_dword(key, &name, "Start") {
             let interesting = matches!(
                 start,
@@ -458,7 +460,9 @@ pub fn autostart_rows() -> Result<Vec<AutoRow>, String> {
 /// 设置服务启动类型: true = 自动 (保留 DelayedAutostart 注册表位), false = 禁用
 pub fn set_start_type(name: &str, auto: bool) -> Result<(), String> {
     let scm = open_scm()?;
+    let _scm_guard = ScmGuard(scm);
     let svc = open_service(scm, name, ffi::SERVICE_CHANGE_CONFIG)?;
+    let _svc_guard = ServiceGuard(svc);
     let st = unsafe {
         ffi::ChangeServiceConfigW(
             svc,
@@ -478,11 +482,8 @@ pub fn set_start_type(name: &str, auto: bool) -> Result<(), String> {
             std::ptr::null(),
         )
     };
-    unsafe {
-        ffi::CloseServiceHandle(svc);
-        ffi::CloseServiceHandle(scm);
-    }
     if st == 0 {
+        // 在 guard 关闭句柄前格式化错误，避免 CloseServiceHandle 覆盖错误码。
         return Err(format!("设置启动类型失败: {}", last_error()));
     }
     Ok(())

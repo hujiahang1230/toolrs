@@ -19,12 +19,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         "处理器、内存、主板/BIOS、显卡、逻辑驱动器、显示器与电池的真实读取结果；不可获取项会如实标注，不虚构数值。",
         |ui| {
             ui.horizontal(|ui| {
-                let running = state.task_running(state.hardware_task);
+                let running = state.task_running(state.task_ui.hardware_task);
                 if ui.add_enabled(!running, egui::Button::new("开始采集")).clicked() {
                     state.start_hardware();
                 }
                 if running && ui.button("取消").clicked() {
-                    state.cancel_task(state.hardware_task);
+                    state.cancel_task(state.task_ui.hardware_task);
                 }
                 search_box(ui, &mut state.hardware_filter, "筛选分组/项目/值");
                 if let Some(rec) = state.tasks.snapshot().iter().find(|r| r.kind == TaskKind::Hardware && r.is_running()) {

@@ -168,7 +168,7 @@ fn show_capture_card(
             );
         });
         ui.add_space(4.0);
-        let running = state.task_running(state.shot_task);
+        let running = state.task_running(state.task_ui.shot_task);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(!running, egui::Button::new("⛶ 全屏"))
@@ -189,7 +189,7 @@ fn show_capture_card(
                 state.start_shot(ShotKind::Region);
             }
             if running && ui.button("取消捕获").clicked() {
-                state.cancel_task(state.shot_task);
+                state.cancel_task(state.task_ui.shot_task);
             }
         });
         ui.add_space(4.0);

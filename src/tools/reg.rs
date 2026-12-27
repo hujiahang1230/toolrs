@@ -236,7 +236,7 @@ pub fn browse(path: &str) -> Result<RegView, String> {
         if st != 0 {
             break;
         }
-        subkeys.push(wbuf(&name_buf[..name_len as usize + 1]));
+        subkeys.push(wbuf(&name_buf[..name_len as usize]));
         index += 1;
     }
     subkeys.sort();
@@ -265,7 +265,7 @@ pub fn browse(path: &str) -> Result<RegView, String> {
         if st != 0 {
             break;
         }
-        let name = wbuf(&name_buf[..name_len as usize + 1]);
+        let name = wbuf(&name_buf[..name_len as usize]);
         let display = if name.is_empty() {
             "(默认)".to_string()
         } else {

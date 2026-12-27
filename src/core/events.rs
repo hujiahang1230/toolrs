@@ -9,6 +9,7 @@ use std::path::PathBuf;
 pub enum TaskKind {
     Ping,
     Port,
+    Dns,
     FindBig,
     FindName,
     DiskUsage,
@@ -29,6 +30,7 @@ impl TaskKind {
         match self {
             TaskKind::Ping => "Ping 测试",
             TaskKind::Port => "端口探测",
+            TaskKind::Dns => "DNS 查询",
             TaskKind::FindBig => "搜索大文件",
             TaskKind::FindName => "文件名搜索",
             TaskKind::DiskUsage => "磁盘占用分析",
@@ -66,11 +68,13 @@ impl TaskKind {
 pub enum Outcome {
     Ping(Result<Vec<String>, String>, bool), // (结果行, 是否取消)
     Port(Result<Vec<String>, String>, bool),
+    Dns(Result<Vec<(String, String, String)>, String>),
     FindBig(Result<find::FindOut, String>),
     FindName(Result<find::FindOut, String>),
     Du(Result<du::Analysis, String>),
     Dup(Result<dup::DupOut, String>),
-    PerfTop(Vec<perf::TopRow>),
+    /// 进程 CPU 采样；bool 表示是否被用户/页面离开取消。
+    PerfTop(Vec<perf::TopRow>, bool),
     Shot(Result<shot::Shot, String>),
     Diagnostics(Vec<DiagnosticItem>),
     Hardware(Vec<HardwareRow>),
@@ -78,8 +82,13 @@ pub enum Outcome {
     FileOp(Result<String, String>),
     /// 文件管理器递归搜索完成（根目录, 结果, 是否截断）
     FmSearch(Result<(PathBuf, Vec<filemgr::Entry>, bool), String>),
-    /// 文件管理器异步 SHA-256 完成（文件路径, 十六进制摘要）
-    FileHash(PathBuf, Result<String, String>),
+    /// 异步 SHA-256 完成；完成上下文随结果携带，避免两个入口共用 UI 状态。
+    FileHash {
+        path: PathBuf,
+        result: Result<String, String>,
+        copy_to_clipboard: bool,
+        named_result: bool,
+    },
     /// 本地用户和本地组枚举完成。
     Users(Result<(Vec<users::UserRow>, Vec<users::GroupRow>), String>),
     /// 指定本地组的成员查询完成（组名, 成员账户）。

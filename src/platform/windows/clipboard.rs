@@ -57,6 +57,7 @@ extern "system" fn watcher_proc(hwnd: isize, msg: u32, wparam: usize, lparam: is
 /// 剪贴板监听器句柄：drop 前应显式 `stop()`（App::on_exit 调用）
 pub struct ClipboardWatcher {
     enabled: Arc<AtomicBool>,
+    stop_requested: Arc<AtomicBool>,
     hwnd: Arc<Mutex<isize>>,
     handle: Option<JoinHandle<()>>,
 }
@@ -65,8 +66,10 @@ impl ClipboardWatcher {
     /// 启动监听线程，事件经 tx 送达。创建窗口失败时 handle 线程直接退出（事件通道关闭）。
     pub fn start(tx: Sender<ClipboardEvent>, initially_enabled: bool) -> Self {
         let enabled = Arc::new(AtomicBool::new(initially_enabled));
+        let stop_requested = Arc::new(AtomicBool::new(false));
         let hwnd_slot: Arc<Mutex<isize>> = Arc::new(Mutex::new(0));
         let enabled_thread = enabled.clone();
+        let stop_thread = stop_requested.clone();
         let hwnd_thread = hwnd_slot.clone();
         let handle = std::thread::spawn(move || {
             let state = Box::new(WatcherState {
@@ -105,6 +108,11 @@ impl ClipboardWatcher {
                     *g = hwnd;
                 }
                 ffi::AddClipboardFormatListener(hwnd);
+                // stop() 可能在 HWND 发布前执行；此时它看不到 HWND 并直接 join，
+                // 线程侧必须二次检查停止标志，否则就会永久卡在消息循环。
+                if stop_thread.load(Ordering::SeqCst) {
+                    ffi::PostMessageW(hwnd, ffi::WM_CLOSE, 0, 0);
+                }
                 let mut msg: ffi::MSG = std::mem::zeroed();
                 while ffi::GetMessageW(&mut msg, 0, 0, 0) > 0 {
                     ffi::TranslateMessage(&msg);
@@ -116,6 +124,7 @@ impl ClipboardWatcher {
         });
         Self {
             enabled,
+            stop_requested,
             hwnd: hwnd_slot,
             handle: Some(handle),
         }
@@ -131,6 +140,7 @@ impl ClipboardWatcher {
 
     /// 停止监听线程（向隐藏窗口投递 WM_CLOSE 后等待退出）
     pub fn stop(&mut self) {
+        self.stop_requested.store(true, Ordering::SeqCst);
         let hwnd = self.hwnd.lock().map(|g| *g).unwrap_or(0);
         if hwnd != 0 {
             unsafe {
@@ -149,10 +159,30 @@ impl Drop for ClipboardWatcher {
     }
 }
 
+struct ClipboardGuard;
+impl Drop for ClipboardGuard {
+    fn drop(&mut self) {
+        unsafe {
+            ffi::CloseClipboard();
+        }
+    }
+}
+
+struct GlobalMemGuard(Option<ffi::HANDLE>);
+impl Drop for GlobalMemGuard {
+    fn drop(&mut self) {
+        if let Some(mem) = self.0.take() {
+            unsafe {
+                ffi::GlobalFree(mem);
+            }
+        }
+    }
+}
+
 /// 写文本到剪贴板（CF_UNICODETEXT；覆盖旧内容）。
-/// 自旧 `gui::ctl::clipboard_set_text` 迁移：写入前标记 own-write，防自身历史循环。
+/// 只有 SetClipboardData 成功后才登记 own-write；所有失败路径都由 guard 释放
+/// clipboard/HGLOBAL，并且不会留下需要回滚的自我写入计数。
 pub fn set_text(text: &str) -> Result<(), String> {
-    crate::tools::cliphist::mark_own_write();
     let w = wide(text);
     unsafe {
         if ffi::OpenClipboard(0) == 0 {
@@ -161,27 +191,34 @@ pub fn set_text(text: &str) -> Result<(), String> {
                 crate::util::last_error()
             ));
         }
-        let _ = ffi::EmptyClipboard();
+        let _clipboard = ClipboardGuard;
+        if ffi::EmptyClipboard() == 0 {
+            return Err(format!(
+                "EmptyClipboard 失败 ({})",
+                crate::util::last_error()
+            ));
+        }
         let bytes = w.len() * 2; // 含结尾 NUL（wide() 自带）
         let mem = ffi::GlobalAlloc(ffi::GMEM_MOVEABLE, bytes);
         if mem == 0 {
-            let e = crate::util::last_error();
-            ffi::CloseClipboard();
-            return Err(format!("GlobalAlloc 失败 ({e})"));
+            return Err(format!("GlobalAlloc 失败 ({})", crate::util::last_error()));
         }
+        let mut mem_guard = GlobalMemGuard(Some(mem));
         let p = ffi::GlobalLock(mem);
         if p.is_null() {
-            ffi::CloseClipboard();
-            return Err("GlobalLock 失败".into());
+            return Err(format!("GlobalLock 失败 ({})", crate::util::last_error()));
         }
         std::ptr::copy_nonoverlapping(w.as_ptr(), p as *mut u16, w.len());
         ffi::GlobalUnlock(mem);
         if ffi::SetClipboardData(ffi::CF_UNICODETEXT, mem) == 0 {
-            let e = crate::util::last_error();
-            ffi::CloseClipboard();
-            return Err(format!("SetClipboardData 失败 ({e})"));
+            return Err(format!(
+                "SetClipboardData 失败 ({})",
+                crate::util::last_error()
+            ));
         }
-        ffi::CloseClipboard();
+        // 系统已接管 mem，guard 不再释放；在 UI 处理更新事件前登记标记。
+        mem_guard.0 = None;
+        crate::tools::cliphist::mark_own_write();
         Ok(())
     }
 }

@@ -143,7 +143,8 @@ pub fn read_hosts() -> Result<String, String> {
 /// 写入系统 hosts + 刷新 DNS 解析缓存 (需管理员)
 pub fn save_hosts(text: &str) -> Result<(), String> {
     let p = hosts_path();
-    std::fs::write(&p, text).map_err(|e| format!("写入 {} 失败: {e}", p.display()))?;
+    crate::core::atomic_write::write(&p, text.as_bytes())
+        .map_err(|e| format!("写入 {} 失败: {e}", p.display()))?;
     unsafe { ffi::DnsFlushResolverCache() };
     crate::tools::log::info("Hosts 规则已保存, DNS 缓存已刷新");
     Ok(())

@@ -1,8 +1,7 @@
 //! dns — DNS 记录查询 (DnsQuery_W)
 
 use crate::platform::windows::ffi;
-use crate::util::ipv6_string;
-use std::ffi::CStr;
+use crate::util::{ipv6_string, wstr};
 
 /// 可查询的记录类型
 pub const TYPES: [(&str, u16); 5] = [
@@ -12,13 +11,6 @@ pub const TYPES: [(&str, u16); 5] = [
     ("MX", ffi::DNS_TYPE_MX),
     ("TXT", ffi::DNS_TYPE_TXT),
 ];
-
-fn a2s(p: *const i8) -> String {
-    if p.is_null() {
-        return String::new();
-    }
-    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
-}
 
 fn dns_err(st: u32) -> String {
     let hint = match st {
@@ -55,6 +47,10 @@ pub fn query(name: &str, ty: u16) -> Result<Vec<(String, String, String)>, Strin
         )
     };
     if st != 0 {
+        // API 通常在错误时不返回链表，但防御性释放非空结果，避免异常响应泄漏。
+        if !results.is_null() {
+            unsafe { ffi::DnsRecordListFree(results, ffi::DNS_FREE_RECORD_LIST) };
+        }
         return Err(dns_err(st));
     }
     if results.is_null() {
@@ -80,7 +76,7 @@ pub fn query(name: &str, ty: u16) -> Result<Vec<(String, String, String)>, Strin
                     let bytes = rec.Data.aaaa;
                     Some(ipv6_string(&bytes))
                 }
-                ffi::DNS_TYPE_CNAME => Some(a2s(rec.Data.host)),
+                ffi::DNS_TYPE_CNAME => Some(wstr(rec.Data.host)),
                 ffi::DNS_TYPE_TXT => {
                     let txt = rec.Data.txt;
                     if txt.dwStringCount == 0 || txt.pStringArray.is_null() {
@@ -89,14 +85,14 @@ pub fn query(name: &str, ty: u16) -> Result<Vec<(String, String, String)>, Strin
                         let mut parts = Vec::new();
                         for i in 0..txt.dwStringCount.min(64) {
                             let sp = *txt.pStringArray.add(i as usize);
-                            parts.push(a2s(sp));
+                            parts.push(wstr(sp));
                         }
                         Some(parts.join(" "))
                     }
                 }
                 ffi::DNS_TYPE_MX => {
                     let mx = rec.Data.mx;
-                    Some(format!("{} {}", mx.wPreference, a2s(mx.pNameExchange)))
+                    Some(format!("{} {}", mx.wPreference, wstr(mx.pNameExchange)))
                 }
                 _ => None,
             }

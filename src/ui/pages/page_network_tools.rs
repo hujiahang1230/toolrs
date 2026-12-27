@@ -20,7 +20,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 ui.strong("Ping 目标（IPv4）");
                 ui.horizontal(|ui| {
                     ui.add(TextEdit::singleline(&mut state.ping_host).desired_width(260.0));
-                    let running = state.task_running(state.ping_task);
+                    let running = state.task_running(state.task_ui.ping_task);
                     if ui
                         .add_enabled(!running, egui::Button::new("开始 Ping"))
                         .clicked()
@@ -28,7 +28,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         state.start_ping();
                     }
                     if running && ui.button("取消").clicked() {
-                        state.cancel_task(state.ping_task);
+                        state.cancel_task(state.task_ui.ping_task);
                     }
                 });
                 ui.add(

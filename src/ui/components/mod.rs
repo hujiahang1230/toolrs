@@ -6,6 +6,7 @@ pub mod command_palette;
 pub mod confirm_dialog;
 pub mod data_table;
 pub mod empty_state;
+pub mod exit_dialog;
 pub mod input_dialog;
 pub mod metric_card;
 pub mod page_scaffold;

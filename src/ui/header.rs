@@ -3,11 +3,11 @@
 use crate::app_state::{AppState, PendingAction};
 use crate::core::events::{OperationRequest, OperationRisk};
 use crate::core::settings::ThemeMode;
-use eframe::egui::{ComboBox, RichText, Ui};
+use eframe::egui::{self, ComboBox, RichText, Ui};
 
 pub fn show_header(ui: &mut Ui, state: &mut AppState) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(state.current_page.label()).strong().size(18.0));
+        ui.label(RichText::new(state.navigation.current_page.label()).strong().size(18.0));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if state.is_elevated() {
                 ui.label(RichText::new("管理员权限").strong());
@@ -29,16 +29,30 @@ pub fn show_header(ui: &mut Ui, state: &mut AppState) {
                 .selected_text(sel)
                 .width(110.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut state.prefs.theme, ThemeMode::Light, "浅色");
-                    ui.selectable_value(&mut state.prefs.theme, ThemeMode::Dark, "深色");
-                    ui.selectable_value(&mut state.prefs.theme, ThemeMode::System, "跟随系统");
+                    let light_changed = ui.selectable_value(
+                        &mut state.prefs.theme,
+                        ThemeMode::Light,
+                        "浅色",
+                    );
+                    let dark_changed = ui.selectable_value(
+                        &mut state.prefs.theme,
+                        ThemeMode::Dark,
+                        "深色",
+                    );
+                    let system_changed = ui.selectable_value(
+                        &mut state.prefs.theme,
+                        ThemeMode::System,
+                        "跟随系统",
+                    );
+                    if light_changed || dark_changed || system_changed {
+                        state.prefs_dirty = true;
+                    }
                 });
             if ui.button(format!("任务 ({})", state.tasks.running_count())).clicked() {
-                state.show_task_center = !state.show_task_center;
+                state.task_ui.toggle_task_center();
             }
             if ui.button("全局搜索 (Ctrl+K)").clicked() {
-                state.show_command_palette = true;
-                state.command_focus_pending = true;
+                state.global_ui.open_command_palette();
             }
         });
     });

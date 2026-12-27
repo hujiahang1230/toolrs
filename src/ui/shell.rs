@@ -6,10 +6,10 @@ use crate::ui::theme::{Palette, FOOTER_H, HEADER_H, PAGE_MARGIN, SIDEBAR_W, SIDE
 use eframe::egui::{self, Frame, Margin, ScrollArea, Ui};
 
 pub fn show_shell(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
-    let prev_page = state.current_page;
+    let prev_page = state.navigation.current_page;
 
     // 左侧导航
-    let sidebar_w = if state.sidebar_collapsed {
+    let sidebar_w = if state.navigation.sidebar_collapsed {
         SIDEBAR_W_COLLAPSED
     } else {
         SIDEBAR_W
@@ -70,18 +70,19 @@ pub fn show_shell(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         });
 
     // 页面切换钩子
-    if prev_page != state.current_page {
-        state.reveal_nav_group(state.current_page);
-        state.record_recent(state.current_page);
+    if prev_page != state.navigation.current_page {
+        state.reveal_nav_group(state.navigation.current_page);
+        state.record_recent(state.navigation.current_page);
         if prev_page == PageId::Performance {
             state.perf_leave();
         }
-        if state.current_page == PageId::Clipboard {
+        if state.navigation.current_page == PageId::Clipboard {
             state.refresh_clipboard();
         }
     }
     // 剪贴板监听有效开关 = 偏好开关 && 当前在剪贴板页（离开本页停止监听）
-    let clip_on = state.prefs.clipboard_listening && state.current_page == PageId::Clipboard;
+    let clip_on =
+        state.prefs.clipboard_listening && state.navigation.current_page == PageId::Clipboard;
     if let Some(w) = &state.clipboard_watcher {
         if w.is_enabled() != clip_on {
             w.set_enabled(clip_on);
@@ -90,7 +91,7 @@ pub fn show_shell(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 }
 
 fn show_page(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
-    match state.current_page {
+    match state.navigation.current_page {
         PageId::Dashboard => pages::page_dashboard::show(ui, state, palette),
         PageId::System => pages::page_system::show(ui, state, palette),
         PageId::Hardware => pages::page_hardware::show(ui, state, palette),
