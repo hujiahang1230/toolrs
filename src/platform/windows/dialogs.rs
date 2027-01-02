@@ -139,6 +139,28 @@ pub fn open_hosts_in_notepad() {
     }
 }
 
+/// 打开 Windows 10/11 的 Wi-Fi 设置，用于添加新加密网络或管理KnownNetworks。
+/// 不在工具内保存密码，避免密码进入日志、剪贴板或配置 XML。
+pub fn open_wifi_settings() -> Result<(), String> {
+    let target = wide("ms-settings:network-wifi");
+    let verb = wide("open");
+    let result = unsafe {
+        ffi::ShellExecuteW(
+            0,
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            ffi::SW_SHOWNORMAL,
+        ) as usize
+    };
+    if result > 32 {
+        Ok(())
+    } else {
+        Err(format!("ShellExecuteW(ms-settings:network-wifi) 失败 (code={result})"))
+    }
+}
+
 /// 选择单个现有文件
 pub fn pick_open_file(title: &str, filter: &[(&str, &str)]) -> Option<String> {
     file_dialog(title, filter, None, false)

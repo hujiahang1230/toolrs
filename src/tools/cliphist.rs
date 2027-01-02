@@ -209,16 +209,32 @@ pub fn clear() {
     }
 }
 
-/// 隐私清理联动: 清历史 + 清空系统剪贴板 (清空失败也至少清历史)
-pub fn clear_and_empty() {
+/// 隐私清理联动: 清历史 + 清空系统剪贴板。
+/// 历史先清空是合理的降级行为，但任何系统剪贴板错误都必须返给调用方，
+/// 不能再记录“已清空”导致用户误以为敏感内容已删除。
+pub fn clear_and_empty() -> Result<(), String> {
     clear();
     unsafe {
-        if ffi::OpenClipboard(0) != 0 {
-            let _ = ffi::EmptyClipboard();
-            ffi::CloseClipboard();
+        if ffi::OpenClipboard(0) == 0 {
+            return Err(format!(
+                "剪贴板被其他程序占用 (历史已清): {}",
+                crate::util::last_error()
+            ));
+        }
+        let ok = ffi::EmptyClipboard() != 0;
+        let error = if ok {
+            String::new()
+        } else {
+            crate::util::last_error()
+        };
+        ffi::CloseClipboard();
+        if ok {
+            crate::tools::log::info("隐私清理: 剪贴板历史与剪贴板已清空");
+            Ok(())
+        } else {
+            Err(format!("清空剪贴板失败 (历史已清): {error}"))
         }
     }
-    crate::tools::log::info("隐私清理: 剪贴板历史与剪贴板已清空");
 }
 
 #[cfg(test)]

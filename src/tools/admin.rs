@@ -80,29 +80,24 @@ pub fn enable_shutdown_privilege() -> Result<(), String> {
 pub fn restart_elevated() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("获取程序路径失败: {e}"))?;
     let exe = exe.to_string_lossy().to_string();
-    // 当前工作目录 (提权后新进程默认 System32, 传参保持原 CWD)
+    // ShellExecuteW 的 lpDirectory 会设置子进程工作目录；不要再传入
+    // 自定义 --cwd 参数，避免入口没有解析该参数时静默丢失原工作目录。
     let cwd = std::env::current_dir()
         .ok()
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_default();
     let verb = wide("runas");
     let file = wide(&exe);
-    let params = if cwd.is_empty() {
-        wide("")
-    } else {
-        wide(&format!("--cwd \"{cwd}\""))
-    };
+    // 子进程用交接参数短暂重试单实例 mutex；旧进程在 ShellExecuteW
+    // 成功后退出，释放 mutex，避免新进程被误判为“另一个实例”。
+    let params = wide("--elevated-restart");
     let dir = wide(&cwd);
     unsafe {
         let ret = ffi::ShellExecuteW(
             0,
             verb.as_ptr(),
             file.as_ptr(),
-            if cwd.is_empty() {
-                std::ptr::null()
-            } else {
-                params.as_ptr()
-            },
+            params.as_ptr(),
             if cwd.is_empty() {
                 std::ptr::null()
             } else {

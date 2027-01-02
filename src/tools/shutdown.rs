@@ -25,6 +25,8 @@ pub struct Plan {
 
 /// 计算 ExitWindowsEx 标志 (纯函数, 单测):
 /// 默认 FORCEIFHUNG; force=true 时附加 EWX_FORCE。
+/// 注意：EWX_SHUTDOWN 是停到“可安全断电”状态，不等于 EWX_POWEROFF
+/// 的实际切断电源；界面和确认文案必须保留这一区别。
 pub fn exit_flags(mode: Mode, force: bool) -> u32 {
     let base = match mode {
         Mode::Shutdown => ffi::EWX_SHUTDOWN,

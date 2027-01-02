@@ -145,7 +145,12 @@ pub fn save_hosts(text: &str) -> Result<(), String> {
     let p = hosts_path();
     crate::core::atomic_write::write(&p, text.as_bytes())
         .map_err(|e| format!("写入 {} 失败: {e}", p.display()))?;
-    unsafe { ffi::DnsFlushResolverCache() };
+    if unsafe { ffi::DnsFlushResolverCache() } == 0 {
+        return Err(format!(
+            "hosts 文件已写入，但 DNS 缓存刷新失败: {}",
+            crate::util::last_error()
+        ));
+    }
     crate::tools::log::info("Hosts 规则已保存, DNS 缓存已刷新");
     Ok(())
 }

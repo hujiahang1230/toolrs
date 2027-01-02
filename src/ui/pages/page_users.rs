@@ -124,7 +124,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         &group_rows,
                         &mut gsel,
                     );
-                    state.group_selected = gsel;
+                    state.set_group_selected(gsel);
 
                     let member_rows: Vec<Vec<String>> = if state.members.is_empty() {
                         vec![vec!["（该组暂无成员或尚未查询）".to_string()]]
@@ -241,10 +241,16 @@ fn add_member(state: &mut AppState) {
 }
 
 fn remove_member(state: &mut AppState) {
-    let Some(group) = state.selected_group_name() else {
+    let Some(selected) = state.selected_group_name() else {
         state.notify_info("请先在左侧选中一个组");
         return;
     };
+    if state.members_group.is_empty()
+        || !state.members_group.eq_ignore_ascii_case(&selected)
+    {
+        state.notify_info("成员列表不属于当前组，请重新查询当前组的成员");
+        return;
+    }
     if state.members.is_empty() {
         state.notify_info("成员列表为空，请先查询成员");
         return;
@@ -259,6 +265,8 @@ fn remove_member(state: &mut AppState) {
     if !state.ensure_admin("移除组成员") {
         return;
     }
+    // 使用快照实际所属的组，而不是之后又变了的表格下标。
+    let group = state.members_group.clone();
     state.request_confirm(
         OperationRequest::new(
             "移除组成员",

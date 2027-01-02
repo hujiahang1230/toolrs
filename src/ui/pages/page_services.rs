@@ -35,7 +35,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 .collect();
 
             ui.horizontal(|ui| {
+                let previous_filter = state.svc_filter.clone();
                 search_box(ui, &mut state.svc_filter, "过滤服务名或显示名");
+                if state.svc_filter != previous_filter {
+                    state.svc_selected = None;
+                    state.svc_detail.clear();
+                }
                 if ui.button("刷新").with_mouse().clicked() {
                     state.refresh_services();
                 }

@@ -469,8 +469,14 @@ fn paint_overlay(hwnd: isize, st: &mut OverlayState) {
 
 extern "system" fn overlay_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize {
     if msg == ffi::WM_NCCREATE {
-        // CREATESTRUCTW.lpCreateParams 位于首字段
+        // CREATESTRUCTW.lpCreateParams 位于首字段；lparam 本身不是状态指针。
+        if lparam == 0 {
+            return unsafe { ffi::DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         let state = unsafe { *(lparam as *const *mut OverlayState) };
+        if state.is_null() {
+            return unsafe { ffi::DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         unsafe {
             ffi::SetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA, state as isize);
         }
@@ -596,9 +602,25 @@ pub fn capture_region_interactive(with_cursor: bool) -> Result<Shot, String> {
         ffi::SetForegroundWindow(hwnd);
 
         let mut msg: ffi::MSG = std::mem::zeroed();
-        while ffi::GetMessageW(&mut msg, 0, 0, 0) > 0 {
+        let mut message_error = None;
+        loop {
+            let ret = ffi::GetMessageW(&mut msg, 0, 0, 0);
+            if ret == 0 {
+                break;
+            }
+            if ret < 0 {
+                // GetMessageW 返回 -1 是消息循环错误，不能把它误报为用户取消。
+                message_error = Some(format!("获取截图覆盖窗口消息失败: {}", last_error()));
+                if ffi::IsWindow(hwnd) != 0 {
+                    ffi::DestroyWindow(hwnd);
+                }
+                break;
+            }
             ffi::TranslateMessage(&msg);
             ffi::DispatchMessageW(&msg);
+        }
+        if let Some(error) = message_error {
+            return Err(error);
         }
     }
 
@@ -678,8 +700,16 @@ pub fn shot_to_bmp(shot: &Shot) -> Vec<u8> {
 pub fn copy_to_clipboard(shot: &Shot) -> Result<(), String> {
     let w = shot.w as usize;
     let h = shot.h as usize;
-    let stride = w * 4;
-    let size = 40 + stride * h;
+    let stride = w.checked_mul(4).ok_or_else(|| "截图尺寸过大".to_string())?;
+    let image_size = stride
+        .checked_mul(h)
+        .ok_or_else(|| "截图尺寸过大".to_string())?;
+    if image_size > u32::MAX as usize {
+        return Err("截图尺寸超过 CF_DIB 支持范围".into());
+    }
+    let size = 40usize
+        .checked_add(image_size)
+        .ok_or_else(|| "截图尺寸过大".to_string())?;
 
     unsafe {
         let hmem = ffi::GlobalAlloc(ffi::GMEM_MOVEABLE, size);
@@ -701,7 +731,7 @@ pub fn copy_to_clipboard(shot: &Shot) -> Result<(), String> {
             biPlanes: 1,
             biBitCount: 32,
             biCompression: ffi::BI_RGB,
-            biSizeImage: stride as u32,
+            biSizeImage: image_size as u32,
             biXPelsPerMeter: 0,
             biYPelsPerMeter: 0,
             biClrUsed: 0,
@@ -728,14 +758,21 @@ pub fn copy_to_clipboard(shot: &Shot) -> Result<(), String> {
         ffi::GlobalUnlock(hmem);
 
         if ffi::OpenClipboard(0) == 0 {
+            let error = last_error();
             ffi::GlobalFree(hmem);
-            return Err(format!("打开剪贴板失败: {}", last_error()));
+            return Err(format!("打开剪贴板失败: {error}"));
         }
-        ffi::EmptyClipboard();
-        if ffi::SetClipboardData(ffi::CF_DIB, hmem) == 0 {
+        if ffi::EmptyClipboard() == 0 {
+            let error = last_error();
             ffi::CloseClipboard();
             ffi::GlobalFree(hmem);
-            return Err(format!("设置剪贴板数据失败: {}", last_error()));
+            return Err(format!("清空剪贴板失败: {error}"));
+        }
+        if ffi::SetClipboardData(ffi::CF_DIB, hmem) == 0 {
+            let error = last_error();
+            ffi::CloseClipboard();
+            ffi::GlobalFree(hmem);
+            return Err(format!("设置剪贴板数据失败: {error}"));
         }
         // 成功后系统接管 hmem, 不可再 Free
         ffi::CloseClipboard();

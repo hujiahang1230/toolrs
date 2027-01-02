@@ -37,7 +37,11 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             let total = state.processes.len();
 
             ui.horizontal(|ui| {
+                let previous_filter = state.proc_filter.clone();
                 search_box(ui, &mut state.proc_filter, "过滤名称或 PID");
+                if state.proc_filter != previous_filter {
+                    state.proc_selected = None;
+                }
                 ui.label(format!("共 {shown} 个进程（按内存排序，总数 {total}）"));
                 if ui.button("刷新").with_mouse().clicked() {
                     state.refresh_processes();

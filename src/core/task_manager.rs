@@ -148,6 +148,33 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
             Ok(_) => (TaskState::Succeeded, "完成".into()),
             Err(e) => (TaskState::Failed, e.clone()),
         },
+        Outcome::WifiScan(res) => match res {
+            Ok(crate::tools::wifi::WifiScanOutcome::Completed(_)) => {
+                (TaskState::Succeeded, "Wi-Fi 扫描完成".into())
+            }
+            Ok(crate::tools::wifi::WifiScanOutcome::Cancelled) => {
+                (TaskState::Cancelled, "Wi-Fi 扫描已取消".into())
+            }
+            Err(e) => (TaskState::Failed, e.clone()),
+        },
+        Outcome::WifiConnect(res) => match res {
+            Ok(crate::tools::wifi::WifiConnectOutcome::Connected(_)) => {
+                (TaskState::Succeeded, "Wi-Fi 已连接".into())
+            }
+            Ok(crate::tools::wifi::WifiConnectOutcome::Cancelled) => {
+                (TaskState::Cancelled, "已停止等待 Wi-Fi 连接结果".into())
+            }
+            Err(e) => (TaskState::Failed, e.clone()),
+        },
+        Outcome::WifiDisconnect(res) => match res {
+            Ok(crate::tools::wifi::WifiDisconnectOutcome::Disconnected(_)) => {
+                (TaskState::Succeeded, "Wi-Fi 已断开".into())
+            }
+            Ok(crate::tools::wifi::WifiDisconnectOutcome::Cancelled) => {
+                (TaskState::Cancelled, "已停止等待 Wi-Fi 断开结果".into())
+            }
+            Err(e) => (TaskState::Failed, e.clone()),
+        },
         Outcome::Dns(res) => match res {
             Ok(_) => (TaskState::Succeeded, "DNS 查询完成".into()),
             Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
@@ -188,7 +215,13 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
             Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
             Err(e) => (TaskState::Failed, e.clone()),
         },
-        Outcome::Diagnostics(_) => (TaskState::Succeeded, "诊断完成".into()),
+        Outcome::Diagnostics(_, cancelled) => {
+            if *cancelled {
+                (TaskState::Cancelled, "诊断已取消（部分结果）".into())
+            } else {
+                (TaskState::Succeeded, "诊断完成".into())
+            }
+        }
         Outcome::Hardware(_) => (TaskState::Succeeded, "采集完成".into()),
         Outcome::FileOp(res) => match res {
             Ok(m) => (TaskState::Succeeded, m.clone()),

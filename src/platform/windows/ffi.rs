@@ -1403,12 +1403,14 @@ pub struct ICMP_ECHO_REPLY {
     pub Options: IP_OPTION_INFORMATION,
 }
 
-/// DNS_TXT_DATA / DNS_MX_DATA: 仅按需读取, 不整体分配
+/// DNS_TXT_DATAW: `pStringArray` 是记录 Data 内的内联 `PWSTR[]`，
+/// 不是另一个指针。只声明 C 中的首个元素；读取多个元素时必须从
+/// `DNS_RECORDW` 原始存储取地址，不能把结构复制到局部变量后继续越界读取。
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct DNS_TXT_DATA {
     pub dwStringCount: DWORD,
-    pub pStringArray: *mut *mut WCHAR,
+    pub pStringArray: [*mut WCHAR; 1],
 }
 #[repr(C)]
 #[derive(Copy, Clone)]
@@ -1696,7 +1698,7 @@ extern "system" {
 
 #[link(name = "dnsapi")]
 extern "system" {
-    pub fn DnsFlushResolverCache();
+    pub fn DnsFlushResolverCache() -> BOOL;
 }
 
 #[link(name = "advapi32")]
@@ -2167,6 +2169,7 @@ extern "system" {
 
 // --- SetupAPI (v0.3 4.5 电池设备枚举; GUID 真值见 devguid.h) ---
 #[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GUID {
     pub Data1: u32,
     pub Data2: u16,

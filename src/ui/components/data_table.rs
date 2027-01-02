@@ -138,6 +138,10 @@ where
 
     let headers_vec: Vec<String> = headers.iter().map(|h| h.to_string()).collect();
     let selected_ref = selected;
+    // 刷新/过滤后行数可能变小；不能保留越界下标并把它作用到新行。
+    if row_count == 0 || matches!(*selected_ref, Some(i) if i >= row_count) {
+        *selected_ref = None;
+    }
     let cell_ref = &cell;
     builder
         .header(24.0, |mut row| {

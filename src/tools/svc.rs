@@ -272,6 +272,8 @@ pub fn stop(name: &str) -> Result<String, String> {
 pub struct AutoRow {
     pub name: String,
     pub display: String,
+    /// 原始 SCM Start 值，供启用时恢复，而不只保留显示文本。
+    pub start_type: u32,
     /// 启动类型文本: 引导/系统/自动/手动/已禁用
     pub start: String,
     /// 是否为延迟自动启动
@@ -444,6 +446,7 @@ pub fn autostart_rows() -> Result<Vec<AutoRow>, String> {
                 out.push(AutoRow {
                     name,
                     display,
+                    start_type: start,
                     start: start_name(start).to_string(),
                     delayed,
                     state,
@@ -457,8 +460,24 @@ pub fn autostart_rows() -> Result<Vec<AutoRow>, String> {
     Ok(out)
 }
 
-/// 设置服务启动类型: true = 自动 (保留 DelayedAutostart 注册表位), false = 禁用
-pub fn set_start_type(name: &str, auto: bool) -> Result<(), String> {
+/// 计算启动项切换后的 Start 值。引导/系统/自动/手动项优先恢复原类型；
+/// 只有确实未知的旧类型才回退为自动，避免把引导或系统服务静默改成 AUTO_START。
+pub fn start_type_for_toggle(previous: u32, enable: bool) -> u32 {
+    if !enable {
+        return ffi::SERVICE_DISABLED;
+    }
+    match previous {
+        ffi::SERVICE_BOOT_START
+        | ffi::SERVICE_SYSTEM_START
+        | ffi::SERVICE_AUTO_START
+        | ffi::SERVICE_DEMAND_START => previous,
+        _ => ffi::SERVICE_AUTO_START,
+    }
+}
+
+/// 设置服务启动类型；`previous_start` 必须来自枚举时的原始 Start 值。
+pub fn set_start_type(name: &str, auto: bool, previous_start: u32) -> Result<(), String> {
+    let start = start_type_for_toggle(previous_start, auto);
     let scm = open_scm()?;
     let _scm_guard = ScmGuard(scm);
     let svc = open_service(scm, name, ffi::SERVICE_CHANGE_CONFIG)?;
@@ -467,11 +486,7 @@ pub fn set_start_type(name: &str, auto: bool) -> Result<(), String> {
         ffi::ChangeServiceConfigW(
             svc,
             ffi::SERVICE_NO_CHANGE,
-            if auto {
-                ffi::SERVICE_AUTO_START
-            } else {
-                ffi::SERVICE_DISABLED
-            },
+            start,
             ffi::SERVICE_NO_CHANGE,
             std::ptr::null(),
             std::ptr::null(),
@@ -505,5 +520,22 @@ mod tests {
         );
         assert_eq!(display_or_name(None, "Dhcp"), "Dhcp");
         assert_eq!(display_or_name(Some("  ".into()), "Dhcp"), "Dhcp");
+    }
+
+    #[test]
+    fn toggle_preserves_known_start_type() {
+        for original in [
+            ffi::SERVICE_BOOT_START,
+            ffi::SERVICE_SYSTEM_START,
+            ffi::SERVICE_AUTO_START,
+            ffi::SERVICE_DEMAND_START,
+        ] {
+            assert_eq!(start_type_for_toggle(original, true), original);
+            assert_eq!(start_type_for_toggle(original, false), ffi::SERVICE_DISABLED);
+        }
+        assert_eq!(
+            start_type_for_toggle(ffi::SERVICE_DISABLED, true),
+            ffi::SERVICE_AUTO_START
+        );
     }
 }

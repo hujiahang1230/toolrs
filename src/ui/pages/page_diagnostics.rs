@@ -25,7 +25,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 if running && ui.button("取消").with_mouse().clicked() {
                     state.cancel_task(state.task_ui.diag_task);
                 }
-                if !state.diag_items.is_empty() && ui.button("导出 HTML 报告").with_mouse().clicked() {
+                if state.diag_loaded && ui.button("导出 HTML 报告").with_mouse().clicked() {
                     export_html_report(state);
                 }
             });
@@ -33,21 +33,42 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             ui.add_space(8.0);
 
             if state.diag_items.is_empty() {
+                let message = if state.diag_failed {
+                    state.diag_status.as_str()
+                } else if state.diag_cancelled {
+                    "诊断已取消，没有可显示的检查结果。"
+                } else {
+                    "尚未运行诊断 — 点击“开始诊断”（后台执行，可取消；离线时 DNS 项将显示未知且不扣分）。"
+                };
                 card(ui, palette, |ui| {
-                    empty_state(ui, "✚", "尚未运行诊断 — 点击“开始诊断”（后台执行，可取消；离线时 DNS 项将显示未知且不扣分）。");
+                    empty_state(ui, "✚", message);
                 });
                 return;
             }
 
-            let (score, lines) = crate::services::diagnostics_service::health_score(&state.diag_items);
-            card(ui, palette, |ui| {
-                ui.strong(format!("健康评分：{score} / 100"));
-                ui.add(egui::ProgressBar::new((score.max(0) as f32 / 100.0).clamp(0.0, 1.0)).show_percentage());
-                ui.add_space(4.0);
-                for line in &lines {
-                    ui.label(line);
-                }
-            });
+            if state.diag_loaded {
+                let (score, lines) =
+                    crate::services::diagnostics_service::health_score(&state.diag_items);
+                card(ui, palette, |ui| {
+                    ui.strong(format!("健康评分：{score} / 100"));
+                    ui.add(egui::ProgressBar::new((score.max(0) as f32 / 100.0).clamp(0.0, 1.0)).show_percentage());
+                    ui.add_space(4.0);
+                    for line in &lines {
+                        ui.label(line);
+                    }
+                });
+            } else if state.diag_failed {
+                card(ui, palette, |ui| {
+                    ui.strong("诊断内部错误");
+                    ui.label(&state.diag_status);
+                    ui.label("本次没有完整报告，请重试。");
+                });
+            } else {
+                card(ui, palette, |ui| {
+                    ui.strong("诊断已取消（部分结果）");
+                    ui.label("以下仅为已完成的检查项；不计算健康评分，也不导出完整报告。");
+                });
+            }
             ui.add_space(8.0);
 
             card(ui, palette, |ui| {
@@ -82,7 +103,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     &rows,
                     &mut sel,
                 );
-                if ui.button("导出明细表").with_mouse().clicked() {
+                if state.diag_loaded && ui.button("导出明细表").with_mouse().clicked() {
                     let export_rows = rows.clone();
                     state.export_table("导出诊断明细", "diagnostics.csv", &["类别", "项目", "级别", "结果", "检测依据", "建议"], &export_rows);
                 }
@@ -103,7 +124,7 @@ fn export_html_report(state: &mut AppState) {
     ) else {
         return;
     };
-    match std::fs::write(&path, html.as_bytes()) {
+    match state.write_export_bytes(&path, html.as_bytes()) {
         Ok(()) => state.notify_success(format!("已导出诊断报告：{path}")),
         Err(e) => state.notify_error(format!("导出失败：{e}")),
     }

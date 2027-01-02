@@ -56,21 +56,21 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     "sys_disks",
                     &[
                         "盘符",
-                        "卷标",
+                        "类型",
                         "文件系统",
+                        "卷标",
                         "总容量",
                         "可用",
-                        "可用率",
-                        "可用空间",
+                        "已用率",
                     ],
                     &[
                         ColSpec::Exact(64.0),
-                        ColSpec::Exact(180.0),
                         ColSpec::Exact(90.0),
-                        ColSpec::Exact(110.0),
-                        ColSpec::Exact(110.0),
+                        ColSpec::Exact(90.0),
+                        ColSpec::Exact(150.0),
+                        ColSpec::Exact(100.0),
+                        ColSpec::Exact(100.0),
                         ColSpec::Exact(80.0),
-                        ColSpec::Remainder(1.0),
                     ],
                     &rows,
                     &mut sel,
@@ -79,12 +79,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 if ui.button("导出磁盘表").with_mouse().clicked() {
                     let headers = [
                         "盘符",
-                        "卷标",
+                        "类型",
                         "文件系统",
+                        "卷标",
                         "总容量",
                         "可用",
-                        "可用率",
-                        "可用空间",
+                        "已用率",
                     ];
                     let rows = state.system.disk_rows.clone();
                     state.export_table("导出磁盘空间", "disks.csv", &headers, &rows);

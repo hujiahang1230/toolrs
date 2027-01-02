@@ -1,7 +1,7 @@
 # toolrs — Windows 图形界面工具集
 
 使用 **Rust + egui（eframe）** 编写的单文件 GUI 工具软件：绿色免安装、双击即用。
-界面由 egui 即时模式直接绘制（左侧分组导航 + 28 个页面），数据操作全部经手写 Win32 绑定
+界面由 egui 即时模式直接绘制（左侧分组导航 + 29 个页面），数据操作全部经手写 Win32 绑定
 （[`src/platform/windows/ffi.rs`](src/platform/windows/ffi.rs)，结构体布局带编译期断言校验）。
 
 [![CI](https://github.com/hujiahang1230/toolrs/actions/workflows/ci.yml/badge.svg)](https://github.com/hujiahang1230/toolrs/actions/workflows/ci.yml)
@@ -53,7 +53,7 @@
 
 主窗口初始尺寸 **1280×820**（可拖动缩放，最小 1000×680）；窗口由 winit 创建，逐监视器 DPI 感知
 （跨不同 DPI 显示器拖动自动适配比例，截图四模式为物理像素坐标）；外观由 egui 主题系统
-根据「设置」页偏好（浅色 / 深色 / 跟随系统）实时切换。共 **28 个页面**：
+根据「设置」页偏好（浅色 / 深色 / 跟随系统）实时切换。共 **29 个页面**：
 
 | 页面 | 功能 |
 |---|---|
@@ -65,6 +65,7 @@
 | **进程** | 全部进程列表（PID/父PID/线程/工作集，按内存排序），支持按名称或 PID 过滤；选中后结束进程（TerminateProcess，带确认框） |
 | **服务** | 系统服务列表（服务名/显示名/状态/类型），支持过滤；查询详情、启动、停止（SCM，与 services.msc 行为一致） |
 | **网络** | 网卡表（索引/类型/状态/MAC/MTU/IP）、TCP 连接表（协议/地址/状态/PID/进程名）、端口连通性探测（3 秒超时，逐地址显示耗时） |
+| **Wi-Fi** | 无线网卡与已保存配置列表、当前连接详情；按点击扫描可用网络，查看 SSID/信号/安全/认证/加密/配置状态，连接已有配置或临时发现开放网络，并可断开当前连接；扫描和读取当前连接可能触发精确位置权限提示，不保存新密码 |
 | **网络工具** | Ping（ICMP 回显 ×4，逐次延迟 + 丢包率 + 最短/平均/最长统计，IPv4）；DNS 查询（A / AAAA / CNAME / MX / TXT，`DnsQuery_W` 绕过缓存） |
 | **注册表** | 路径输入打开（支持 HKLM / HKCU / HKCR / HKU / HKCC），双击子键进入，支持上级与刷新；值数据按类型完整解析（SZ / DWORD / QWORD / MULTI_SZ / BINARY）；新建字符串值、新建 DWORD 值、删除值（输入对话框） |
 | **文件** | 文件管理器（驱动器/快速访问导航、面包屑与地址栏、当前目录过滤与递归搜索（后台任务）、多选与批量操作、四列排序、双击打开、右键复制/移动/重命名/计算 SHA-256/新建文件夹、删除进回收站或强确认彻底删除、属性查看，大目录复制经后台任务不冻结界面，长路径自动 verbatim 直达（std::fs/哈希/属性）、详情/大图标视图（真实大图标）、驱动器容量与选中项预览）；SHA-256 文件校验（选择文件即计算，纯 Rust 实现）；查看 hosts 文件（完整编辑在「Hosts 规则」页）；查看环境变量 |
@@ -90,7 +91,7 @@
 
 - **设计系统**：主题 Token（浅/深语义色 + 间距/圆角梯度，见 `docs/ui/design-system.md`）、
   MetricCard / StatusBadge / Loading·Error 状态视图等统一组件；Toast 与确认框颜色全部取自 Token，不再硬编码。
-- **全局搜索**：`Ctrl+K` 命令面板，按名称/分组/关键词搜索 28 页并跳转（Enter 跳首个匹配），可在面板内收藏。
+- **全局搜索**：`Ctrl+K` 命令面板，按名称/分组/关键词搜索 29 页并跳转（Enter 跳首个匹配），可在面板内收藏。
 - **收藏与最近使用**：左侧“快捷入口”默认收起，展开后可访问 ☆ 收藏与最近使用（上限 6），均持久化到当前偏好文件；设置页可管理收藏与清空最近使用。
 - **任务中心**：页脚任务按钮或标题栏「任务 (n)」打开，统一查看后台任务状态、阶段、进度、已用时间并可取消，下方回看最近通知。
 - **风险模型**：操作按 L0 只读 / L1 可恢复 / L2 破坏 / L3 系统关键分级；确认框展示等级徽标，L2/L3 强确认（危险色按钮）。
@@ -115,7 +116,7 @@
 ## 技术亮点
 
 - **egui 分层架构**：`core`（设置/任务/通知/事件）、`platform/windows`（FFI/对话框/剪贴板/提权）、
-  `services`（系统/进程/网络/存储门面 + 诊断服务）、`ui`（主题/组件/28 页）、`app_state` 状态机；
+  `services`（系统/进程/网络/存储门面 + 诊断服务）、`ui`（主题/组件/29 页）、`app_state` 状态机；
   数据层 `tools/*` 保持纯数据 API，与界面解耦。
 - **手写 Win32 绑定**：`NMHDR` / `LVITEMW` / `OPENFILENAMEW` 等结构体带 `const` 断言防止布局漂移；
   全部系统调用仍经这层绑定，不依赖 windows crate。
@@ -205,7 +206,7 @@ toolrs/
 └── src/
     ├── main.rs              # eframe 入口：panic→MessageBox、DPI 感知、NativeOptions
     ├── app.rs               # ToolApp：主题应用、事件轮询、shell 分发、退出确认
-    ├── app_state.rs         # 全局状态机：28 页状态、任务派发、确认/输入流、导出
+    ├── app_state.rs         # 全局状态机：29 页状态、任务派发、确认/输入流、导出
     ├── png.rs               # 纯 Rust PNG 编码器 (zlib + DEFLATE 定长 Huffman + LZ77)
     ├── util.rs              # 宽字符串/错误/时间/大小/IPv6 工具
     ├── core/                # 基础设施：error / events / settings / task_manager / notification / logging
@@ -214,7 +215,7 @@ toolrs/
     ├── ui/
     │   ├── theme/           # 浅/深 Palette 语义 Token + 间距/圆角/尺寸常量
     │   ├── components/      # card / metric_card / status_badge / state_views / data_table / task_center / command_palette / toast 等
-    │   ├── pages/           # 28 个页面
+    │   ├── pages/           # 29 个页面
     │   └── navigation.rs / header.rs / footer.rs / shell.rs
     └── tools/               # 数据层: collect/query/kill/set_value 等纯数据 API
         ├── sysinfo.rs  disk.rs   env.rs    whoami.rs  hosts.rs
@@ -311,7 +312,8 @@ cargo test --release --target .cargo/x86_64-pc-windows-gnu.json \
   偏好原子写往返与覆盖；集成门禁测试：README 功能表与页面数同步、
   分层约束（UI 不直连 tools〔基线白名单〕、tools 不依赖 egui）。
 
-本沙箱无法直接运行 Windows exe，测试以 `cargo check --tests` 交叉编译验证，运行结果以 CI 真机为准；
+本沙箱无法直接运行 Windows exe；完整 `cargo check --tests` 交叉编译需先恢复 crates.io 依赖，
+当前独立 harness 和文档/架构测试不能替代完整项目检查，运行结果以 CI 真机为准；
 PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/UI/噪声/重复/1920×1080
 桌面模拟，解压后像素与源数据逐字节一致）。
 
@@ -335,6 +337,7 @@ PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/
 - **egui 界面运行时行为**：窗口渲染、逐监视器 DPI、浅/深/跟随系统主题切换、侧栏收起与偏好恢复、
   退出确认流程 —— CI 只跑单元测试与构建（无 GUI 自动化交互），沙箱交叉构建的 exe 也不能在沙箱运行，
   均待 Windows 桌面实测。
+- **Wi-Fi / Native WLAN**：完整项目构建、使用真实 Windows standard library 的完整模块编译及真机扫描/连接/断开仍待执行；C SDK x64/x86 布局探针、Rust 主机断言和临时 shim 的真实 `wlan.rs` x64/x86 类型检查已通过，但不代表完整 ABI 或真机验收。
 - **NTSTATUS 错误码路径**：`ntdll!RtlNtStatusToDosError` 经 `GetProcAddress` 动态解析，
   单测只覆盖参数剥离逻辑，文本输出待 Windows 实测。
 - **沙箱桩导入库**：`libsynchronization.a` / 空 `libpthread.a` 仅用于沙箱交叉链接通过，
@@ -354,8 +357,8 @@ PNG 编码器另经 Python `zlib` 交叉验证（6 幅测试图：纯色/渐变/
 - **plan-2 增量交互**：Ctrl+K 命令面板的焦点/键盘行为、任务中心窗口、导航收藏星标、
   Dashboard 指标卡在不同 DPI/窄窗口下的布局 —— 未真机交互验证（纯逻辑部分：搜索匹配、key 往返、
   偏好归一化、风险映射、已用时长格式化已单测）。
-- **当前沙箱无本地 Rust 工具链**（网络受限）：本轮增量以 GitHub Actions Windows CI
-  （fmt 门禁 / clippy 报告 / 单元测试 / Release + PE 校验）为验证路径，本地交叉编译链为上一轮构建工具。
+- **沙箱依赖与完整构建**：临时 Rust/Zig 工具链可执行独立检查，但 crates.io 依赖尚未恢复；
+  完整 `cargo fmt/check/test` 和 Windows Release 验证仍需依赖恢复或 GitHub Actions Windows CI。
 
 - **plan-3 批次 A 新增项**：单实例互斥守卫（双开提示，`--allow-multi` 跳过）、任务 panic 兜底后的
   任务中心收敛表现、偏好原子写在强杀下的恢复 —— 待 Windows 真机验证

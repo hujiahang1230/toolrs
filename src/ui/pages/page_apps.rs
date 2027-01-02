@@ -35,7 +35,11 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 .collect();
 
             ui.horizontal(|ui| {
+                let previous_filter = state.apps_filter.clone();
                 search_box(ui, &mut state.apps_filter, "过滤名称或发布者");
+                if state.apps_filter != previous_filter {
+                    state.apps_selected = None;
+                }
                 if ui.button("刷新").with_mouse().clicked() {
                     state.refresh_apps();
                 }

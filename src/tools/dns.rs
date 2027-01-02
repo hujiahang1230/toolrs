@@ -78,14 +78,20 @@ pub fn query(name: &str, ty: u16) -> Result<Vec<(String, String, String)>, Strin
                 }
                 ffi::DNS_TYPE_CNAME => Some(wstr(rec.Data.host)),
                 ffi::DNS_TYPE_TXT => {
-                    let txt = rec.Data.txt;
-                    if txt.dwStringCount == 0 || txt.pStringArray.is_null() {
+                    // WinDNS.h 的 DNS_TXT_DATAW含有内联 PWSTR[]，并不是
+                    // `PWSTR *`。这里借用原记录中的字段，确保 add(i)访
+                    // 问的是记录数据里的后续指针，而不是字符串内容。
+                    let txt = &rec.Data.txt;
+                    if txt.dwStringCount == 0 {
                         Some(String::new())
                     } else {
                         let mut parts = Vec::new();
-                        for i in 0..txt.dwStringCount.min(64) {
-                            let sp = *txt.pStringArray.add(i as usize);
-                            parts.push(wstr(sp));
+                        let strings = txt.pStringArray.as_ptr();
+                        for i in 0..txt.dwStringCount.min(64) as usize {
+                            let sp = *strings.add(i);
+                            if !sp.is_null() {
+                                parts.push(wstr(sp));
+                            }
                         }
                         Some(parts.join(" "))
                     }

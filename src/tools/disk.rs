@@ -3,14 +3,30 @@
 use crate::platform::windows::ffi;
 use crate::util::*;
 
-/// 收集磁盘信息，每行: [盘符, 类型, 文件系统, 卷标, 总计/可用, 已用%]
+/// GetLogicalDriveStringsW 返回带多个 NUL 分隔项的字符串块，
+/// 不能用 wbuf（它会在第一个 NUL 处截断）。
+fn decode_drive_string_block(buf: &[u16], len: usize) -> String {
+    String::from_utf16_lossy(&buf[..len.min(buf.len())])
+}
+
+/// 收集磁盘信息，每行固定 7 列：
+/// [盘符, 类型, 文件系统, 卷标, 总容量, 可用容量, 已用%]。
+/// UI、诊断和导出共用这份 schema，避免列序/列数漂移。
 pub fn collect() -> Vec<Vec<String>> {
     let mut buf = vec![0u16; 512];
     let n = unsafe { ffi::GetLogicalDriveStringsW(buf.len() as u32, buf.as_mut_ptr()) };
     if n == 0 || n as usize >= buf.len() {
-        return vec![vec!["枚举驱动器失败".into()]];
+        return vec![vec![
+            "枚举驱动器失败".into(),
+            "-".into(),
+            "-".into(),
+            "-".into(),
+            "-".into(),
+            "-".into(),
+            "-".into(),
+        ]];
     }
-    let text = wbuf(&buf);
+    let text = decode_drive_string_block(&buf, n as usize);
     let mut rows = Vec::new();
     for root in text.split('\0').filter(|s| !s.is_empty()) {
         let root_w = wide(root);
@@ -27,6 +43,7 @@ pub fn collect() -> Vec<Vec<String>> {
             rows.push(vec![
                 root.to_string(),
                 type_str.into(),
+                "-".into(),
                 "-".into(),
                 "-".into(),
                 "-".into(),
@@ -75,9 +92,28 @@ pub fn collect() -> Vec<Vec<String>> {
             type_str.into(),
             fs,
             label,
-            format!("{total_s} / {free_s}"),
+            total_s,
+            free_s,
             pct,
         ]);
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_drive_string_block;
+
+    fn sample_drive_block() -> String {
+        ["C:\\", "D:\\", "E:\\"].join("\0") + "\0\0"
+    }
+
+    #[test]
+    fn decodes_all_logical_drive_strings() {
+        let text = sample_drive_block();
+        let buf: Vec<u16> = text.encode_utf16().collect();
+        let decoded = decode_drive_string_block(&buf, buf.len());
+        let roots: Vec<&str> = decoded.split('\0').filter(|s| !s.is_empty()).collect();
+        assert_eq!(roots, vec!["C:\\", "D:\\", "E:\\"]);
+    }
 }

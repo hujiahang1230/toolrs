@@ -22,10 +22,10 @@ pub fn show_input_dialog(ctx: &egui::Context, state: &mut InputDialogState) -> O
         .show(ctx, |ui| {
             ui.set_min_width(380.0);
             let mut first_focus = true;
-            for (name, value) in state.fields.iter_mut() {
+            for (index, (name, value)) in state.fields.iter_mut().enumerate() {
                 ui.label(name.as_str());
                 let mut edit = TextEdit::singleline(value).desired_width(360.0);
-                if state.mask_password {
+                if state.mask_fields.get(index).copied().unwrap_or(false) {
                     edit = edit.password(true);
                 }
                 let resp = ui.add(edit);

@@ -164,14 +164,14 @@ pub fn hardware_info() -> Vec<HardwareRow> {
 
     // —— 存储：逻辑驱动器真实数据；物理型号/SMART 未接入时明确标注 ——
     for r in crate::tools::disk::collect() {
-        if r.len() >= 6 {
+        if r.len() >= 7 {
             let avail = r[5] != "-";
             rows.push(row(
                 "逻辑驱动器",
                 r[0].clone(),
                 format!(
-                    "{} · 文件系统 {} · 卷标 {} · 总计/可用 {} · 已用 {}",
-                    r[1], r[2], r[3], r[4], r[5]
+                    "{} · 文件系统 {} · 卷标 {} · 总容量 {} · 可用 {} · 已用 {}",
+                    r[1], r[2], r[3], r[4], r[5], r[6]
                 ),
                 avail,
             ));
@@ -270,6 +270,9 @@ pub fn run_diagnostics(
     prefs.normalized();
     let mut items: Vec<DiagnosticItem> = Vec::new();
     let cancelled = || cancel.load(Ordering::SeqCst);
+    if cancelled() {
+        return items;
+    }
 
     // —— 系统 ——
     progress("检查系统…".into());
@@ -363,10 +366,13 @@ pub fn run_diagnostics(
     // —— 存储（剩余空间规则）——
     progress("检查存储空间…".into());
     for r in crate::tools::disk::collect() {
-        if r.len() < 6 || r[5] == "-" {
+        if cancelled() {
+            return items;
+        }
+        if r.len() < 7 || r[5] == "-" || r[6] == "-" {
             continue;
         }
-        let used_pct: f64 = r[5].trim_end_matches('%').parse().unwrap_or(0.0);
+        let used_pct: f64 = r[6].trim_end_matches('%').parse().unwrap_or(0.0);
         let free_pct = 100.0 - used_pct;
         let warn_pct = prefs.disk_low_warn_pct as f64;
         let crit_pct = (prefs.disk_low_warn_pct / 2).max(1) as f64;
@@ -387,7 +393,7 @@ pub fn run_diagnostics(
             "存储",
             format!("{} 可用空间", r[0]),
             level,
-            format!("剩余 {:.1}%（{}）", free_pct, r[4]),
+            format!("剩余 {:.1}%（可用 {} / 总容量 {}）", free_pct, r[5], r[4]),
             "GetDiskFreeSpaceExW 总计/可用",
             suggestion,
         ));
@@ -398,6 +404,9 @@ pub fn run_diagnostics(
 
     // —— 网络 ——
     progress("检查网络…".into());
+    if cancelled() {
+        return items;
+    }
     match crate::tools::net::collect_adapters() {
         Ok(adapters) => {
             let connected = adapters
@@ -432,6 +441,9 @@ pub fn run_diagnostics(
             "稍后重试。",
         )),
     }
+    if cancelled() {
+        return items;
+    }
     match crate::tools::dns::query("example.com", crate::platform::windows::ffi::DNS_TYPE_A) {
         Ok(records) if !records.is_empty() => items.push(item(
             "网络",
@@ -464,6 +476,9 @@ pub fn run_diagnostics(
 
     // —— 启动项 ——
     progress("检查启动项…".into());
+    if cancelled() {
+        return items;
+    }
     let startup_items = crate::tools::startup::collect();
     let enabled_count = startup_items
         .iter()
@@ -494,6 +509,9 @@ pub fn run_diagnostics(
 
     // —— 关键服务与安全 ——
     progress("检查关键服务…".into());
+    if cancelled() {
+        return items;
+    }
     match crate::tools::svc::collect_services(None) {
         Ok(services) => {
             for (svc_name, label) in [
@@ -539,9 +557,16 @@ pub fn run_diagnostics(
         )),
     }
 
+    if cancelled() {
+        return items;
+    }
+
     // —— 电池健康 ——
     #[cfg(windows)]
     {
+        if cancelled() {
+            return items;
+        }
         let mut collector = crate::tools::perf::Collector::new();
         let b = collector.battery();
         if b.present {
@@ -590,6 +615,10 @@ pub fn run_diagnostics(
         }
     }
 
+    if cancelled() {
+        return items;
+    }
+
     // —— 权限姿态 ——
     items.push(item(
         "安全",
@@ -604,6 +633,9 @@ pub fn run_diagnostics(
         "—",
     ));
 
+    if cancelled() {
+        return items;
+    }
     items
 }
 
@@ -692,6 +724,20 @@ pub fn export_report_html(items: &[DiagnosticItem]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pre_cancelled_run_returns_before_starting_checks() {
+        let cancel = AtomicBool::new(true);
+        let prefs = UserPreferences::default();
+        let mut progress_called = false;
+        let items = run_diagnostics(
+            &cancel,
+            &mut |_| progress_called = true,
+            &prefs,
+        );
+        assert!(items.is_empty());
+        assert!(!progress_called);
+    }
 
     #[test]
     fn score_rules() {

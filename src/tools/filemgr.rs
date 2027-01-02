@@ -358,7 +358,8 @@ pub fn drives() -> Vec<DriveInfo> {
         }
         let mut buf = vec![0u16; need as usize];
         let got = ffi::GetLogicalDriveStringsW(need, buf.as_mut_ptr());
-        if got == 0 {
+        if got == 0 || got as usize >= buf.len() {
+            // 第二次调用也可能因驱动器变化而需要更大缓冲；不能解析被截断的块。
             return Vec::new();
         }
         let mut out = Vec::new();
@@ -704,12 +705,54 @@ fn dir_size_depth(path: &Path, depth: usize) -> u64 {
         .sum()
 }
 
-fn entry_size(p: &Path) -> u64 {
-    if !is_symlink(p) && path_is_dir(p) {
-        dir_size(p)
-    } else {
-        path_metadata(p).map(|m| m.len()).unwrap_or(0)
+fn dir_size_cancelable(path: &Path, cancel: &AtomicBool, depth: usize) -> Option<u64> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
     }
+    if depth > MAX_DEPTH {
+        return Some(0);
+    }
+    let Ok(sm) = std::fs::symlink_metadata(vpath(path)) else {
+        return Some(0);
+    };
+    if sm.file_type().is_symlink() {
+        return Some(0);
+    }
+    if !sm.is_dir() {
+        return Some(sm.len());
+    }
+    let Ok(rd) = std::fs::read_dir(vpath(path)) else {
+        return Some(0);
+    };
+    let mut total = 0u64;
+    for item in rd {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let Ok(item) = item else { continue };
+        total = total.saturating_add(dir_size_cancelable(&item.path(), cancel, depth + 1)?);
+    }
+    Some(total)
+}
+
+fn entry_size_cancelable(p: &Path, cancel: &AtomicBool) -> Option<u64> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    if !is_symlink(p) && path_is_dir(p) {
+        dir_size_cancelable(p, cancel, 0)
+    } else {
+        Some(path_metadata(p).map(|m| m.len()).unwrap_or(0))
+    }
+}
+
+fn total_size_cancelable(paths: &[PathBuf], cancel: &AtomicBool) -> Result<u64, String> {
+    let mut total = 0u64;
+    for path in paths {
+        let size = entry_size_cancelable(path, cancel).ok_or_else(|| "已取消".to_string())?;
+        total = total.saturating_add(size);
+    }
+    Ok(total)
 }
 
 fn remove_recursive(p: &Path) -> Result<(), String> {
@@ -771,6 +814,59 @@ fn copy_recursive(
     }
 }
 
+fn absolute_lexical(p: &Path) -> PathBuf {
+    if p.is_absolute() {
+        resolve_dots(p.to_path_buf())
+    } else {
+        let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        resolve_dots(base.join(p))
+    }
+}
+
+fn path_compare_key(p: &Path) -> String {
+    let plain = display_path(p).to_string_lossy().replace('/', "\\");
+    plain.trim_end_matches('\\').to_lowercase()
+}
+
+fn canonical_compare_key(p: &Path) -> String {
+    // 目标目录通常已经存在；canonicalize 还能识别软链接/ junction 造成的
+    // “逻辑上在源目录外，实际在源目录内”的情况。失败时退回词法绝对路径。
+    match std::fs::canonicalize(vpath(p)) {
+        Ok(real) => path_compare_key(&real),
+        Err(_) => path_compare_key(&absolute_lexical(p)),
+    }
+}
+
+fn same_or_descendant(path: &Path, ancestor: &Path) -> bool {
+    let path = canonical_compare_key(path);
+    let ancestor = canonical_compare_key(ancestor);
+    if path == ancestor {
+        return true;
+    }
+    let prefix = if ancestor.ends_with('\\') {
+        ancestor
+    } else {
+        format!("{ancestor}\\")
+    };
+    path.starts_with(prefix.as_str())
+}
+
+fn validate_transfer_destination(srcs: &[PathBuf], dest_dir: &Path) -> Result<(), String> {
+    for src in srcs {
+        if !path_is_dir(src) {
+            continue;
+        }
+        if same_or_descendant(dest_dir, src) {
+            return Err(format!(
+                "目标目录不能位于源目录或源目录自身：源 “{}” → 目标 “{}”",
+                src.display(),
+                dest_dir.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// 复制（cut=false）或移动（cut=true）一批条目到目标目录。
 /// 同目录原地操作跳过；cut 且同卷走快速重命名；重名自动加 (2) 后缀。
 /// 返回实际处理的条目数。progress(done_bytes, total_bytes)。
@@ -781,7 +877,8 @@ pub fn copy_entries(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<usize, String> {
-    let total: u64 = srcs.iter().map(|p| entry_size(p)).sum();
+    validate_transfer_destination(srcs, dest_dir)?;
+    let total = total_size_cancelable(srcs, cancel)?;
     let mut done = 0u64;
     let mut count = 0usize;
     for src in srcs {
@@ -797,7 +894,7 @@ pub fn copy_entries(
         if cut && root_key(src) == root_key(dest_dir) {
             // 同卷移动：重命名即可（目标经 unique_dest 避冲突）
             let dest = unique_dest(dest_dir, &fname);
-            let sz = entry_size(src);
+            let sz = entry_size_cancelable(src, cancel).ok_or_else(|| "已取消".to_string())?;
             std::fs::rename(&vpath(src), &vpath(&dest))
                 .map_err(|e| io_err(&format!("移动失败 {}", src.display()), &e))?;
             done += sz;
@@ -824,14 +921,14 @@ pub fn delete_permanent(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<usize, String> {
-    let total: u64 = paths.iter().map(|p| entry_size(p)).sum();
+    let total = total_size_cancelable(paths, cancel)?;
     let mut done = 0u64;
     let mut count = 0usize;
     for p in paths {
         if cancel.load(Ordering::Relaxed) {
             return Err("已取消".into());
         }
-        let sz = entry_size(p);
+        let sz = entry_size_cancelable(p, cancel).ok_or_else(|| "已取消".to_string())?;
         remove_recursive(p)?;
         done += sz;
         progress(done, total);
@@ -868,6 +965,9 @@ pub fn search_recursive(
                 item.map_err(|e| io_err(&format!("枚举搜索目录失败 {}", dir.display()), &e))?;
             visited += 1;
             if visited % 512 == 0 {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("已取消".into());
+                }
                 progress(visited);
             }
             let path = item.path();
@@ -990,6 +1090,18 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_size_scan_is_reported_before_io() {
+        let root = tempdir("cancel-size");
+        std::fs::write(root.join("file.txt"), b"data").unwrap();
+        let cancel = AtomicBool::new(true);
+        assert_eq!(
+            total_size_cancelable(&[root.clone()], &cancel),
+            Err("已取消".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn ops_roundtrip_copy_cut_rename_delete() {
         let root = tempdir("ops");
         let src_dir = root.join("src");
@@ -1037,6 +1149,25 @@ mod tests {
         let n = delete_permanent(&[made], &cancel2, &mut |_, _| {}).unwrap();
         assert_eq!(n, 1);
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn transfer_rejects_destination_inside_source() {
+        let root = tempdir("transfer-boundary");
+        let src = root.join("source");
+        let nested = src.join("nested");
+        let sibling = root.join("sibling");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+
+        assert!(validate_transfer_destination(&[src.clone()], &nested).is_err());
+        assert!(validate_transfer_destination(&[src.clone()], &src).is_err());
+        assert!(validate_transfer_destination(&[src.clone()], &sibling).is_ok());
+
+        let cancel = AtomicBool::new(false);
+        assert!(copy_entries(&[src.clone()], &nested, false, &cancel, &mut |_, _| {}).is_err());
+        assert!(!nested.join("source").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 

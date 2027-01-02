@@ -6,8 +6,6 @@ use crate::ui::theme::{Palette, FOOTER_H, HEADER_H, PAGE_MARGIN, SIDEBAR_W, SIDE
 use eframe::egui::{self, Frame, Margin, ScrollArea, Stroke, Ui};
 
 pub fn show_shell(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
-    let prev_page = state.navigation.current_page;
-
     // 左侧导航
     let sidebar_w = if state.navigation.sidebar_collapsed {
         SIDEBAR_W_COLLAPSED
@@ -73,17 +71,6 @@ pub fn show_shell(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 });
         });
 
-    // 页面切换钩子
-    if prev_page != state.navigation.current_page {
-        state.reveal_nav_group(state.navigation.current_page);
-        state.record_recent(state.navigation.current_page);
-        if prev_page == PageId::Performance {
-            state.perf_leave();
-        }
-        if state.navigation.current_page == PageId::Clipboard {
-            state.refresh_clipboard();
-        }
-    }
     // 剪贴板监听有效开关 = 偏好开关 && 当前在剪贴板页（离开本页停止监听）
     let clip_on =
         state.prefs.clipboard_listening && state.navigation.current_page == PageId::Clipboard;
@@ -104,6 +91,7 @@ fn show_page(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         PageId::Processes => pages::page_processes::show(ui, state, palette),
         PageId::Services => pages::page_services::show(ui, state, palette),
         PageId::Network => pages::page_network::show(ui, state, palette),
+        PageId::Wifi => pages::page_wifi::show(ui, state, palette),
         PageId::NetworkTools => pages::page_network_tools::show(ui, state, palette),
         PageId::Registry => pages::page_registry::show(ui, state, palette),
         PageId::Screenshot => pages::page_screenshot::show(ui, state, palette),

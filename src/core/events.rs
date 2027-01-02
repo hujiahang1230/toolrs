@@ -1,7 +1,7 @@
 //! 任务与剪贴板事件（plan.md §9.2）：后台线程只经此通道向 UI 汇报，
 //! 不得直接访问任何 GUI 控件。`Outcome` 复用旧 `gui::task::Outcome` 的结果类型。
 
-use crate::tools::{du, dup, filemgr, find, perf, shot, users};
+use crate::tools::{du, dup, filemgr, find, perf, shot, users, wifi};
 use std::path::PathBuf;
 
 /// 任务种类（任务中心展示与并发限制使用）
@@ -9,6 +9,7 @@ use std::path::PathBuf;
 pub enum TaskKind {
     Ping,
     Port,
+    Wifi,
     Dns,
     FindBig,
     FindName,
@@ -30,6 +31,7 @@ impl TaskKind {
         match self {
             TaskKind::Ping => "Ping 测试",
             TaskKind::Port => "端口探测",
+            TaskKind::Wifi => "Wi-Fi 操作",
             TaskKind::Dns => "DNS 查询",
             TaskKind::FindBig => "搜索大文件",
             TaskKind::FindName => "文件名搜索",
@@ -68,6 +70,9 @@ impl TaskKind {
 pub enum Outcome {
     Ping(Result<Vec<String>, String>, bool), // (结果行, 是否取消)
     Port(Result<Vec<String>, String>, bool),
+    WifiScan(Result<wifi::WifiScanOutcome, String>),
+    WifiConnect(Result<wifi::WifiConnectOutcome, String>),
+    WifiDisconnect(Result<wifi::WifiDisconnectOutcome, String>),
     Dns(Result<Vec<(String, String, String)>, String>),
     FindBig(Result<find::FindOut, String>),
     FindName(Result<find::FindOut, String>),
@@ -76,7 +81,8 @@ pub enum Outcome {
     /// 进程 CPU 采样；bool 表示是否被用户/页面离开取消。
     PerfTop(Vec<perf::TopRow>, bool),
     Shot(Result<shot::Shot, String>),
-    Diagnostics(Vec<DiagnosticItem>),
+    /// 诊断结果及是否被取消；取消时只保留部分明细，不计算完整健康评分。
+    Diagnostics(Vec<DiagnosticItem>, bool),
     Hardware(Vec<HardwareRow>),
     /// 文件管理器复制/移动/彻底删除完成（Ok 含处理项数摘要）
     FileOp(Result<String, String>),

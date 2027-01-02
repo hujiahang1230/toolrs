@@ -1,7 +1,7 @@
 # ToolRS — Windows System Toolkit
 
 A portable, single-file Windows desktop toolkit written in **Rust + egui (eframe)**:
-28 built-in tools for inspecting and maintaining Windows 10/11 (x64). No installer,
+29 built-in tools for inspecting and maintaining Windows 10/11 (x64). No installer,
 no runtime dependencies — just `toolrs.exe`.
 
 > **Verification status**: compilation, unit tests and the release pipeline are verified
@@ -10,12 +10,17 @@ no runtime dependencies — just `toolrs.exe`.
 > Windows desktop yet. See the Chinese README's “未验证标注” section and
 > [`docs/audit/known-issues.md`](docs/audit/known-issues.md) for the honest list.
 > The full manual is in [`README.md`](README.md) (Chinese).
+>
+> Wi-Fi/Native WLAN additionally remains pending full-project compilation, complete Windows
+> standard-library module builds, and on-device scan/connect/disconnect validation. C SDK x64/x86 layout
+> probes, host Rust assertions, and real `wlan.rs` type-checks with temporary `std/alloc` shims for
+> x64/x86 have passed, but do not constitute full ABI or device validation.
 
-## Features (28 pages)
+## Features (29 pages)
 
 - **Overview / System** — dashboard, system info, hardware inventory, read-only diagnostics with a 0–100 health score and HTML report export.
 - **Performance & processes** — live CPU/memory/network/disk charts, process list with detail panel and confirm-guarded termination (with PID-reuse revalidation), services management via SCM.
-- **Network** — adapters, TCP connection table, port probe, ping and DNS lookup tools.
+- **Network & Wi-Fi** — adapters, TCP connection table, port probe, ping and DNS lookup tools; wireless interface/profile listing, current-connection details, on-demand scans, connecting to saved profiles or discovering open networks, and disconnecting (Windows may request precise-location permission).
 - **Files** — SHA-256 hashing, big-file / filename search, disk-usage analysis, duplicate finder (size → partial hash → full SHA-256, deletes go to the Recycle Bin), file-unlock via Restart Manager, batch rename with preview/conflict detection/two-phase rename/undo, and a screenshot editor (full screen / other active window / region / monitor, zoomable preview, crop, rotate/flip, rectangle/arrow/text annotations, undo, session history, quick PNG save, PNG/BMP export and annotated clipboard copy).
 - **System configuration** — registry browser/editor, startup-item manager (registry, folders, scheduled tasks, services, browser extensions), installed-program uninstall launcher, local users & groups, visual Hosts rules editor, privacy cleanup (10 categories), in-memory clipboard history, timed shutdown/reboot with countdown.
 - **Utilities & settings** — Windows error-code lookup, text tools (SHA-256/Base64/UUID/password generation), light/dark/system themes, persisted preferences.

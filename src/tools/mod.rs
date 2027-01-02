@@ -34,3 +34,4 @@ pub mod texttool; // 3.8 文本工具
 pub mod unlock; // v0.3 4.6 文件解锁 (Restart Manager)
 pub mod users;
 pub mod whoami;
+pub mod wifi; // Native Wi-Fi 网卡、扫描、配置与连接

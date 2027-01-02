@@ -101,7 +101,8 @@ fn collapse_links(files: Vec<DupFile>) -> (Vec<DupFile>, u64) {
 #[cfg(windows)]
 fn file_id_of(path: &str) -> Option<(u64, [u8; 16])> {
     use std::os::windows::ffi::OsStrExt;
-    let wide: Vec<u16> = std::ffi::OsStr::new(path)
+    let api_path = crate::tools::scan::api_path(path);
+    let wide: Vec<u16> = std::ffi::OsStr::new(&api_path)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();

@@ -46,6 +46,8 @@ pub enum Kind {
     },
     Svc {
         name: String,
+        /// 枚举时的原始 Start 值；禁用后也用于恢复引导/系统类型。
+        start_type: u32,
     },
     Ext,
 }
@@ -203,7 +205,10 @@ fn enum_run_key(hive: ffi::HKEY, sub: &str, location: &str, enabled: bool, out: 
 // ---------------------------------------------------------------------------
 
 fn enum_startup_folder(dir: &str, location: &str, out: &mut Vec<Item>) {
-    let pattern = wide(&format!("{}\\*", dir.trim_end_matches('\\')));
+    let pattern = wide(&crate::tools::scan::api_path(&format!(
+        "{}\\*",
+        dir.trim_end_matches('\\')
+    )));
     let mut data: ffi::WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
     let h = unsafe { ffi::FindFirstFileW(pattern.as_ptr(), &mut data) };
     if h == ffi::INVALID_HANDLE_VALUE {
@@ -326,7 +331,10 @@ pub fn collect() -> Vec<Item> {
                 ),
                 location: "服务".to_string(),
                 enabled: r.start != "已禁用",
-                kind: Kind::Svc { name: r.name },
+                kind: Kind::Svc {
+                    name: r.name,
+                    start_type: r.start_type,
+                },
             });
         }
     }
@@ -463,7 +471,10 @@ fn move_reg_value(hive: ffi::HKEY, src_sub: &str, dst_sub: &str, val: &str) -> R
 }
 
 fn rename_file(from: &str, to: &str) -> Result<(), String> {
-    std::fs::rename(from, to).map_err(|e| format!("重命名失败 ({from} → {to}): {e}"))
+    let from_api = crate::tools::scan::api_path(from);
+    let to_api = crate::tools::scan::api_path(to);
+    std::fs::rename(&from_api, &to_api)
+        .map_err(|e| format!("重命名失败 ({from} → {to}): {e}"))
 }
 
 /// 启用/禁用启动项
@@ -490,7 +501,9 @@ pub fn set_enabled(item: &Item, enable: bool) -> Result<(), String> {
             }
         }
         Kind::Task { path } => tasks::set_enabled(path, enable),
-        Kind::Svc { name } => crate::tools::svc::set_start_type(name, enable),
+        Kind::Svc { name, start_type } => {
+            crate::tools::svc::set_start_type(name, enable, *start_type)
+        }
         Kind::Ext => Err("浏览器扩展的启用/禁用需在浏览器中管理".into()),
     }
 }
@@ -526,7 +539,7 @@ pub fn remove(item: &Item) -> Result<(), String> {
             Ok(())
         }
         Kind::File { path } => {
-            let p = wide(path);
+            let p = wide(&crate::tools::scan::api_path(path));
             if unsafe { ffi::DeleteFileW(p.as_ptr()) } == 0 {
                 return Err(format!("删除文件失败: {}", last_error()));
             }

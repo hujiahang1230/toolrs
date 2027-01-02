@@ -36,7 +36,7 @@ pub fn show_footer(ui: &mut Ui, state: &mut AppState) {
             });
         }
 
-        if state.shutdown_plan.is_some() {
+        if state.shutdown_plan.is_some() || state.shutdown_deferred_plan.is_some() {
             ui.separator();
             ui.label(RichText::new(state.shutdown_countdown_text()).strong());
         }

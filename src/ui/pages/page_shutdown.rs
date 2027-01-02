@@ -10,7 +10,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     page_scaffold(
         ui,
         "定时关机",
-        "排程在本进程内存中自计时；会启用 SeShutdownPrivilege；取消即终止本次排期（不影响其它，无系统残留）。",
+        "排程在本进程内存中自计时；会启用 SeShutdownPrivilege；取消即终止本次排期。关机使用 EWX_SHUTDOWN，停在可安全断电状态，不保证实际切断电源。",
         |ui| {
             card(ui, palette, |ui| {
                 ui.horizontal(|ui| {
