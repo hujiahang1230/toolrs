@@ -1,6 +1,6 @@
 [package]
 name = "toolrs"
-version = "2.0.7"
+version = "2.0.8"
 edition = "2021"
 description = "ToolRS — Modern Windows System Toolkit (Rust + egui)"
 license = "MIT"
