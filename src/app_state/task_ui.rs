@@ -10,6 +10,7 @@ pub struct TaskUiState {
     pub wifi_scan_task: u64,
     pub wifi_connect_task: u64,
     pub wifi_disconnect_task: u64,
+    pub wifi_profile_key_task: u64,
     pub ping_task: u64,
     pub dns_task: u64,
     /// 复制/移动任务；彻底删除使用独立 ID，避免一个结果误清另一种操作。
@@ -45,13 +46,14 @@ impl TaskUiState {
         self.show_task_center = false;
     }
 
-    fn pending_ids(&self) -> [u64; 20] {
+    fn pending_ids(&self) -> [u64; 21] {
         [
             self.ping_task,
             self.probe_task,
             self.wifi_scan_task,
             self.wifi_connect_task,
             self.wifi_disconnect_task,
+            self.wifi_profile_key_task,
             self.dns_task,
             self.find_big_task,
             self.find_name_task,
@@ -88,6 +90,7 @@ impl TaskUiState {
             &mut self.wifi_scan_task,
             &mut self.wifi_connect_task,
             &mut self.wifi_disconnect_task,
+            &mut self.wifi_profile_key_task,
             &mut self.dns_task,
             &mut self.find_big_task,
             &mut self.find_name_task,
@@ -155,9 +158,10 @@ mod tests {
             wifi_scan_task => 18,
             wifi_connect_task => 19,
             wifi_disconnect_task => 20,
+            wifi_profile_key_task => 21,
         );
 
-        for id in 1..=20 {
+        for id in 1..=21 {
             assert!(state.is_current_pending(id), "missing pending ID {id}");
         }
         assert!(!state.is_current_pending(0));
@@ -169,6 +173,7 @@ mod tests {
         assert!(state.is_current_pending(18));
         assert!(state.is_current_pending(19));
         assert!(state.is_current_pending(20));
+        assert!(state.is_current_pending(21));
     }
 
     #[test]

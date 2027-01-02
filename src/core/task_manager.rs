@@ -175,6 +175,11 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
             }
             Err(e) => (TaskState::Failed, e.clone()),
         },
+        Outcome::WifiProfileKey(res) => match res {
+            Ok(_) => (TaskState::Succeeded, "Wi-Fi 密码已读取（仅当前会话）".into()),
+            Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
+            Err(e) => (TaskState::Failed, e.clone()),
+        },
         Outcome::Dns(res) => match res {
             Ok(_) => (TaskState::Succeeded, "DNS 查询完成".into()),
             Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
@@ -744,6 +749,27 @@ mod tests {
             0,
             "shutdown 后不能注册新的工作线程"
         );
+    }
+
+    #[test]
+    fn wifi_password_summary_never_contains_the_password() {
+        let output = crate::tools::wifi::WifiProfileKeyOutput {
+            interface: crate::tools::wifi::Interface {
+                guid: crate::platform::windows::ffi::GUID {
+                    Data1: 1,
+                    Data2: 0,
+                    Data3: 0,
+                    Data4: [0; 8],
+                },
+                description: "test".into(),
+                state: 4,
+            },
+            profile_name: "test".into(),
+            password: crate::tools::wifi::ProfilePassword::new("do-not-leak".into()),
+        };
+        let (state, message) = outcome_summary(&Outcome::WifiProfileKey(Ok(output)));
+        assert_eq!(state, TaskState::Succeeded);
+        assert!(!message.contains("do-not-leak"));
     }
 
     #[test]

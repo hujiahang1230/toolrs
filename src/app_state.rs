@@ -445,6 +445,10 @@ pub enum PendingAction {
     DisconnectWifi {
         interface: wifi::Interface,
     },
+    ViewWifiPassword {
+        interface: wifi::Interface,
+        profile_name: String,
+    },
     KillProcess {
         pid: u32,
         name: String,
@@ -1191,6 +1195,9 @@ impl AppState {
             if previous == PageId::Performance {
                 self.perf_leave();
             }
+            if previous == PageId::Wifi && page != PageId::Wifi {
+                self.clear_wifi_profile_password();
+            }
             if page == PageId::Clipboard {
                 self.refresh_clipboard();
             }
@@ -1348,7 +1355,62 @@ impl AppState {
 
     // ———————————————————————— Wi-Fi ————————————————————————
 
+    /// 清除当前会话中的 Wi-Fi 密码，并使任何未完成的读取结果失效。
+    pub fn clear_wifi_profile_password(&mut self) {
+        let had_password = self.wifi.profile_password.is_some();
+        let task_id = self.task_ui.wifi_profile_key_task;
+        let had_pending = task_id != 0;
+        if task_id != 0 {
+            self.tasks.cancel(task_id);
+            self.task_ui.wifi_profile_key_task = 0;
+        }
+        // 离开页面、刷新或切换配置时，也不能让旧的确认框在之后读取密码。
+        if matches!(
+            self.dialog.pending_action.as_ref(),
+            Some(PendingAction::ViewWifiPassword { .. })
+        ) {
+            self.dialog.cancel_pending();
+            self.dialog.close_confirm();
+        }
+        self.wifi.clear_profile_password();
+        if had_password || had_pending {
+            self.wifi.status = if had_pending {
+                "Wi-Fi 密码读取已取消，敏感内容已清除。".into()
+            } else {
+                "Wi-Fi 密码已清除，当前会话不再保留。".into()
+            };
+            self.set_status(self.wifi.status.clone());
+        }
+    }
+
+    /// 仅在用户已经显式显示密码后允许复制；复制内容不进入通知或日志。
+    pub fn copy_wifi_profile_password(&mut self) {
+        if !self.wifi.profile_password_revealed {
+            self.notify_warning("密码仍被遮蔽", "请先勾选“显示”，再选择复制。");
+            return;
+        }
+        let copy_result = self
+            .wifi
+            .profile_password
+            .as_ref()
+            .map(|password| crate::platform::windows::clipboard::set_text(password.as_str()));
+        match copy_result {
+            Some(Ok(())) => self.notify_success("Wi-Fi 密码已复制到系统剪贴板"),
+            Some(Err(error)) => self.notify_error(error),
+            None => self.notify_warning("密码已清除", "请重新查看后再复制。"),
+        }
+    }
+
+    pub fn select_wifi_profile(&mut self, selected: Option<usize>) {
+        let changed = selected != self.wifi.profile_selected;
+        if changed {
+            self.clear_wifi_profile_password();
+        }
+        self.wifi.set_profile_selected(selected);
+    }
+
     fn load_wifi_interfaces(&mut self) -> Option<wifi::Interface> {
+        self.clear_wifi_profile_password();
         self.wifi.loaded = true;
         match wifi::interfaces() {
             Ok(rows) => {
@@ -1364,9 +1426,10 @@ impl AppState {
     }
 
     fn refresh_wifi_profiles(&mut self, interface: &wifi::Interface) -> bool {
+        self.clear_wifi_profile_password();
         match wifi::profiles(interface) {
             Ok(rows) => {
-                self.wifi.profiles = rows;
+                self.wifi.set_profiles(rows);
                 true
             }
             Err(e) => {
@@ -1434,6 +1497,7 @@ impl AppState {
         self.task_running(self.task_ui.wifi_scan_task)
             || self.task_running(self.task_ui.wifi_connect_task)
             || self.task_running(self.task_ui.wifi_disconnect_task)
+            || self.task_running(self.task_ui.wifi_profile_key_task)
     }
 
     pub fn start_wifi_scan(&mut self) {
@@ -1563,6 +1627,85 @@ impl AppState {
         }
     }
 
+    fn wifi_password_selection_matches(
+        &self,
+        interface: &wifi::Interface,
+        profile_name: &str,
+    ) -> bool {
+        self.navigation.current_page == PageId::Wifi
+            && self
+                .wifi
+                .selected_interface()
+                .is_some_and(|current| current.guid == interface.guid)
+            && self
+                .wifi
+                .selected_profile()
+                .is_some_and(|profile| profile.name == profile_name)
+    }
+
+    pub fn request_wifi_profile_password(&mut self) {
+        if self.wifi_task_busy() {
+            self.notify_info("另一个 Wi-Fi 操作正在进行中");
+            return;
+        }
+        let (Some(interface), Some(profile)) = (
+            self.wifi.selected_interface().cloned(),
+            self.wifi.selected_profile().cloned(),
+        ) else {
+            self.notify_info("请先选择一个已保存的 Wi-Fi 配置");
+            return;
+        };
+        let request = OperationRequest::new(
+            "查看 Wi-Fi 密码",
+            "将读取该已保存配置的明文密码，仅限本人设备使用；密码默认隐藏，不会写入日志或导出。复制仅写入系统剪贴板。",
+            OperationRisk::ReadOnly,
+            true,
+        );
+        self.request_confirm(
+            request,
+            format!(
+                "网卡：{}；配置：{}",
+                interface.description, profile.name
+            ),
+            PendingAction::ViewWifiPassword {
+                interface,
+                profile_name: profile.name,
+            },
+        );
+    }
+
+    fn start_wifi_profile_password_task(
+        &mut self,
+        interface: wifi::Interface,
+        profile_name: String,
+    ) {
+        if !self.wifi_password_selection_matches(&interface, &profile_name) {
+            self.clear_wifi_profile_password();
+            self.notify_info("Wi-Fi 页面、网卡或配置已变化，已取消密码读取");
+            return;
+        }
+        if self.wifi_task_busy() {
+            self.notify_info("另一个 Wi-Fi 操作正在进行中");
+            return;
+        }
+        // Windows 默认仅允许 Administrators 获取 WLAN 明文密钥。
+        if !self.ensure_admin("查看 Wi-Fi 密码") {
+            return;
+        }
+        self.clear_wifi_profile_password();
+        let tasks = self.tasks.clone();
+        let status_name = profile_name.clone();
+        let id = tasks.start("读取 Wi-Fi 密码", TaskKind::Wifi, move |cancel, tx| {
+            let result = wifi::profile_password(&interface, &profile_name, &cancel);
+            tx.finish(Outcome::WifiProfileKey(result));
+        });
+        if self.begin_task(id, "读取 Wi-Fi 密码") {
+            self.task_ui.wifi_profile_key_task = id;
+            self.wifi.status = format!("正在读取“{}”的密码；密码不会写入日志。", status_name);
+            self.set_status(self.wifi.status.clone());
+        }
+    }
+
     pub fn open_wifi_settings(&mut self) {
         match crate::platform::windows::dialogs::open_wifi_settings() {
             Ok(()) => self.notify_info("已打开 Windows Wi-Fi 设置"),
@@ -1679,6 +1822,44 @@ impl AppState {
                 self.wifi.status = format!("断开 Wi-Fi 失败：{e}");
                 self.set_status(self.wifi.status.clone());
                 self.notify_error(e);
+            }
+        }
+    }
+
+    fn apply_wifi_profile_key_result(
+        &mut self,
+        task_id: u64,
+        result: Result<wifi::WifiProfileKeyOutput, String>,
+    ) {
+        if task_id != self.task_ui.wifi_profile_key_task {
+            return;
+        }
+        self.task_ui.wifi_profile_key_task = 0;
+        match result {
+            Ok(output) => {
+                if !self.wifi_password_selection_matches(&output.interface, &output.profile_name) {
+                    // 页面、配置或网卡已变化：丢弃结果，不把密码显示到新选中项。
+                    self.clear_wifi_profile_password();
+                    self.wifi.status = "页面或配置已变化，读取到的密码已丢弃。".into();
+                    self.set_status(self.wifi.status.clone());
+                    return;
+                }
+                self.wifi.profile_password_profile = Some(output.profile_name);
+                self.wifi.profile_password = Some(output.password);
+                self.wifi.profile_password_revealed = false;
+                self.wifi.status = "密码已读取，默认隐藏；仅当前会话可用。".into();
+                self.set_status(self.wifi.status.clone());
+            }
+            Err(error) if error == "已取消" => {
+                self.wifi.clear_profile_password();
+                self.wifi.status = "读取 Wi-Fi 密码已取消。".into();
+                self.set_status(self.wifi.status.clone());
+            }
+            Err(error) => {
+                self.wifi.clear_profile_password();
+                self.wifi.status = error.clone();
+                self.set_status(self.wifi.status.clone());
+                self.notify_error(error);
             }
         }
     }
@@ -2639,6 +2820,7 @@ impl AppState {
             Outcome::WifiScan(res) => self.apply_wifi_scan_result(task_id, res),
             Outcome::WifiConnect(res) => self.apply_wifi_connect_result(task_id, res),
             Outcome::WifiDisconnect(res) => self.apply_wifi_disconnect_result(task_id, res),
+            Outcome::WifiProfileKey(res) => self.apply_wifi_profile_key_result(task_id, res),
             Outcome::Dns(res) => {
                 if task_id != self.task_ui.dns_task {
                     return;
@@ -3032,6 +3214,8 @@ impl AppState {
                 let was_wifi_connect = task_id != 0 && task_id == self.task_ui.wifi_connect_task;
                 let was_wifi_disconnect =
                     task_id != 0 && task_id == self.task_ui.wifi_disconnect_task;
+                let was_wifi_profile_key =
+                    task_id != 0 && task_id == self.task_ui.wifi_profile_key_task;
                 let users_refresh_requested = if was_users {
                     std::mem::take(&mut self.task_ui.users_refresh_requested)
                 } else {
@@ -3051,6 +3235,10 @@ impl AppState {
                     self.set_status(self.wifi.status.clone());
                 } else if was_wifi_disconnect {
                     self.wifi.status = "断开 Wi-Fi 内部错误，请刷新后重试。".into();
+                    self.set_status(self.wifi.status.clone());
+                } else if was_wifi_profile_key {
+                    self.wifi.clear_profile_password();
+                    self.wifi.status = "读取 Wi-Fi 密码内部错误，请重试。".into();
                     self.set_status(self.wifi.status.clone());
                 }
                 if was_perf_top {
@@ -3224,6 +3412,12 @@ impl AppState {
             }
             PendingAction::DisconnectWifi { interface } => {
                 self.start_wifi_disconnect_task(interface);
+            }
+            PendingAction::ViewWifiPassword {
+                interface,
+                profile_name,
+            } => {
+                self.start_wifi_profile_password_task(interface, profile_name);
             }
             PendingAction::KillProcess { pid, name, source } => {
                 if pid == 0 {
@@ -3964,6 +4158,7 @@ impl AppState {
 
     pub fn on_exit_cleanup(&mut self) {
         self.perf_leave();
+        self.clear_wifi_profile_password();
         self.cancel_shutdown_plan();
         self.tasks.shutdown();
         if let Some(mut w) = self.clipboard_watcher.take() {

@@ -97,151 +97,12 @@ pub(crate) fn decode_task_bytes(bytes: &[u8]) -> String {
     }
 }
 
-/// 极简 XML 标签解析，只处理任务 XML 需要的标签结构。
-/// 不引入 XML 依赖，同时兼容空白、属性、命名空间前缀和自闭合标签。
-#[derive(Clone, Copy)]
-struct XmlTag<'a> {
-    name: &'a str,
-    end: usize,
-    closing: bool,
-    self_closing: bool,
-}
-
-fn is_xml_name_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'-' | b'.')
-}
-
-fn parse_xml_tag(xml: &str, open: usize) -> Option<XmlTag<'_>> {
-    let bytes = xml.as_bytes();
-    if open >= bytes.len() || bytes[open] != b'<' {
-        return None;
-    }
-    let mut i = open + 1;
-    let closing = if i < bytes.len() && bytes[i] == b'/' {
-        i += 1;
-        true
-    } else {
-        false
-    };
-    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-        i += 1;
-    }
-    let name_start = i;
-    while i < bytes.len() && is_xml_name_byte(bytes[i]) {
-        i += 1;
-    }
-    if i == name_start {
-        return None;
-    }
-    let name = &xml[name_start..i];
-    let mut quote = 0u8;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if quote != 0 {
-            if b == quote {
-                quote = 0;
-            }
-        } else {
-            match b {
-                b'\'' | b'"' => quote = b,
-                b'>' => {
-                    let mut j = i;
-                    while j > open && bytes[j - 1].is_ascii_whitespace() {
-                        j -= 1;
-                    }
-                    let self_closing = j > open && bytes[j - 1] == b'/';
-                    return Some(XmlTag {
-                        name,
-                        end: i + 1,
-                        closing,
-                        self_closing,
-                    });
-                }
-                _ => {}
-            }
-        }
-        i += 1;
-    }
-    None
-}
-
-fn next_xml_tag(xml: &str, from: usize) -> Option<(usize, XmlTag<'_>)> {
-    let mut pos = from;
-    while pos < xml.len() {
-        let open = pos + xml[pos..].find('<')?;
-        let rest = &xml[open..];
-        // 注释、CDATA、处理指令中的标签不是真实 XML 元素，必须跳过。
-        if rest.starts_with("<!--") {
-            let end = rest.find("-->")?;
-            pos = open + end + 3;
-            continue;
-        }
-        if rest.starts_with("<![CDATA[") {
-            let end = rest.find("]]>")?;
-            pos = open + end + 3;
-            continue;
-        }
-        if rest.starts_with("<?") {
-            let end = rest.find("?>")?;
-            pos = open + end + 2;
-            continue;
-        }
-        if rest.starts_with("<!") {
-            let end = rest.find('>')?;
-            pos = open + end + 1;
-            continue;
-        }
-        if let Some(tag) = parse_xml_tag(xml, open) {
-            return Some((open, tag));
-        }
-        pos = open + 1;
-    }
-    None
-}
-
-fn local_xml_name(name: &str) -> &str {
-    name.rsplit(':').next().unwrap_or(name)
-}
-
-/// 返回元素内部文本；同名嵌套标签会按深度匹配，避免截断到第一个结束标签。
 fn find_xml_element<'a>(xml: &'a str, wanted: &str) -> Option<&'a str> {
-    let mut from = 0;
-    while let Some((_, tag)) = next_xml_tag(xml, from) {
-        from = tag.end;
-        if tag.closing || tag.self_closing || local_xml_name(tag.name) != wanted {
-            continue;
-        }
-        let content_start = tag.end;
-        let mut depth = 1usize;
-        let mut scan = content_start;
-        while let Some((close_open, inner)) = next_xml_tag(xml, scan) {
-            scan = inner.end;
-            if local_xml_name(inner.name) != wanted {
-                continue;
-            }
-            if inner.closing {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(&xml[content_start..close_open]);
-                }
-            } else if !inner.self_closing {
-                depth += 1;
-            }
-        }
-        return None;
-    }
-    None
+    crate::util::xml::find_element(xml, wanted)
 }
 
 fn has_xml_element(xml: &str, wanted: &str) -> bool {
-    let mut from = 0;
-    while let Some((_, tag)) = next_xml_tag(xml, from) {
-        from = tag.end;
-        if !tag.closing && local_xml_name(tag.name) == wanted {
-            return true;
-        }
-    }
-    false
+    crate::util::xml::has_element(xml, wanted)
 }
 
 /// 任务整体是否启用: 仅看 `<Settings>` 内的 `<Enabled>` (缺省 = 启用)
@@ -277,33 +138,7 @@ pub(crate) fn author_of(xml: &str) -> String {
 }
 
 fn unescape_xml(s: &str) -> String {
-    // 单次扫描，避免 &amp;lt; 被连续替换成 < 的二次解码。
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find('&') {
-        out.push_str(&rest[..i]);
-        let entity = &rest[i..];
-        let Some(end) = entity.find(';') else {
-            out.push_str(entity);
-            return out;
-        };
-        let replacement = match &entity[1..end] {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            _ => None,
-        };
-        if let Some(c) = replacement {
-            out.push(c);
-        } else {
-            out.push_str(&entity[..=end]);
-        }
-        rest = &entity[end + 1..];
-    }
-    out.push_str(rest);
-    out
+    crate::util::xml::unescape(s)
 }
 
 /// 启用/禁用任务 (schtasks /change)

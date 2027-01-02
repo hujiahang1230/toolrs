@@ -1,7 +1,7 @@
 //! Wi-Fi 页面状态：网卡选择、当前连接、可用网络和已保存配置。
 //! 所有系统操作仍由 AppState 的后台任务执行。
 
-use crate::tools::wifi::{CurrentConnection, Interface, Network, Profile};
+use crate::tools::wifi::{CurrentConnection, Interface, Network, Profile, ProfilePassword};
 
 #[derive(Debug, Default)]
 pub struct WifiState {
@@ -12,6 +12,11 @@ pub struct WifiState {
     pub networks: Vec<Network>,
     pub network_selected: Option<usize>,
     pub profiles: Vec<Profile>,
+    pub profile_selected: Option<usize>,
+    /// 仅当前页面会话；ProfilePassword 的 Debug 已脱敏。
+    pub profile_password: Option<ProfilePassword>,
+    pub profile_password_profile: Option<String>,
+    pub profile_password_revealed: bool,
     pub loaded: bool,
     pub status: String,
 }
@@ -38,12 +43,40 @@ impl WifiState {
         self.networks.iter().find(|network| network.connected)
     }
 
+    pub fn selected_profile(&self) -> Option<&Profile> {
+        self.profile_selected
+            .and_then(|index| self.profiles.get(index))
+    }
+
+    pub fn set_profile_selected(&mut self, selected: Option<usize>) {
+        let selected = selected.filter(|index| *index < self.profiles.len());
+        if selected == self.profile_selected {
+            return;
+        }
+        self.profile_selected = selected;
+        self.clear_profile_password();
+    }
+
+    pub fn set_profiles(&mut self, profiles: Vec<Profile>) {
+        self.profiles = profiles;
+        self.profile_selected = None;
+        self.clear_profile_password();
+    }
+
+    pub fn clear_profile_password(&mut self) {
+        self.profile_password = None;
+        self.profile_password_profile = None;
+        self.profile_password_revealed = false;
+    }
+
     fn clear_interface_data(&mut self) {
         self.current = None;
         self.current_error = None;
         self.networks.clear();
         self.network_selected = None;
         self.profiles.clear();
+        self.profile_selected = None;
+        self.clear_profile_password();
     }
 
     /// 按 GUID 保留选择，避免刷新后下标漂移到另一张网卡。
@@ -158,10 +191,48 @@ mod tests {
         state.set_interfaces(vec![interface(1), interface(2)]);
         state.networks.push(network());
         state.network_selected = Some(0);
+        state.profile_password = Some(ProfilePassword::new("do-not-leak".into()));
+        state.profile_password_profile = Some("old".into());
         state.select_interface(1);
         assert!(state.networks.is_empty());
         assert_eq!(state.network_selected, None);
         assert!(state.current.is_none());
+        assert!(state.profile_password.is_none());
+        assert!(state.profile_password_profile.is_none());
+    }
+
+    #[test]
+    fn profile_password_is_cleared_on_selection_refresh_and_debug() {
+        let mut state = WifiState::new();
+        state.set_profiles(vec![
+            Profile {
+                name: "one".into(),
+                flags: 0,
+            },
+            Profile {
+                name: "two".into(),
+                flags: 0,
+            },
+        ]);
+        state.profile_selected = Some(0);
+        state.profile_password = Some(ProfilePassword::new("do-not-leak".into()));
+        state.profile_password_profile = Some("one".into());
+        state.profile_password_revealed = true;
+        assert!(!format!("{state:?}").contains("do-not-leak"));
+
+        state.set_profile_selected(Some(1));
+        assert!(state.profile_password.is_none());
+        assert!(state.profile_password_profile.is_none());
+        assert!(!state.profile_password_revealed);
+
+        state.profile_selected = Some(0);
+        state.profile_password = Some(ProfilePassword::new("do-not-leak".into()));
+        state.set_profiles(vec![Profile {
+            name: "new".into(),
+            flags: 0,
+        }]);
+        assert!(state.profile_password.is_none());
+        assert_eq!(state.profile_selected, None);
     }
 
     #[test]
