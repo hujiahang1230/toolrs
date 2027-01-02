@@ -1688,10 +1688,7 @@ impl AppState {
         );
         self.request_confirm(
             request,
-            format!(
-                "网卡：{}；配置：{}",
-                interface.description, profile.name
-            ),
+            format!("网卡：{}；配置：{}", interface.description, profile.name),
             PendingAction::ViewWifiPassword {
                 interface,
                 profile_name: profile.name,
