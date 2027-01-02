@@ -531,7 +531,10 @@ mod tests {
             ffi::SERVICE_DEMAND_START,
         ] {
             assert_eq!(start_type_for_toggle(original, true), original);
-            assert_eq!(start_type_for_toggle(original, false), ffi::SERVICE_DISABLED);
+            assert_eq!(
+                start_type_for_toggle(original, false),
+                ffi::SERVICE_DISABLED
+            );
         }
         assert_eq!(
             start_type_for_toggle(ffi::SERVICE_DISABLED, true),

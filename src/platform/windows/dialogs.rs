@@ -157,7 +157,9 @@ pub fn open_wifi_settings() -> Result<(), String> {
     if result > 32 {
         Ok(())
     } else {
-        Err(format!("ShellExecuteW(ms-settings:network-wifi) 失败 (code={result})"))
+        Err(format!(
+            "ShellExecuteW(ms-settings:network-wifi) 失败 (code={result})"
+        ))
     }
 }
 

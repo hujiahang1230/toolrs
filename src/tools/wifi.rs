@@ -10,6 +10,33 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ssid(Vec<u8>);
 
+const HEX_DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+
+fn push_hex_byte(output: &mut String, byte: u8) {
+    output.push(HEX_DIGITS[(byte >> 4) as usize] as char);
+    output.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);
+}
+
+fn hex_display(bytes: &[u8]) -> String {
+    let mut output = String::with_capacity(2 + bytes.len() * 2);
+    output.push_str("0x");
+    for &byte in bytes {
+        push_hex_byte(&mut output, byte);
+    }
+    output
+}
+
+fn format_bssid(bytes: &[u8; 6]) -> String {
+    let mut output = String::with_capacity(17);
+    for (index, byte) in bytes.iter().enumerate() {
+        if index != 0 {
+            output.push(':');
+        }
+        push_hex_byte(&mut output, *byte);
+    }
+    output
+}
+
 impl Ssid {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() > wlan::DOT11_SSID_MAX_LENGTH {
@@ -37,14 +64,7 @@ impl Ssid {
         }
         match std::str::from_utf8(&self.0) {
             Ok(text) if !text.chars().any(|c| c.is_control()) => text.to_string(),
-            _ => format!(
-                "0x{}",
-                self.0
-                    .iter()
-                    .map(|b| format!("{b:02X}"))
-                    .collect::<Vec<_>>()
-                    .join("")
-            ),
+            _ => hex_display(&self.0),
         }
     }
 
@@ -217,6 +237,13 @@ impl CurrentConnection {
 
     pub fn bss_type_label(&self) -> &'static str {
         bss_type_name(self.bss_type)
+    }
+
+    pub fn bssid_display(&self) -> String {
+        self.bssid
+            .as_ref()
+            .map(|bytes| format_bssid(bytes))
+            .unwrap_or_else(|| "-".into())
     }
 
     /// 连接通知确认后立即显示目标网络；速率和 BSSID 留空，直到下次读取当前连接。
@@ -392,7 +419,9 @@ pub fn scan(
             }))
         }
         wlan::ScanOutcome::Cancelled => Ok(WifiScanOutcome::Cancelled),
-        wlan::ScanOutcome::Timeout => Err("Wi-Fi 扫描超时，请稍后重试；Windows 可能仍在完成扫描".into()),
+        wlan::ScanOutcome::Timeout => {
+            Err("Wi-Fi 扫描超时，请稍后重试；Windows 可能仍在完成扫描".into())
+        }
         wlan::ScanOutcome::Failed(reason) => Err(reason_error("Wi-Fi 扫描", reason)),
     }
 }
@@ -426,9 +455,9 @@ pub fn connect(
             network: network.clone(),
         })),
         wlan::ConnectOutcome::Cancelled => Ok(WifiConnectOutcome::Cancelled),
-        wlan::ConnectOutcome::Timeout => Err(
-            "等待连接结果超时；Windows 可能仍在继续连接，请刷新当前连接后重试".into(),
-        ),
+        wlan::ConnectOutcome::Timeout => {
+            Err("等待连接结果超时；Windows 可能仍在继续连接，请刷新当前连接后重试".into())
+        }
         wlan::ConnectOutcome::Failed(reason) => Err(reason_error("连接 Wi-Fi", reason)),
     }
 }
@@ -453,9 +482,9 @@ pub fn disconnect(
             }))
         }
         wlan::DisconnectOutcome::Cancelled => Ok(WifiDisconnectOutcome::Cancelled),
-        wlan::DisconnectOutcome::Timeout => Err(
-            "等待断开结果超时；Windows 可能仍在处理断开操作，请刷新后重试".into(),
-        ),
+        wlan::DisconnectOutcome::Timeout => {
+            Err("等待断开结果超时；Windows 可能仍在处理断开操作，请刷新后重试".into())
+        }
     }
 }
 
@@ -489,8 +518,31 @@ mod tests {
     }
 
     #[test]
+    fn hex_display_preserves_every_nibble_and_max_length() {
+        let ssid = Ssid::from_bytes(&[0x00, 0x01, 0x0f, 0x10, 0xab, 0xff]).unwrap();
+        assert_eq!(ssid.display(), "0x00010F10ABFF");
+
+        let max_length = Ssid::from_bytes(&[0xa5; 32]).unwrap();
+        let display = max_length.display();
+        assert_eq!(display.len(), 2 + 32 * 2);
+        assert!(display.starts_with("0xA5A5"));
+        assert!(display.ends_with("A5A5"));
+    }
+
+    #[test]
+    fn bssid_display_is_colon_separated_uppercase_hex() {
+        assert_eq!(
+            format_bssid(&[0x00, 0x1a, 0x2b, 0x3c, 0x4d, 0xff]),
+            "00:1A:2B:3C:4D:FF"
+        );
+    }
+
+    #[test]
     fn utf8_ssid_is_displayed_without_replacement() {
-        assert_eq!(Ssid::from_bytes("咖啡".as_bytes()).unwrap().display(), "咖啡");
+        assert_eq!(
+            Ssid::from_bytes("咖啡".as_bytes()).unwrap().display(),
+            "咖啡"
+        );
         assert_eq!(
             Ssid::from_bytes(b"bad\nname").unwrap().display(),
             "0x6261640A6E616D65"
@@ -499,7 +551,10 @@ mod tests {
 
     #[test]
     fn open_network_uses_discovery_without_profile() {
-        assert_eq!(network(false, false, "").connection_profile().unwrap(), None);
+        assert_eq!(
+            network(false, false, "").connection_profile().unwrap(),
+            None
+        );
     }
 
     #[test]

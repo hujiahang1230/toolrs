@@ -417,13 +417,23 @@ pub enum ShotKind {
 #[derive(Debug, Clone)]
 pub enum InputContext {
     /// 新建注册表值时绑定打开对话框那一刻的键，避免后续路径编辑导致写错键。
-    NewRegistrySz { path: String },
-    NewRegistryDword { path: String },
+    NewRegistrySz {
+        path: String,
+    },
+    NewRegistryDword {
+        path: String,
+    },
     NewUser,
-    SetPassword { user: String },
-    AddGroupMember { group: String },
+    SetPassword {
+        user: String,
+    },
+    AddGroupMember {
+        group: String,
+    },
     AddHostRule,
-    HostsRuleEdit { index: usize },
+    HostsRuleEdit {
+        index: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -1004,8 +1014,7 @@ impl AppState {
         self.clipboard_watcher = Some(watcher);
         if let Some(w) = &self.clipboard_watcher {
             w.set_enabled(
-                self.prefs.clipboard_listening
-                    && self.navigation.current_page == PageId::Clipboard,
+                self.prefs.clipboard_listening && self.navigation.current_page == PageId::Clipboard,
             );
         }
     }
@@ -1379,7 +1388,11 @@ impl AppState {
         };
         let profiles_ok = self.refresh_wifi_profiles(&interface);
         self.wifi.status = if profiles_ok {
-            format!("已读取 “{}”：{}", interface.description, interface.state_label())
+            format!(
+                "已读取 “{}”：{}",
+                interface.description,
+                interface.state_label()
+            )
         } else {
             "网卡已读取，但配置列表读取失败。".into()
         };
@@ -1440,8 +1453,7 @@ impl AppState {
         });
         if self.begin_task(id, "Wi-Fi 扫描") {
             self.task_ui.wifi_scan_task = id;
-            self.wifi.status =
-                format!("正在扫描 “{}” 的可用网络…", interface_description);
+            self.wifi.status = format!("正在扫描 “{}” 的可用网络…", interface_description);
         }
     }
 
@@ -1473,7 +1485,15 @@ impl AppState {
         );
         self.request_confirm(
             request,
-            format!("网卡：{}；配置：{}", interface.description, if network.profile_name.is_empty() { "开放网络发现" } else { &network.profile_name }),
+            format!(
+                "网卡：{}；配置：{}",
+                interface.description,
+                if network.profile_name.is_empty() {
+                    "开放网络发现"
+                } else {
+                    &network.profile_name
+                }
+            ),
             PendingAction::ConnectWifi { interface, network },
         );
     }
@@ -1534,9 +1554,7 @@ impl AppState {
         }
         let tasks = self.tasks.clone();
         let id = tasks.start("断开 Wi-Fi", TaskKind::Wifi, move |cancel, tx| {
-            let result = wifi::disconnect(&interface, &cancel, &mut |text| {
-                tx.report(text, None)
-            });
+            let result = wifi::disconnect(&interface, &cancel, &mut |text| tx.report(text, None));
             tx.finish(Outcome::WifiDisconnect(result));
         });
         if self.begin_task(id, "断开 Wi-Fi") {
@@ -2176,9 +2194,8 @@ impl AppState {
             .and_then(|i| self.clip_items.get(i))
             .cloned();
         let items = cliphist::items();
-        self.clip_selected = selected_text.and_then(|text| {
-            items.iter().position(|item| item == &text)
-        });
+        self.clip_selected =
+            selected_text.and_then(|text| items.iter().position(|item| item == &text));
         self.clip_items = items;
         self.clip_loaded = true;
         self.clip_dirty = false;
@@ -3433,9 +3450,7 @@ impl AppState {
                 }
                 match elevation::restart_elevated() {
                     Ok(()) => {
-                        crate::core::logging::info(
-                            "提权重启已启动，旧进程退出并交接单实例互斥量",
-                        );
+                        crate::core::logging::info("提权重启已启动，旧进程退出并交接单实例互斥量");
                         // ShellExecuteW 只表示新进程已请求成功。旧进程必须退出，
                         // 否则会一直持有 mutex；子进程已带 --elevated-restart 重试。
                         // 先执行退出清理，避免后台任务、监听线程和排程被遗留。
@@ -3767,7 +3782,11 @@ impl AppState {
         let description = format!(
             "将安排{what}，{} 分钟{}。关机使用 EWX_SHUTDOWN，不保证切断电源。",
             mins,
-            if plan.force { "（强制结束应用，可能丢失数据）" } else { "" }
+            if plan.force {
+                "（强制结束应用，可能丢失数据）"
+            } else {
+                ""
+            }
         );
         let detail = if running {
             "确定后先取消这些扫描/探测任务，等待它们真正结束再启动倒计时。"
@@ -3864,7 +3883,8 @@ impl AppState {
             // 保留原始长度，任务结束后由 maybe_activate_deferred_shutdown 恢复并重新倒计时。
             plan.secs = self.shutdown_plan_duration;
             self.shutdown_deferred_plan = Some(plan);
-            let message = "倒计时已结束，后台任务仍在运行；已请求取消并等待任务结束后重新开始倒计时";
+            let message =
+                "倒计时已结束，后台任务仍在运行；已请求取消并等待任务结束后重新开始倒计时";
             self.set_status(message);
             crate::core::logging::info(message);
             return;

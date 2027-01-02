@@ -96,9 +96,8 @@ pub fn collect() -> Result<Vec<Conn>, String> {
     let words = (size6 as usize + 3) / 4;
     let mut buf: Vec<u32> = vec![0; words];
     let mut sz = size6;
-    let ret6 = unsafe {
-        ffi::GetTcp6Table2(buf.as_mut_ptr() as *mut std::os::raw::c_void, &mut sz, 0)
-    };
+    let ret6 =
+        unsafe { ffi::GetTcp6Table2(buf.as_mut_ptr() as *mut std::os::raw::c_void, &mut sz, 0) };
     if ret6 != 0 {
         return Err(format!("读取 IPv6 TCP 表失败 (代码 {ret6})"));
     }

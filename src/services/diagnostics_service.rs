@@ -730,11 +730,7 @@ mod tests {
         let cancel = AtomicBool::new(true);
         let prefs = UserPreferences::default();
         let mut progress_called = false;
-        let items = run_diagnostics(
-            &cancel,
-            &mut |_| progress_called = true,
-            &prefs,
-        );
+        let items = run_diagnostics(&cancel, &mut |_| progress_called = true, &prefs);
         assert!(items.is_empty());
         assert!(!progress_called);
     }

@@ -106,7 +106,10 @@ impl Pv {
                 // mingw 的 dnsapi.def 未含旧名 DnsFlushCache)。BOOL=False 必须报告，
                 // 不能把“调用已返回”误写成“缓存已清空”。
                 if unsafe { ffi::DnsFlushResolverCache() } == 0 {
-                    Err(format!("清空 DNS 解析缓存失败: {}", crate::util::last_error()))
+                    Err(format!(
+                        "清空 DNS 解析缓存失败: {}",
+                        crate::util::last_error()
+                    ))
                 } else {
                     Ok("DNS 解析缓存已清空".to_string())
                 }
@@ -246,9 +249,8 @@ fn clean_reg_values(base: &str, sub: &str, with_subkeys: bool) -> Result<usize, 
             for sk in subkey_names(key)? {
                 let mut sub_key: ffi::HKEY = 0;
                 let s = wide(&sk);
-                let st = unsafe {
-                    ffi::RegOpenKeyExW(key, s.as_ptr(), 0, ffi::KEY_WRITE, &mut sub_key)
-                };
+                let st =
+                    unsafe { ffi::RegOpenKeyExW(key, s.as_ptr(), 0, ffi::KEY_WRITE, &mut sub_key) };
                 if st != 0 {
                     failures.push(format!("子键 {sk}: {}", os_error(st as u32)));
                     continue;

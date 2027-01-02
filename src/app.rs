@@ -298,8 +298,7 @@ impl eframe::App for ToolApp {
                     Ok(()) => self.allowed_to_close = true,
                     Err(e) => {
                         ui.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                        self.exit_save_error =
-                            Some(format!("退出前保存/检查失败：{e}，未退出。"));
+                        self.exit_save_error = Some(format!("退出前保存/检查失败：{e}，未退出。"));
                         self.show_exit_confirm = true;
                     }
                 }

@@ -48,9 +48,11 @@ impl WifiState {
 
     /// 按 GUID 保留选择，避免刷新后下标漂移到另一张网卡。
     pub fn set_interfaces(&mut self, interfaces: Vec<Interface>) {
-        let previous = self.selected_interface().cloned();
-        let previous_guid = previous.as_ref().map(|interface| interface.guid);
-        let previous_state = previous.as_ref().map(|interface| interface.state);
+        let previous = self
+            .selected_interface()
+            .map(|interface| (interface.guid, interface.state));
+        let previous_guid = previous.as_ref().map(|value| value.0);
+        let previous_state = previous.as_ref().map(|value| value.1);
         self.interfaces = interfaces;
         let next = previous_guid
             .and_then(|guid| {
@@ -58,12 +60,16 @@ impl WifiState {
                     .iter()
                     .position(|interface| interface.guid == guid)
             })
-            .or(if self.interfaces.is_empty() { None } else { Some(0) });
-        let next_guid = next.and_then(|index| self.interfaces.get(index)).map(|i| i.guid);
-        let next_state = next.and_then(|index| self.interfaces.get(index)).map(|i| i.state);
-        let state_changed = previous_guid.is_some()
-            && previous_guid == next_guid
-            && previous_state != next_state;
+            .or(if self.interfaces.is_empty() {
+                None
+            } else {
+                Some(0)
+            });
+        let next_interface = next.and_then(|index| self.interfaces.get(index));
+        let next_guid = next_interface.map(|interface| interface.guid);
+        let next_state = next_interface.map(|interface| interface.state);
+        let state_changed =
+            previous_guid.is_some() && previous_guid == next_guid && previous_state != next_state;
         self.interface_selected = next;
         if previous_guid != next_guid || self.interfaces.is_empty() || state_changed {
             self.clear_interface_data();

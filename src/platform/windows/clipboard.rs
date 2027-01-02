@@ -145,9 +145,7 @@ impl ClipboardWatcher {
                     ffi::DestroyWindow(hwnd);
                 }
                 if let Some(error) = message_error {
-                    crate::core::logging::error(&format!(
-                        "剪贴板监听消息循环失败: {error}"
-                    ));
+                    crate::core::logging::error(&format!("剪贴板监听消息循环失败: {error}"));
                 }
                 let _ = Box::from_raw(state_ptr as *mut WatcherState);
             }
