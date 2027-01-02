@@ -149,16 +149,14 @@ pub(crate) fn find_element<'a>(xml: &'a str, wanted: &str) -> Option<&'a str> {
 }
 
 fn numeric_entity(name: &str) -> Option<char> {
-    let (radix, digits) = if let Some(hex) = name
-        .strip_prefix("#x")
-        .or_else(|| name.strip_prefix("#X"))
-    {
-        (16, hex)
-    } else if let Some(decimal) = name.strip_prefix('#') {
-        (10, decimal)
-    } else {
-        return None;
-    };
+    let (radix, digits) =
+        if let Some(hex) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
+            (16, hex)
+        } else if let Some(decimal) = name.strip_prefix('#') {
+            (10, decimal)
+        } else {
+            return None;
+        };
     if digits.is_empty() {
         return None;
     }

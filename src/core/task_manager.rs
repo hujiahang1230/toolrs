@@ -176,7 +176,10 @@ fn outcome_summary(outcome: &Outcome) -> (TaskState, String) {
             Err(e) => (TaskState::Failed, e.clone()),
         },
         Outcome::WifiProfileKey(res) => match res {
-            Ok(_) => (TaskState::Succeeded, "Wi-Fi 密码已读取（仅当前会话）".into()),
+            Ok(_) => (
+                TaskState::Succeeded,
+                "Wi-Fi 密码已读取（仅当前会话）".into(),
+            ),
             Err(e) if e == "已取消" => (TaskState::Cancelled, "已取消".into()),
             Err(e) => (TaskState::Failed, e.clone()),
         },

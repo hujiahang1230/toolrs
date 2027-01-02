@@ -4,9 +4,7 @@
 
 use crate::app_state::AppState;
 use crate::ui::components::mouse::MouseResponseExt;
-use crate::ui::components::{
-    card::card, page_scaffold::page_scaffold, search_box::search_box,
-};
+use crate::ui::components::{card::card, page_scaffold::page_scaffold, search_box::search_box};
 use crate::ui::theme::Palette;
 use eframe::egui::{self, RichText, Ui};
 
@@ -464,9 +462,7 @@ static COMMANDS: &[CommandEntry] = &[
 ];
 
 fn shell_filter(index: usize) -> Option<Shell> {
-    SHELL_FILTERS
-        .get(index)
-        .and_then(|(_, shell)| *shell)
+    SHELL_FILTERS.get(index).and_then(|(_, shell)| *shell)
 }
 
 fn category_filter(index: usize) -> Option<&'static str> {
@@ -488,10 +484,7 @@ fn category_label(index: usize) -> &'static str {
     if index == 0 {
         "全部分类"
     } else {
-        CATEGORIES
-            .get(index - 1)
-            .copied()
-            .unwrap_or("全部分类")
+        CATEGORIES.get(index - 1).copied().unwrap_or("全部分类")
     }
 }
 
@@ -568,7 +561,9 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                 COMMANDS.len(),
                 visible.len()
             ));
-            ui.label("仅用于参考和复制，不会执行命令；涉及删除、分区或权限修改的操作请先谨慎确认。");
+            ui.label(
+                "仅用于参考和复制，不会执行命令；涉及删除、分区或权限修改的操作请先谨慎确认。",
+            );
             ui.add_space(8.0);
 
             let mut copy_requested: Option<&'static str> = None;
@@ -645,9 +640,7 @@ mod tests {
 
         let files = visible_commands("", 0, 1);
         assert!(!files.is_empty());
-        assert!(files
-            .iter()
-            .all(|entry| entry.category == "文件与目录"));
+        assert!(files.iter().all(|entry| entry.category == "文件与目录"));
 
         let ping = visible_commands("PING", 0, 0);
         assert!(ping.iter().any(|entry| entry.command == "ping"));
