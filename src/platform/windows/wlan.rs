@@ -6,7 +6,7 @@
 #![allow(non_snake_case, non_camel_case_types, dead_code)]
 
 use super::ffi::{GUID, HANDLE};
-use crate::util::{wide, wbuf};
+use crate::util::{wbuf, wide};
 use std::os::raw::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -320,8 +320,13 @@ const _: () = {
     assert!(std::mem::align_of::<WlanConnectionParameters>() == if X64 { 8 } else { 4 });
     assert!(std::mem::offset_of!(WlanConnectionParameters, strProfile) == if X64 { 8 } else { 4 });
     assert!(std::mem::offset_of!(WlanConnectionParameters, pDot11Ssid) == if X64 { 16 } else { 8 });
-    assert!(std::mem::offset_of!(WlanConnectionParameters, pDesiredBssidList) == if X64 { 24 } else { 12 });
-    assert!(std::mem::offset_of!(WlanConnectionParameters, dot11BssType) == if X64 { 32 } else { 16 });
+    assert!(
+        std::mem::offset_of!(WlanConnectionParameters, pDesiredBssidList)
+            == if X64 { 24 } else { 12 }
+    );
+    assert!(
+        std::mem::offset_of!(WlanConnectionParameters, dot11BssType) == if X64 { 32 } else { 16 }
+    );
     assert!(std::mem::offset_of!(WlanConnectionParameters, dwFlags) == if X64 { 36 } else { 20 });
 
     assert!(std::mem::size_of::<WlanNotificationData>() == if X64 { 40 } else { 32 });
@@ -377,11 +382,20 @@ fn item_count(count: u32, maximum: u32) -> Result<usize, u32> {
     }
 }
 
+/// 复制 WLAN 返回的列表，并确保 API 分配的内存在成功或失败时都被释放。
+fn read_list<T: Copy>(list: *mut c_void, maximum: u32) -> Result<Vec<T>, u32> {
+    let _memory = WlanMemory(list);
+    let header = list_header(list)?;
+    let count = item_count(header.dwNumberOfItems, maximum)?;
+    let mut out = Vec::with_capacity(count);
+    for index in 0..count {
+        out.push(unsafe { read_list_item::<T>(list, index) });
+    }
+    Ok(out)
+}
+
 fn guid_eq(a: &GUID, b: &GUID) -> bool {
-    a.Data1 == b.Data1
-        && a.Data2 == b.Data2
-        && a.Data3 == b.Data3
-        && a.Data4 == b.Data4
+    a.Data1 == b.Data1 && a.Data2 == b.Data2 && a.Data3 == b.Data3 && a.Data4 == b.Data4
 }
 
 #[derive(Clone, Copy)]
@@ -450,10 +464,7 @@ impl Drop for NotificationSession {
     }
 }
 
-unsafe extern "system" fn on_notification(
-    data: *mut WlanNotificationData,
-    context: *mut c_void,
-) {
+unsafe extern "system" fn on_notification(data: *mut WlanNotificationData, context: *mut c_void) {
     if data.is_null() || context.is_null() {
         return;
     }
@@ -477,20 +488,17 @@ unsafe extern "system" fn on_notification(
         WLAN_NOTIFICATION_ACM_CONNECTION_COMPLETE
         | WLAN_NOTIFICATION_ACM_CONNECTION_ATTEMPT_FAIL => {
             if !data.pData.is_null() {
-                let reason_offset = std::mem::offset_of!(
-                    WlanConnectionNotificationData,
-                    wlanReasonCode
-                );
+                let reason_offset =
+                    std::mem::offset_of!(WlanConnectionNotificationData, wlanReasonCode);
                 if data.dwDataSize as usize >= reason_offset + 4 {
                     event.reason = Some(std::ptr::read_unaligned(
-                        bytes.add(reason_offset) as *const u32,
+                        bytes.add(reason_offset) as *const u32
                     ));
                 }
-                let ssid_offset =
-                    std::mem::offset_of!(WlanConnectionNotificationData, dot11Ssid);
+                let ssid_offset = std::mem::offset_of!(WlanConnectionNotificationData, dot11Ssid);
                 if data.dwDataSize as usize >= ssid_offset + std::mem::size_of::<Dot11Ssid>() {
                     event.ssid = Some(std::ptr::read_unaligned(
-                        bytes.add(ssid_offset) as *const Dot11Ssid,
+                        bytes.add(ssid_offset) as *const Dot11Ssid
                     ));
                 }
             }
@@ -557,9 +565,7 @@ fn validate_connection_parameters(
     profile: Option<&str>,
     bss_type: u32,
 ) -> Result<(), u32> {
-    if mode == WLAN_CONNECTION_MODE_PROFILE
-        && profile.map_or(true, |value| value.is_empty())
-    {
+    if mode == WLAN_CONNECTION_MODE_PROFILE && profile.map_or(true, |value| value.is_empty()) {
         return Err(ERROR_INVALID_PARAMETER);
     }
     // WlanConnect 对 discovery 模式明确拒绝 dot11_BSS_type_any。
@@ -598,7 +604,9 @@ fn connection_event_outcome(
             if event.reason == Some(ERROR_SUCCESS) {
                 Some(ConnectOutcome::Connected)
             } else {
-                Some(ConnectOutcome::Failed(event.reason.or(*last_attempt_failure)))
+                Some(ConnectOutcome::Failed(
+                    event.reason.or(*last_attempt_failure),
+                ))
             }
         }
         _ => None,
@@ -642,56 +650,28 @@ impl Client {
         if code != ERROR_SUCCESS {
             return Err(code);
         }
-        let _memory = WlanMemory(list);
-        let header = list_header(list)?;
-        let count = item_count(header.dwNumberOfItems, 256)?;
-        let mut out = Vec::with_capacity(count);
-        for i in 0..count {
-            out.push(unsafe { read_list_item::<WlanInterfaceInfo>(list, i) });
-        }
-        Ok(out)
+        read_list::<WlanInterfaceInfo>(list, 256)
     }
 
     pub fn available_networks(&self, guid: &GUID) -> Result<Vec<WlanAvailableNetwork>, u32> {
         let mut list: *mut c_void = std::ptr::null_mut();
         let code = unsafe {
-            WlanGetAvailableNetworkList(
-                self.handle,
-                guid,
-                0,
-                std::ptr::null_mut(),
-                &mut list,
-            )
+            WlanGetAvailableNetworkList(self.handle, guid, 0, std::ptr::null_mut(), &mut list)
         };
         if code != ERROR_SUCCESS {
             return Err(code);
         }
-        let _memory = WlanMemory(list);
-        let header = list_header(list)?;
-        let count = item_count(header.dwNumberOfItems, 4096)?;
-        let mut out = Vec::with_capacity(count);
-        for i in 0..count {
-            out.push(unsafe { read_list_item::<WlanAvailableNetwork>(list, i) });
-        }
-        Ok(out)
+        read_list::<WlanAvailableNetwork>(list, 4096)
     }
 
     pub fn profiles(&self, guid: &GUID) -> Result<Vec<WlanProfileInfo>, u32> {
         let mut list: *mut c_void = std::ptr::null_mut();
-        let code = unsafe {
-            WlanGetProfileList(self.handle, guid, std::ptr::null_mut(), &mut list)
-        };
+        let code =
+            unsafe { WlanGetProfileList(self.handle, guid, std::ptr::null_mut(), &mut list) };
         if code != ERROR_SUCCESS {
             return Err(code);
         }
-        let _memory = WlanMemory(list);
-        let header = list_header(list)?;
-        let count = item_count(header.dwNumberOfItems, 4096)?;
-        let mut out = Vec::with_capacity(count);
-        for i in 0..count {
-            out.push(unsafe { read_list_item::<WlanProfileInfo>(list, i) });
-        }
-        Ok(out)
+        read_list::<WlanProfileInfo>(list, 4096)
     }
 
     pub fn current_connection(&self, guid: &GUID) -> Result<WlanConnectionAttributes, u32> {
@@ -746,7 +726,10 @@ impl Client {
         let event = match wait_matching(
             &rx,
             guid,
-            &[WLAN_NOTIFICATION_ACM_SCAN_COMPLETE, WLAN_NOTIFICATION_ACM_SCAN_FAIL],
+            &[
+                WLAN_NOTIFICATION_ACM_SCAN_COMPLETE,
+                WLAN_NOTIFICATION_ACM_SCAN_FAIL,
+            ],
             deadline,
             cancel,
         ) {
@@ -783,23 +766,14 @@ impl Client {
         let profile_w = profile.map(wide);
         let parameters = WlanConnectionParameters {
             wlanConnectionMode: mode,
-            strProfile: profile_w
-                .as_ref()
-                .map_or(std::ptr::null(), |v| v.as_ptr()),
+            strProfile: profile_w.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
             pDot11Ssid: ssid as *const Dot11Ssid as *mut Dot11Ssid,
             pDesiredBssidList: std::ptr::null_mut(),
             dot11BssType: bss_type,
             dwFlags: 0, // 开放网络使用临时发现模式，不持久化配置
         };
         let (_session, rx) = NotificationSession::new(self.handle)?;
-        let code = unsafe {
-            WlanConnect(
-                self.handle,
-                guid,
-                &parameters,
-                std::ptr::null_mut(),
-            )
-        };
+        let code = unsafe { WlanConnect(self.handle, guid, &parameters, std::ptr::null_mut()) };
         if code != ERROR_SUCCESS {
             return Err(code);
         }
@@ -822,8 +796,7 @@ impl Client {
                 Err(WaitControl::Timeout) => return Ok(ConnectOutcome::Timeout),
                 Err(WaitControl::Failed) => return Err(ERROR_GEN_FAILURE),
             };
-            if let Some(outcome) =
-                connection_event_outcome(&event, ssid, &mut last_attempt_failure)
+            if let Some(outcome) = connection_event_outcome(&event, ssid, &mut last_attempt_failure)
             {
                 return Ok(outcome);
             }
@@ -911,6 +884,26 @@ mod tests {
     }
 
     #[test]
+    fn list_items_use_header_offset_and_unaligned_reads() {
+        let first = Dot11Ssid::from_bytes(b"one").unwrap();
+        let second = Dot11Ssid::from_bytes(b"two").unwrap();
+        let item_size = std::mem::size_of::<Dot11Ssid>();
+        let mut bytes = vec![0u8; 8 + 2 * item_size];
+        unsafe {
+            std::ptr::write_unaligned(bytes.as_mut_ptr().add(8) as *mut Dot11Ssid, first);
+            std::ptr::write_unaligned(
+                bytes.as_mut_ptr().add(8 + item_size) as *mut Dot11Ssid,
+                second,
+            );
+        }
+        let list = bytes.as_mut_ptr() as *mut std::os::raw::c_void;
+        let first_read = unsafe { read_list_item::<Dot11Ssid>(list, 0) };
+        let second_read = unsafe { read_list_item::<Dot11Ssid>(list, 1) };
+        assert_eq!(first_read.bytes(), b"one");
+        assert_eq!(second_read.bytes(), b"two");
+    }
+
+    #[test]
     fn connection_parameters_reject_invalid_discovery_and_profile_values() {
         assert_eq!(
             validate_connection_parameters(
@@ -928,18 +921,13 @@ mod tests {
             ),
             Err(ERROR_INVALID_PARAMETER)
         );
-        assert!(validate_connection_parameters(
-            WLAN_CONNECTION_MODE_DISCOVERY_UNSECURE,
-            None,
-            1,
-        )
-        .is_ok());
-        assert!(validate_connection_parameters(
-            WLAN_CONNECTION_MODE_PROFILE,
-            Some("Home"),
-            1,
-        )
-        .is_ok());
+        assert!(
+            validate_connection_parameters(WLAN_CONNECTION_MODE_DISCOVERY_UNSECURE, None, 1,)
+                .is_ok()
+        );
+        assert!(
+            validate_connection_parameters(WLAN_CONNECTION_MODE_PROFILE, Some("Home"), 1,).is_ok()
+        );
         assert_eq!(
             validate_connection_parameters(WLAN_CONNECTION_MODE_PROFILE, Some(""), 1),
             Err(ERROR_INVALID_PARAMETER)
@@ -982,11 +970,7 @@ mod tests {
         assert!(event.ssid.as_ref().unwrap().same_bytes(&target));
     }
 
-    fn connection_event(
-        code: u32,
-        ssid: &Dot11Ssid,
-        reason: Option<u32>,
-    ) -> NotificationEvent {
+    fn connection_event(code: u32, ssid: &Dot11Ssid, reason: Option<u32>) -> NotificationEvent {
         NotificationEvent {
             code,
             guid: GUID {

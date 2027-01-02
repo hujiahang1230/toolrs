@@ -58,10 +58,7 @@ pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
         let padding = first_pad.map(|p| 4 - p).unwrap_or(0);
         if let Some(p) = first_pad {
             // 只允许最后一组的末尾出现 1 个或 2 个 '='，且不能夹在数据中。
-            if p < 2
-                || group[p..].iter().any(|&c| c != b'=')
-                || group_index + 1 != group_count
-            {
+            if p < 2 || group[p..].iter().any(|&c| c != b'=') || group_index + 1 != group_count {
                 return Err("填充位置错误".into());
             }
         }
@@ -114,10 +111,7 @@ pub fn uuid_v4_from(rand: &[u8; 16]) -> String {
 
 /// 带显式耗尽信号的拒绝采样：随机源返回 `None` 时返回 `None`，
 /// 绝不把 0 当作随机字节或密码字符回退。
-fn try_random_below(
-    next_byte: &mut dyn FnMut() -> Option<u8>,
-    n: usize,
-) -> Option<usize> {
+fn try_random_below(next_byte: &mut dyn FnMut() -> Option<u8>, n: usize) -> Option<usize> {
     assert!(n >= 1 && n <= 256);
     let limit = 256 - (256 % n); // [0, limit) 均匀
     loop {

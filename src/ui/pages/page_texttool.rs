@@ -84,10 +84,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                                 .interactive(false)
                                 .font(egui::TextStyle::Monospace),
                         );
-                        ui.label("密码默认遮蔽，不写入日志；只有明确显示并点击复制时才写入系统剪贴板。");
+                        ui.label(
+                            "密码默认遮蔽，不写入日志；只有明确显示并点击复制时才写入系统剪贴板。",
+                        );
                         if ui.button("复制密码").with_mouse().clicked() {
                             if !state.password_reveal {
-                                state.notify_warning("密码仍被遮蔽", "请先勾选“显示”，再选择复制。");
+                                state
+                                    .notify_warning("密码仍被遮蔽", "请先勾选“显示”，再选择复制。");
                             } else {
                                 match crate::platform::windows::clipboard::set_text(
                                     &state.password_output,

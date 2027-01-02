@@ -261,8 +261,8 @@ pub(crate) fn trigger_of(xml: &str) -> Option<String> {
     let triggers = find_xml_element(xml, "Triggers")?;
     let logon = has_xml_element(triggers, "LogonTrigger")
         || has_xml_element(triggers, "LogonOrBootTrigger");
-    let boot = has_xml_element(triggers, "BootTrigger")
-        || has_xml_element(triggers, "LogonOrBootTrigger");
+    let boot =
+        has_xml_element(triggers, "BootTrigger") || has_xml_element(triggers, "LogonOrBootTrigger");
     match (logon, boot) {
         (true, true) => Some("登录/启动".into()),
         (true, false) => Some("登录".into()),
@@ -395,7 +395,8 @@ mod tests {
         assert_eq!(trigger_of(xml).as_deref(), Some("登录"));
         assert_eq!(author_of(xml), "A &lt; B");
 
-        let commented = r#"<Task><Triggers><!-- <LogonTrigger/> --><TimeTrigger/></Triggers></Task>"#;
+        let commented =
+            r#"<Task><Triggers><!-- <LogonTrigger/> --><TimeTrigger/></Triggers></Task>"#;
         assert_eq!(trigger_of(commented), None);
     }
 

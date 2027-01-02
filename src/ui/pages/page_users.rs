@@ -245,9 +245,7 @@ fn remove_member(state: &mut AppState) {
         state.notify_info("请先在左侧选中一个组");
         return;
     };
-    if state.members_group.is_empty()
-        || !state.members_group.eq_ignore_ascii_case(&selected)
-    {
+    if state.members_group.is_empty() || !state.members_group.eq_ignore_ascii_case(&selected) {
         state.notify_info("成员列表不属于当前组，请重新查询当前组的成员");
         return;
     }

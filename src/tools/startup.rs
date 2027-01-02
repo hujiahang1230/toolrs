@@ -473,8 +473,7 @@ fn move_reg_value(hive: ffi::HKEY, src_sub: &str, dst_sub: &str, val: &str) -> R
 fn rename_file(from: &str, to: &str) -> Result<(), String> {
     let from_api = crate::tools::scan::api_path(from);
     let to_api = crate::tools::scan::api_path(to);
-    std::fs::rename(&from_api, &to_api)
-        .map_err(|e| format!("重命名失败 ({from} → {to}): {e}"))
+    std::fs::rename(&from_api, &to_api).map_err(|e| format!("重命名失败 ({from} → {to}): {e}"))
 }
 
 /// 启用/禁用启动项

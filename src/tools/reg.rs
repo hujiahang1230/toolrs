@@ -66,7 +66,11 @@ pub fn normalize_path(path: &str) -> Result<String, String> {
 
 fn open_key(hive: ffi::HKEY, sub: &str, create: bool) -> Result<ffi::HKEY, String> {
     let s = wide(sub);
-    let sub_ptr = if sub.is_empty() { std::ptr::null() } else { s.as_ptr() };
+    let sub_ptr = if sub.is_empty() {
+        std::ptr::null()
+    } else {
+        s.as_ptr()
+    };
     let mut key: ffi::HKEY = 0;
     let access = if create {
         ffi::KEY_READ | ffi::KEY_WRITE | ffi::KEY_WOW64_64KEY
@@ -431,7 +435,10 @@ mod tests {
         for (input, expected) in [
             ("HKCU", "HKEY_CURRENT_USER"),
             ("HKEY_CURRENT_USER", "HKEY_CURRENT_USER"),
-            ("hkcu\\Software\\ToolRS", "HKEY_CURRENT_USER\\Software\\ToolRS"),
+            (
+                "hkcu\\Software\\ToolRS",
+                "HKEY_CURRENT_USER\\Software\\ToolRS",
+            ),
             (
                 "HKEY_LOCAL_MACHINE/SOFTWARE",
                 "HKEY_LOCAL_MACHINE\\SOFTWARE",
