@@ -1,13 +1,15 @@
 //! 主题 Token：浅/深双色的玻璃表面映射为 egui `Visuals`。
-//! 尺寸常量集中于此：侧栏 248/72、顶栏 60、底栏 28、页边距 24、卡片内边距 16、圆角 10。
+//! 尺寸常量集中于此：侧栏默认 248/72（展开可拖动 180–420）、顶栏 60、底栏 28、页边距 24、卡片内边距 16、圆角 10。
 
 use crate::core::settings::ThemeMode;
 use eframe::egui;
 use egui::{Color32, CornerRadius, Stroke};
 
-/// 侧栏展开/折叠宽度
+/// 侧栏默认展开/折叠宽度，以及展开模式的拖拽范围（均包含面板边距）
 pub const SIDEBAR_W: f32 = 248.0;
 pub const SIDEBAR_W_COLLAPSED: f32 = 72.0;
+pub const SIDEBAR_W_MIN: f32 = 180.0;
+pub const SIDEBAR_W_MAX: f32 = 420.0;
 /// 顶部栏 / 底部状态栏高度
 pub const HEADER_H: f32 = 60.0;
 pub const FOOTER_H: f32 = 28.0;

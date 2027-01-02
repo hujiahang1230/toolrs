@@ -5,12 +5,19 @@ use crate::core::events::{OperationRequest, OperationRisk};
 use crate::ui::components::mouse::MouseResponseExt;
 use crate::ui::components::{
     card::card,
-    data_table::{data_table_rows, ColSpec},
+    data_table::{data_table_rows_with_context, ColSpec},
     page_scaffold::page_scaffold,
     search_box::search_box,
 };
 use crate::ui::theme::Palette;
 use eframe::egui::{TextEdit, Ui};
+
+#[derive(Clone, Copy)]
+enum ServiceMenuAction {
+    Query,
+    Start,
+    Stop,
+}
 
 pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     if !state.svc_loaded {
@@ -19,7 +26,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
     page_scaffold(
         ui,
         "服务",
-        "服务控制管理器中的服务列表；启动/停止需要管理员权限。",
+        "服务控制管理器中的服务列表；启动/停止需要管理员权限。右键服务可查询、启动或停止。",
         |ui| {
             let filter = state.svc_filter.to_lowercase();
             let indices: Vec<usize> = state
@@ -72,7 +79,8 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     })
                     .collect();
                 let mut sel = state.svc_selected;
-                data_table_rows(
+                let mut menu_action = None;
+                data_table_rows_with_context(
                     ui,
                     "services",
                     &["服务名", "显示名称", "状态", "类型"],
@@ -84,8 +92,32 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     ],
                     &rows,
                     &mut sel,
+                    |row, ui| {
+                        if ui.button("查询详情").with_mouse().clicked() {
+                            menu_action = Some((row, ServiceMenuAction::Query));
+                            ui.close();
+                        } else if ui.button("启动服务").with_mouse().clicked() {
+                            menu_action = Some((row, ServiceMenuAction::Start));
+                            ui.close();
+                        } else if ui.button("停止服务").with_mouse().clicked() {
+                            menu_action = Some((row, ServiceMenuAction::Stop));
+                            ui.close();
+                        }
+                    },
                 );
                 state.svc_selected = sel;
+                if let Some((row, action)) = menu_action {
+                    state.svc_selected = Some(row);
+                    match action {
+                        ServiceMenuAction::Query => state.query_selected_service(),
+                        ServiceMenuAction::Start => {
+                            if state.ensure_admin("启动服务") {
+                                state.start_selected_service();
+                            }
+                        }
+                        ServiceMenuAction::Stop => stop_selected(state, &indices),
+                    }
+                }
             });
 
             if !state.svc_detail.is_empty() {

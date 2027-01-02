@@ -1,7 +1,7 @@
 # ToolRS — Windows System Toolkit
 
 A portable, single-file Windows desktop toolkit written in **Rust + egui (eframe)**:
-29 built-in tools for inspecting and maintaining Windows 10/11 (x64). No installer,
+30 built-in tools for inspecting and maintaining Windows 10/11 (x64). No installer,
 no runtime dependencies — just `toolrs.exe`.
 
 > **Verification status**: compilation, unit tests and the release pipeline are verified
@@ -16,16 +16,16 @@ no runtime dependencies — just `toolrs.exe`.
 > probes, host Rust assertions, and real `wlan.rs` type-checks with temporary `std/alloc` shims for
 > x64/x86 have passed, but do not constitute full ABI or device validation.
 
-## Features (29 pages)
+## Features (30 pages)
 
 - **Overview / System** — dashboard, system info, hardware inventory, read-only diagnostics with a 0–100 health score and HTML report export.
 - **Performance & processes** — live CPU/memory/network/disk charts, process list with detail panel and confirm-guarded termination (with PID-reuse revalidation), services management via SCM.
 - **Network & Wi-Fi** — adapters, TCP connection table, port probe, ping and DNS lookup tools; wireless interface/profile listing, current-connection details, on-demand scans, connecting to saved profiles or discovering open networks, and disconnecting. Saved profiles can reveal a text password after administrator confirmation; it is masked by default, session-only, and copyable. ToolRS does not log, export, or persist passwords itself; copying writes only to the system clipboard, and configurations without a plaintext key are reported explicitly (Windows may request precise-location permission).
 - **Files** — SHA-256 hashing, big-file / filename search, disk-usage analysis, duplicate finder (size → partial hash → full SHA-256, deletes go to the Recycle Bin), file-unlock via Restart Manager, batch rename with preview/conflict detection/two-phase rename/undo, and a screenshot editor (full screen / other active window / region / monitor, zoomable preview, crop, rotate/flip, rectangle/arrow/text annotations, undo, session history, quick PNG save, PNG/BMP export and annotated clipboard copy).
 - **System configuration** — registry browser/editor, startup-item manager (registry, folders, scheduled tasks, services, browser extensions), installed-program uninstall launcher, local users & groups, visual Hosts rules editor, privacy cleanup (10 categories), in-memory clipboard history, timed shutdown/reboot with countdown.
-- **Utilities & settings** — Windows error-code lookup, text tools (SHA-256/Base64/UUID/password generation), light/dark/system themes, persisted preferences.
+- **Utilities & settings** — searchable CMD/PowerShell command reference with category filters and one-click copy (reference only, never executes commands), Windows error-code lookup, text tools (SHA-256/Base64/UUID/password generation), light/dark/system themes, persisted preferences.
 
-Productivity touches: **`Ctrl+K` global search** across all pages, eight collapsible sidebar modules with optional favorites/recent shortcuts, a customizable preferences file path, a **task center** for background jobs (progress/cancel), an L0–L3 risk model with strong confirmations for destructive actions, and CSV/TSV export from every table (right-click).
+Productivity touches: **`Ctrl+K` global search** across all pages, eight collapsible sidebar modules with optional favorites/recent shortcuts, a sidebar whose expanded width can be dragged between 180–420 px, a customizable preferences file path, a **task center** for background jobs (progress/cancel), an L0–L3 risk model with strong confirmations for destructive actions, and CSV/TSV export from every table (right-click).
 
 ## Architecture
 

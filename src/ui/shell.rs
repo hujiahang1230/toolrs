@@ -2,28 +2,39 @@
 
 use crate::app_state::{AppState, PageId};
 use crate::ui::pages;
-use crate::ui::theme::{Palette, FOOTER_H, HEADER_H, PAGE_MARGIN, SIDEBAR_W, SIDEBAR_W_COLLAPSED};
+use crate::ui::theme::{
+    Palette, FOOTER_H, HEADER_H, PAGE_MARGIN, SIDEBAR_W, SIDEBAR_W_COLLAPSED, SIDEBAR_W_MAX,
+    SIDEBAR_W_MIN,
+};
 use eframe::egui::{self, Frame, Margin, ScrollArea, Stroke, Ui};
 
 pub fn show_shell(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
-    // 左侧导航
-    let sidebar_w = if state.navigation.sidebar_collapsed {
-        SIDEBAR_W_COLLAPSED
+    // 左侧导航：展开模式可拖动右侧边框调整宽度；折叠与展开使用不同 ID，
+    // 避免折叠时覆盖先前调整好的展开宽度。
+    let collapsed = state.navigation.sidebar_collapsed;
+    let panel_id = if collapsed {
+        "sidebar_collapsed"
     } else {
-        SIDEBAR_W
+        "sidebar_expanded"
     };
-    egui::Panel::left("sidebar")
-        .exact_size(sidebar_w)
-        .resizable(false)
-        .frame(
-            Frame::NONE
-                .fill(palette.sidebar_bg)
-                .stroke(Stroke::new(1.0, palette.glass_stroke))
-                .inner_margin(Margin::same(10)),
-        )
-        .show(ui, |ui| {
-            crate::ui::navigation::show_navigation(ui, state, palette);
-        });
+    let panel = egui::Panel::left(panel_id).frame(
+        Frame::NONE
+            .fill(palette.sidebar_bg)
+            .stroke(Stroke::new(1.0, palette.glass_stroke))
+            .inner_margin(Margin::same(10)),
+    );
+    let panel = if collapsed {
+        panel.exact_size(SIDEBAR_W_COLLAPSED).resizable(false)
+    } else {
+        panel
+            .default_size(SIDEBAR_W)
+            .min_size(SIDEBAR_W_MIN)
+            .max_size(SIDEBAR_W_MAX)
+            .resizable(true)
+    };
+    panel.show(ui, |ui| {
+        crate::ui::navigation::show_navigation(ui, state, palette);
+    });
 
     // 顶部栏
     egui::Panel::top("header")
@@ -104,6 +115,7 @@ fn show_page(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         PageId::Help => pages::page_help::show(ui, state, palette),
         PageId::ErrorCode => pages::page_errcode::show(ui, state, palette),
         PageId::TextTool => pages::page_texttool::show(ui, state, palette),
+        PageId::Commands => pages::page_commands::show(ui, state, palette),
         PageId::Clipboard => pages::page_cliphist::show(ui, state, palette),
         PageId::HostsRules => pages::page_hosts::show(ui, state, palette),
         PageId::Shutdown => pages::page_shutdown::show(ui, state, palette),

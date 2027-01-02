@@ -60,6 +60,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     let collapsed = state.prefs.sidebar_collapsed;
                     state.set_sidebar_collapsed(collapsed);
                 }
+                ui.label("拖动侧栏右侧边框可调整展开宽度，也可收起为图标模式。");
                 if ui
                     .checkbox(&mut state.prefs.show_status_bar, "显示底部状态栏")
                     .with_mouse()
