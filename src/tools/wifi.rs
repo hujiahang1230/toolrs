@@ -127,6 +127,37 @@ impl Profile {
     }
 }
 
+/// 明文 Wi-Fi 密码仅保存于当前页面会话。Debug 始终脱敏，避免状态或日志
+/// 无意中输出密码；调用方只能通过显式的复制操作使用 `as_str`。
+#[derive(PartialEq, Eq)]
+pub struct ProfilePassword(String);
+
+impl ProfilePassword {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn masked(&self) -> &'static str {
+        "••••••••"
+    }
+}
+
+impl std::fmt::Debug for ProfilePassword {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ProfilePassword([redacted])")
+    }
+}
+
+pub struct WifiProfileKeyOutput {
+    pub interface: Interface,
+    pub profile_name: String,
+    pub password: ProfilePassword,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Network {
     pub ssid: Ssid,
@@ -380,6 +411,46 @@ pub fn profiles(interface: &Interface) -> Result<Vec<Profile>, String> {
         .map_err(|e| api_error("读取 Wi-Fi 配置", e))
 }
 
+fn profile_key_error(code: u32) -> String {
+    if code == wlan::ERROR_ACCESS_DENIED {
+        "读取 Wi-Fi 密码失败：访问被拒绝。请以管理员身份运行 ToolRS 后重试。".into()
+    } else {
+        format!("读取 Wi-Fi 密码失败：{}", os_error(code))
+    }
+}
+
+/// 在用户确认并具备管理员权限后读取一个已保存配置的文本密码。
+/// 返回前不写日志，也不把整段 profile XML 暴露给 UI 或任务历史。
+pub fn profile_password(
+    interface: &Interface,
+    profile_name: &str,
+    cancel: &AtomicBool,
+) -> Result<WifiProfileKeyOutput, String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err("已取消".into());
+    }
+    if profile_name.is_empty() {
+        return Err("请选择要查看密码的 Wi-Fi 配置".into());
+    }
+    let client = wlan::Client::open().map_err(profile_key_error)?;
+    let key = client
+        .profile_key(&interface.guid, profile_name)
+        .map_err(|error| match error {
+            wlan::ProfileKeyError::Api(code) => profile_key_error(code),
+            wlan::ProfileKeyError::Invalid(message) => {
+                format!("读取 Wi-Fi 密码失败：{message}")
+            }
+        })?;
+    if cancel.load(Ordering::SeqCst) {
+        return Err("已取消".into());
+    }
+    Ok(WifiProfileKeyOutput {
+        interface: interface.clone(),
+        profile_name: profile_name.to_string(),
+        password: ProfilePassword::new(key.key_material.into_string()),
+    })
+}
+
 pub fn current_connection(interface: &Interface) -> Result<CurrentConnection, String> {
     let client = wlan::Client::open().map_err(|e| api_error("打开 WLAN", e))?;
     let raw = client
@@ -535,6 +606,14 @@ mod tests {
             format_bssid(&[0x00, 0x1a, 0x2b, 0x3c, 0x4d, 0xff]),
             "00:1A:2B:3C:4D:FF"
         );
+    }
+
+    #[test]
+    fn profile_password_debug_and_mask_never_expose_the_value() {
+        let password = ProfilePassword::new("p&ss<word>".into());
+        assert_eq!(password.as_str(), "p&ss<word>");
+        assert_eq!(password.masked(), "••••••••");
+        assert!(!format!("{password:?}").contains("p&ss"));
     }
 
     #[test]

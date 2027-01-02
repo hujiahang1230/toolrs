@@ -41,6 +41,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         }
                     });
                 if combo_index != current_index {
+                    state.clear_wifi_profile_password();
                     state.wifi.select_interface(combo_index);
                 }
                 if ui.button("刷新网卡").with_mouse().clicked() {
@@ -61,8 +62,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         state.task_ui.wifi_scan_task
                     } else if state.task_running(state.task_ui.wifi_connect_task) {
                         state.task_ui.wifi_connect_task
-                    } else {
+                    } else if state.task_running(state.task_ui.wifi_disconnect_task) {
                         state.task_ui.wifi_disconnect_task
+                    } else if state.task_running(state.task_ui.wifi_profile_key_task) {
+                        state.task_ui.wifi_profile_key_task
+                    } else {
+                        0
                     };
                     state.cancel_task(task);
                 }
@@ -245,7 +250,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         .iter()
                         .map(|profile| vec![profile.name.clone(), profile.scope().into()])
                         .collect();
-                    let mut selected = None;
+                    let mut selected = state.wifi.profile_selected;
                     data_table_rows(
                         ui,
                         "wifi_profiles",
@@ -254,9 +259,62 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         &rows,
                         &mut selected,
                     );
+                    state.select_wifi_profile(selected);
+
+                    let can_view = state.wifi.selected_profile().is_some()
+                        && !state.wifi_task_busy();
+                    if ui
+                        .add_enabled(can_view, Button::new("查看密码"))
+                        .with_mouse()
+                        .on_hover_text("需管理员权限；密码默认隐藏，仅当前会话保留")
+                        .clicked()
+                    {
+                        state.request_wifi_profile_password();
+                    }
+
+                    if state.wifi.profile_password.is_some() {
+                        ui.add_space(6.0);
+                        let profile_name = state
+                            .wifi
+                            .profile_password_profile
+                            .clone()
+                            .unwrap_or_default();
+                        let mut reveal = state.wifi.profile_password_revealed;
+                        let mut copy_requested = false;
+                        let mut clear_requested = false;
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(format!("配置“{profile_name}”的密码："));
+                            ui.checkbox(&mut reveal, "显示");
+                            if ui
+                                .add_enabled(reveal, Button::new("复制密码"))
+                                .with_mouse()
+                                .clicked()
+                            {
+                                copy_requested = true;
+                            }
+                            if ui.button("清除").with_mouse().clicked() {
+                                clear_requested = true;
+                            }
+                        });
+                        if clear_requested {
+                            state.clear_wifi_profile_password();
+                        } else {
+                            state.wifi.profile_password_revealed = reveal;
+                            if reveal {
+                                if let Some(password) = state.wifi.profile_password.as_ref() {
+                                    ui.add(Label::new(password.as_str().to_string()).wrap());
+                                }
+                            } else if let Some(password) = state.wifi.profile_password.as_ref() {
+                                ui.label(password.masked());
+                            }
+                            if copy_requested {
+                                state.copy_wifi_profile_password();
+                            }
+                        }
+                    }
                 }
                 ui.add(
-                    Label::new("可见网络连接时会自动使用已有配置；新增加密网络请在 Windows Wi-Fi 设置中完成，ToolRS 不保存密码。")
+                    Label::new("可见网络连接时会自动使用已有配置；新增加密网络请在 Windows Wi-Fi 设置中完成。ToolRS 不保存或导出密码；查看密码需管理员确认，默认隐藏且仅当前会话保留。复制会写入系统剪贴板。")
                         .wrap(),
                 );
             });

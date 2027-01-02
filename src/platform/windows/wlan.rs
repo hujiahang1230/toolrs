@@ -1,7 +1,8 @@
 //! Native Wi-Fi (wlanapi) 安全封装。
 //!
 //! WLAN API 分配的列表必须交给 `WlanFreeMemory`；通知回调只拷贝本次操作
-//! 需要的 GUID、原因码和 SSID，不拷贝profile XML（其中可能包含密钥）。
+//! 需要的 GUID、原因码和 SSID，不拷贝 profile XML。仅显式的 `profile_key`
+//! 方法在用户确认后获取配置，并在平台层仅提取校验后的 keyMaterial，不写日志。
 
 #![allow(non_snake_case, non_camel_case_types, dead_code)]
 
@@ -31,6 +32,7 @@ pub const WLAN_AVAILABLE_NETWORK_CONNECTED: u32 = 0x0000_0001;
 pub const WLAN_AVAILABLE_NETWORK_HAS_PROFILE: u32 = 0x0000_0002;
 pub const WLAN_PROFILE_GROUP_POLICY: u32 = 0x0000_0001;
 pub const WLAN_PROFILE_USER: u32 = 0x0000_0002;
+pub const WLAN_PROFILE_GET_PLAINTEXT_KEY: u32 = 0x0000_0004;
 
 pub const WLAN_NOTIFICATION_ACM_SCAN_COMPLETE: u32 = 7;
 pub const WLAN_NOTIFICATION_ACM_SCAN_FAIL: u32 = 8;
@@ -223,6 +225,15 @@ extern "system" {
         pReserved: *mut c_void,
         ppProfileList: *mut *mut c_void,
     ) -> u32;
+    fn WlanGetProfile(
+        hClientHandle: HANDLE,
+        pInterfaceGuid: *const GUID,
+        strProfileName: *const u16,
+        pReserved: *mut c_void,
+        pstrProfileXml: *mut *mut u16,
+        pdwFlags: *mut u32,
+        pdwGrantedAccess: *mut u32,
+    ) -> u32;
     fn WlanQueryInterface(
         hClientHandle: HANDLE,
         pInterfaceGuid: *const GUID,
@@ -285,6 +296,7 @@ const _: () = {
     assert!(WLAN_AVAILABLE_NETWORK_HAS_PROFILE == 2);
     assert!(WLAN_PROFILE_GROUP_POLICY == 1);
     assert!(WLAN_PROFILE_USER == 2);
+    assert!(WLAN_PROFILE_GET_PLAINTEXT_KEY == 0x0000_0004);
 
     assert!(std::mem::size_of::<GUID>() == 16);
     assert!(std::mem::align_of::<GUID>() == 4);
@@ -619,6 +631,80 @@ pub enum DisconnectOutcome {
     Timeout,
 }
 
+/// 只保存校验后的明文密钥字段，Debug 永远脱敏。
+#[derive(PartialEq, Eq)]
+pub struct ProfileKeyMaterial(String);
+
+impl ProfileKeyMaterial {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl std::fmt::Debug for ProfileKeyMaterial {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ProfileKeyMaterial([redacted])")
+    }
+}
+
+pub struct ProfileKey {
+    pub key_material: ProfileKeyMaterial,
+}
+
+impl std::fmt::Debug for ProfileKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProfileKey")
+            .field("key_material", &self.key_material)
+            .finish()
+    }
+}
+
+/// API 错误与配置语义错误分开，确保错误文本不会包含 XML 或密钥内容。
+#[derive(Debug)]
+pub enum ProfileKeyError {
+    Api(u32),
+    Invalid(&'static str),
+}
+
+/// 从 WLAN Profile XML 中只提取并校验 sharedKey/keyMaterial。
+/// 开放网络、企业认证或加密材料都会返回明确错误，不构造密码。
+pub(crate) fn parse_profile_key(xml: &str) -> Result<ProfileKey, ProfileKeyError> {
+    let shared = crate::util::xml::find_element(xml, "sharedKey").ok_or(
+        ProfileKeyError::Invalid("该 Wi-Fi 配置没有 sharedKey，可能是开放网络或企业认证配置"),
+    )?;
+    let key_type_raw = crate::util::xml::find_element(shared, "keyType")
+        .ok_or(ProfileKeyError::Invalid("该配置没有 keyType 字段"))?;
+    let key_type = crate::util::xml::text_content(key_type_raw)
+        .ok_or(ProfileKeyError::Invalid("该配置的 keyType 格式不受支持"))?;
+    if key_type.trim() != "passPhrase" {
+        return Err(ProfileKeyError::Invalid("该配置不包含可显示的文本密码"));
+    }
+    let protected_raw = crate::util::xml::find_element(shared, "protected")
+        .ok_or(ProfileKeyError::Invalid("该配置没有 protected 字段"))?;
+    let protected = crate::util::xml::text_content(protected_raw)
+        .ok_or(ProfileKeyError::Invalid("该配置的 protected 格式不受支持"))?;
+    if !protected.trim().eq_ignore_ascii_case("false") {
+        return Err(ProfileKeyError::Invalid(
+            "Windows 返回的是加密密钥，无法显示明文密码",
+        ));
+    }
+    let key_material_raw = crate::util::xml::find_element(shared, "keyMaterial")
+        .ok_or(ProfileKeyError::Invalid("该配置没有 keyMaterial 密码字段"))?;
+    let value = crate::util::xml::text_content(key_material_raw)
+        .ok_or(ProfileKeyError::Invalid("该配置的密码字段格式不受支持"))?;
+    if value.is_empty() {
+        return Err(ProfileKeyError::Invalid("该配置的密码为空"));
+    }
+    Ok(ProfileKey {
+        key_material: ProfileKeyMaterial(value),
+    })
+}
+
 pub struct Client {
     handle: HANDLE,
 }
@@ -672,6 +758,44 @@ impl Client {
             return Err(code);
         }
         read_list::<WlanProfileInfo>(list, 4096)
+    }
+
+    /// 获取指定配置的明文密钥。明确传入明文密钥标志，并在平台层立即解析；
+    /// 不向调用方返回整段 profile XML，也不会把 XML 写入日志或持久化状态。
+    pub fn profile_key(
+        &self,
+        guid: &GUID,
+        profile_name: &str,
+    ) -> Result<ProfileKey, ProfileKeyError> {
+        if profile_name.is_empty() {
+            return Err(ProfileKeyError::Api(ERROR_INVALID_PARAMETER));
+        }
+        let profile_name_w = wide(profile_name);
+        let mut xml = std::ptr::null_mut();
+        let mut flags = WLAN_PROFILE_GET_PLAINTEXT_KEY;
+        let code = unsafe {
+            WlanGetProfile(
+                self.handle,
+                guid,
+                profile_name_w.as_ptr(),
+                std::ptr::null_mut(),
+                &mut xml,
+                &mut flags,
+                std::ptr::null_mut(),
+            )
+        };
+        let _memory = WlanMemory(xml as *mut c_void);
+        if code != ERROR_SUCCESS {
+            return Err(ProfileKeyError::Api(code));
+        }
+        if xml.is_null() {
+            return Err(ProfileKeyError::Api(ERROR_INVALID_DATA));
+        }
+        let xml_text = unsafe { crate::util::wstr(xml) };
+        let result = parse_profile_key(&xml_text);
+        // 整段 XML 只在平台层短期存在，解析后立即放弃，不交给上层。
+        drop(xml_text);
+        result
     }
 
     pub fn current_connection(&self, guid: &GUID) -> Result<WlanConnectionAttributes, u32> {
@@ -862,6 +986,30 @@ pub fn reason_code_to_string(code: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn profile_key_parser_handles_namespaces_entities_and_redacts_debug() {
+        let xml = r#"<WLANProfile xmlns:w="urn:test"><w:sharedKey><w:keyType>passPhrase</w:keyType><w:protected>false</w:protected><w:keyMaterial>p&amp;ss&#x21;</w:keyMaterial></w:sharedKey></WLANProfile>"#;
+        let key = parse_profile_key(xml).unwrap();
+        assert_eq!(key.key_material.as_str(), "p&ss!");
+        assert!(!format!("{key:?}").contains("p&ss"));
+    }
+
+    #[test]
+    fn profile_key_parser_rejects_protected_and_missing_keys() {
+        let protected = r#"<WLANProfile><sharedKey><keyType>passPhrase</keyType><protected>true</protected><keyMaterial>do-not-display</keyMaterial></sharedKey></WLANProfile>"#;
+        let error = parse_profile_key(protected).unwrap_err();
+        assert!(!format!("{error:?}").contains("do-not-display"));
+        assert!(matches!(
+            error,
+            ProfileKeyError::Invalid(message) if message.contains("加密")
+        ));
+        assert!(parse_profile_key("<WLANProfile/>").is_err());
+        let network_key = r#"<WLANProfile><sharedKey><keyType>networkKey</keyType><protected>false</protected><keyMaterial>0123456789</keyMaterial></sharedKey></WLANProfile>"#;
+        assert!(parse_profile_key(network_key).is_err());
+        let empty = r#"<WLANProfile><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial></keyMaterial></sharedKey></WLANProfile>"#;
+        assert!(parse_profile_key(empty).is_err());
+    }
 
     #[test]
     fn ssid_roundtrip_uses_only_declared_length() {

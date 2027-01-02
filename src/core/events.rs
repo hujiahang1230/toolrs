@@ -73,6 +73,8 @@ pub enum Outcome {
     WifiScan(Result<wifi::WifiScanOutcome, String>),
     WifiConnect(Result<wifi::WifiConnectOutcome, String>),
     WifiDisconnect(Result<wifi::WifiDisconnectOutcome, String>),
+    /// 用户明确确认后读取的单个 Wi-Fi 密码；仅用于页面临时显示，任务历史不保存内容。
+    WifiProfileKey(Result<wifi::WifiProfileKeyOutput, String>),
     Dns(Result<Vec<(String, String, String)>, String>),
     FindBig(Result<find::FindOut, String>),
     FindName(Result<find::FindOut, String>),
