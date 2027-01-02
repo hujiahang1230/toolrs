@@ -24,13 +24,17 @@ struct WatcherState {
 
 extern "system" fn watcher_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize {
     if msg == ffi::WM_NCCREATE {
+        // WM_NCCREATE 的 lparam 指向 CREATESTRUCTW；CreateWindowExW 传入的
+        // lpParam 位于其首字段 lpCreateParams。不能把 lparam 本身当状态指针。
+        if lparam == 0 {
+            return unsafe { ffi::DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         let state = unsafe { *(lparam as *const *mut WatcherState) };
+        if state.is_null() {
+            return unsafe { ffi::DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         unsafe {
-            ffi::SetWindowLongPtrW(
-                hwnd,
-                ffi::GWLP_USERDATA,
-                state as *mut WatcherState as isize,
-            );
+            ffi::SetWindowLongPtrW(hwnd, ffi::GWLP_USERDATA, state as isize);
         }
         return unsafe { ffi::DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
@@ -107,18 +111,44 @@ impl ClipboardWatcher {
                 if let Ok(mut g) = hwnd_thread.lock() {
                     *g = hwnd;
                 }
-                ffi::AddClipboardFormatListener(hwnd);
+                if ffi::AddClipboardFormatListener(hwnd) == 0 {
+                    let error = crate::util::last_error();
+                    ffi::DestroyWindow(hwnd);
+                    let _ = Box::from_raw(state_ptr as *mut WatcherState);
+                    crate::core::logging::error(&format!(
+                        "AddClipboardFormatListener 失败: {error}"
+                    ));
+                    return;
+                }
                 // stop() 可能在 HWND 发布前执行；此时它看不到 HWND 并直接 join，
                 // 线程侧必须二次检查停止标志，否则就会永久卡在消息循环。
                 if stop_thread.load(Ordering::SeqCst) {
                     ffi::PostMessageW(hwnd, ffi::WM_CLOSE, 0, 0);
                 }
                 let mut msg: ffi::MSG = std::mem::zeroed();
-                while ffi::GetMessageW(&mut msg, 0, 0, 0) > 0 {
+                let mut message_error = None;
+                loop {
+                    let ret = ffi::GetMessageW(&mut msg, 0, 0, 0);
+                    if ret == 0 {
+                        break;
+                    }
+                    if ret < 0 {
+                        message_error = Some(crate::util::last_error());
+                        break;
+                    }
                     ffi::TranslateMessage(&msg);
                     ffi::DispatchMessageW(&msg);
                 }
-                ffi::RemoveClipboardFormatListener(hwnd);
+                // 窗口已销毁时系统会连 listener 一并移除，不能再对无效 HWND 操作。
+                if ffi::IsWindow(hwnd) != 0 {
+                    ffi::RemoveClipboardFormatListener(hwnd);
+                    ffi::DestroyWindow(hwnd);
+                }
+                if let Some(error) = message_error {
+                    crate::core::logging::error(&format!(
+                        "剪贴板监听消息循环失败: {error}"
+                    ));
+                }
                 let _ = Box::from_raw(state_ptr as *mut WatcherState);
             }
         });

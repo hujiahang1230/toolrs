@@ -5,6 +5,8 @@
 
 ## 1. 未真机验证（按风险排序）
 
+- [ ] **Wi-Fi / Native WLAN**：完整项目构建、使用真实 Windows standard library 的完整模块编译及真机扫描/连接/断开仍待执行；
+      C SDK x64/x86 静态布局探针、Rust 主机断言及临时 `std/alloc` shim 的真实 `wlan.rs` x64/x86 类型检查已通过，但不能替代完整 ABI 或真机验收。
 - [ ] **egui 运行时行为**：窗口渲染、逐监视器 DPI（100/125/150/200%）、浅/深/跟随系统主题、
       侧栏收起恢复、退出确认流程。CI 无 GUI 自动化交互；沙箱 exe 不能在沙箱运行。
 - [ ] **真机首轮走查发现的布局问题（已修复，待复验）**：侧栏星标被面板边缘截断、
@@ -47,9 +49,9 @@
 
 ## 3. 环境限制
 
-- 当前开发沙箱无本地 Rust 工具链且网络仅限 github/PyPI：本轮修改的验证以 GitHub
-  Actions Windows CI（fmt 门禁 / clippy 报告 / 单元测试 / Release + PE 校验）为准；
-  沙箱离线交叉构建链为上一轮重构所建工具（vendor 在沙箱本地，不进仓库）。
+- 沙箱可通过 PyPI 恢复临时 Rust/Zig 工具链，但 crates.io 依赖缓存不完整：
+  独立 harness 可验证纯逻辑，完整项目 fmt/check/test 仍需依赖恢复或 GitHub Actions Windows CI；
+  vendor 和临时工具链均不进仓库。
 - 发布链路：推送 `v*` tag 触发 Release job（`gh release create`）；Release 已存在时
   重跑该 job 会失败，需先删 Release 或改用 `gh run rerun --failed` 的适用范围判断。
 

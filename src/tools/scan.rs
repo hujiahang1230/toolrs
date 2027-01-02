@@ -137,12 +137,14 @@ pub fn api_path(p: &str) -> String {
         return p.to_string();
     }
     let bytes = p.as_bytes();
-    let drive = bytes
+    let drive_absolute = bytes
         .first()
         .map(|b| b.is_ascii_alphabetic())
         .unwrap_or(false)
-        && bytes.get(1) == Some(&b':');
-    if !drive && !p.starts_with(r"\\") {
+        && bytes.get(1) == Some(&b':')
+        && matches!(bytes.get(2).copied(), Some(b'\\' | b'/'));
+    if !drive_absolute && !p.starts_with(r"\\") {
+        // 盘符相对路径（如 C:foo）不是可直接加 verbatim 前缀的绝对路径。
         return p.to_string();
     }
     add_prefix(p)
@@ -488,6 +490,16 @@ mod tests {
         assert_eq!(join_child(r"C:\", "a.txt"), r"C:\a.txt");
         assert_eq!(join_child(r"C:\data", "a.txt"), r"C:\data\a.txt");
         assert_eq!(join_child(r"\\?\C:\", "a.txt"), r"\\?\C:\a.txt");
+    }
+
+    #[test]
+    fn api_path_only_prefixes_absolute_long_paths() {
+        let long_drive = format!(r"C:\{}", "a".repeat(260));
+        assert!(api_path(&long_drive).starts_with(r"\\?\C:\"));
+        let drive_relative = format!("C:{}", "a".repeat(260));
+        assert_eq!(api_path(&drive_relative), drive_relative);
+        let long_unc = format!(r"\\srv\share\{}", "a".repeat(260));
+        assert!(api_path(&long_unc).starts_with(r"\\?\UNC\"));
     }
 
     #[test]

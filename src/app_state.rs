@@ -7,12 +7,14 @@ pub mod global_ui;
 pub mod navigation;
 pub mod system;
 pub mod task_ui;
+pub mod wifi_state;
 pub use dashboard::DashboardState;
 pub use dialog::DialogState;
 pub use global_ui::GlobalUiState;
 pub use navigation::NavigationState;
 pub use system::SystemState;
 pub use task_ui::TaskUiState;
+pub use wifi_state::WifiState;
 
 use crate::core::events::{
     ClipboardEvent, OperationRequest, OperationRisk, Outcome, TaskEvent, TaskKind,
@@ -24,7 +26,7 @@ use crate::platform::windows::{clipboard::ClipboardWatcher, elevation};
 use crate::tools::{
     batchrename, cliphist, disk, dns, du, dup, env, errcode, filemgr, find, hash, hosts, net,
     netstat, perf, ping, port, privacy::Pv, ps, reg, shot, shot_edit, shutdown, startup, svc,
-    sysinfo, texttool, unlock, users, whoami,
+    sysinfo, texttool, unlock, users, whoami, wifi,
 };
 use eframe::egui;
 use std::collections::{HashMap, HashSet};
@@ -72,6 +74,7 @@ pub enum PageId {
     Processes,
     Services,
     Network,
+    Wifi,
     NetworkTools,
     Registry,
     Screenshot,
@@ -105,7 +108,7 @@ pub struct PageMeta {
 }
 
 impl PageId {
-    pub const ALL: [PageId; 28] = [
+    pub const ALL: [PageId; 29] = [
         PageId::Dashboard,
         PageId::System,
         PageId::Hardware,
@@ -114,6 +117,7 @@ impl PageId {
         PageId::Processes,
         PageId::Services,
         PageId::Network,
+        PageId::Wifi,
         PageId::NetworkTools,
         PageId::Files,
         PageId::FileSearch,
@@ -159,6 +163,7 @@ impl PageId {
             PageId::Processes => "processes",
             PageId::Services => "services",
             PageId::Network => "network",
+            PageId::Wifi => "wifi",
             PageId::NetworkTools => "network_tools",
             PageId::Files => "files",
             PageId::FileSearch => "file_search",
@@ -197,6 +202,7 @@ impl PageId {
             PageId::Processes => "process task manager 进程 任务管理器 进程与服务",
             PageId::Services => "service 服务 进程与服务",
             PageId::Network => "network 网络 网卡 连接",
+            PageId::Wifi => "wifi wi-fi 无线 网络 扫描 连接",
             PageId::NetworkTools => "ping dns 网络工具 探测",
             PageId::Files => "hash hosts 环境变量 文件工具",
             PageId::FileSearch => "find search 文件搜索 查找",
@@ -268,6 +274,12 @@ impl PageId {
                 id: self,
                 label: "网络",
                 icon: "◎",
+                group: "网络",
+            },
+            PageId::Wifi => PageMeta {
+                id: self,
+                label: "Wi-Fi",
+                icon: "≋",
                 group: "网络",
             },
             PageId::NetworkTools => PageMeta {
@@ -404,8 +416,9 @@ pub enum ShotKind {
 
 #[derive(Debug, Clone)]
 pub enum InputContext {
-    NewRegistrySz,
-    NewRegistryDword,
+    /// 新建注册表值时绑定打开对话框那一刻的键，避免后续路径编辑导致写错键。
+    NewRegistrySz { path: String },
+    NewRegistryDword { path: String },
     NewUser,
     SetPassword { user: String },
     AddGroupMember { group: String },
@@ -415,6 +428,13 @@ pub enum InputContext {
 
 #[derive(Debug, Clone)]
 pub enum PendingAction {
+    ConnectWifi {
+        interface: wifi::Interface,
+        network: wifi::Network,
+    },
+    DisconnectWifi {
+        interface: wifi::Interface,
+    },
     KillProcess {
         pid: u32,
         name: String,
@@ -448,6 +468,8 @@ pub enum PendingAction {
     DeleteHostRule {
         entry_index: usize,
     },
+    /// 重新读取系统 Hosts，明确放弃页面中的未保存修改。
+    ReloadHosts,
     CleanPrivacy {
         picked: Vec<Pv>,
     },
@@ -468,6 +490,9 @@ pub enum PendingAction {
     },
     RestartElevated,
     ResetPreferences,
+    StartShutdown {
+        plan: shutdown::Plan,
+    },
     StartShutdownWithCancel {
         plan: shutdown::Plan,
     },
@@ -536,6 +561,9 @@ pub struct AppState {
     pub svc_selected: Option<usize>,
     pub svc_detail: String,
     pub svc_loaded: bool,
+
+    // —— Wi-Fi ——
+    pub wifi: WifiState,
 
     // —— 网络 ——
     pub adapters: Vec<Vec<String>>,
@@ -615,6 +643,8 @@ pub struct AppState {
     pub users: Vec<users::UserRow>,
     pub groups: Vec<users::GroupRow>,
     pub members: Vec<String>,
+    /// members 当前所属组；为空表示没有可操作的成员快照。
+    pub members_group: String,
     pub user_selected: Option<usize>,
     pub group_selected: Option<usize>,
     pub member_selected: Option<usize>,
@@ -634,6 +664,9 @@ pub struct AppState {
     pub text_input: String,
     pub text_output: String,
     pub text_full_password: bool,
+    /// 单独保存最近生成的密码，默认不进入通用结果文本或剪贴板。
+    pub password_output: String,
+    pub password_reveal: bool,
 
     // —— 剪贴板 ——
     pub clip_items: Vec<String>,
@@ -652,6 +685,10 @@ pub struct AppState {
     pub shutdown_minutes: String,
     pub shutdown_force: bool,
     pub shutdown_plan: Option<shutdown::Plan>,
+    /// 确认后等待后台任务终止，再真正启动倒计时。
+    pub shutdown_deferred_plan: Option<shutdown::Plan>,
+    /// 原始倒计时长度；Plan.secs 会递减，延期后必须恢复它，不能把 0 延期成立即触发。
+    shutdown_plan_duration: u32,
     pub shutdown_last_tick: Instant,
 
     // —— 文件搜索 ——
@@ -729,6 +766,10 @@ pub struct AppState {
     pub diag_items: Vec<crate::core::events::DiagnosticItem>,
     pub diag_status: String,
     pub diag_loaded: bool,
+    /// true 表示最近一次诊断被取消；部分明细可查看，但不评分/导出完整报告。
+    pub diag_cancelled: bool,
+    /// true 表示任务内部失败；与取消分开，避免错误被误示为“尚未运行”或部分结果。
+    pub diag_failed: bool,
 }
 
 impl Default for AppState {
@@ -746,6 +787,7 @@ impl AppState {
         let dialog = DialogState::new();
         let dashboard = DashboardState::new();
         let system = SystemState::new();
+        let wifi = WifiState::new();
         let task_ui = TaskUiState::new();
         let initial_prefs_path = crate::core::settings::prefs_path();
         Self {
@@ -758,6 +800,7 @@ impl AppState {
             dialog,
             dashboard,
             system,
+            wifi,
             tasks: Arc::new(TaskManager::new()),
             task_ui,
             navigation,
@@ -845,6 +888,7 @@ impl AppState {
             users: Vec::new(),
             groups: Vec::new(),
             members: Vec::new(),
+            members_group: String::new(),
             user_selected: None,
             group_selected: None,
             member_selected: None,
@@ -862,6 +906,8 @@ impl AppState {
             text_input: "Hello, ToolRS!".into(),
             text_output: String::new(),
             text_full_password: false,
+            password_output: String::new(),
+            password_reveal: false,
 
             clip_items: Vec::new(),
             clip_selected: None,
@@ -877,6 +923,8 @@ impl AppState {
             shutdown_minutes: "5".into(),
             shutdown_force: false,
             shutdown_plan: None,
+            shutdown_deferred_plan: None,
+            shutdown_plan_duration: 0,
             shutdown_last_tick: Instant::now(),
 
             find_dir: r"C:\".into(),
@@ -946,6 +994,8 @@ impl AppState {
             diag_items: Vec::new(),
             diag_status: "尚未运行诊断。诊断只读，不修改任何系统设置。".into(),
             diag_loaded: false,
+            diag_cancelled: false,
+            diag_failed: false,
         }
     }
 
@@ -953,7 +1003,10 @@ impl AppState {
         self.clipboard_rx = Some(rx);
         self.clipboard_watcher = Some(watcher);
         if let Some(w) = &self.clipboard_watcher {
-            w.set_enabled(self.prefs.clipboard_listening);
+            w.set_enabled(
+                self.prefs.clipboard_listening
+                    && self.navigation.current_page == PageId::Clipboard,
+            );
         }
     }
 
@@ -967,7 +1020,10 @@ impl AppState {
                 }
             }
         }
-        if got && self.prefs.clipboard_listening {
+        if got
+            && self.prefs.clipboard_listening
+            && self.navigation.current_page == PageId::Clipboard
+        {
             cliphist::on_update();
             self.clip_dirty = true;
             if self.navigation.current_page == PageId::Clipboard {
@@ -979,7 +1035,7 @@ impl AppState {
     pub fn set_clipboard_listening(&mut self, on: bool) {
         self.prefs.clipboard_listening = on;
         if let Some(w) = &self.clipboard_watcher {
-            w.set_enabled(on);
+            w.set_enabled(on && self.navigation.current_page == PageId::Clipboard);
         }
         self.prefs_dirty = true;
     }
@@ -1094,16 +1150,49 @@ impl AppState {
         }
     }
 
+    /// 退出或提权重启前持久化偏好；任何保存错误都必须阻止继续。
+    pub fn save_preferences_if_needed(&mut self) -> Result<(), String> {
+        if !self.prefs_dirty && !self.prefs_path_pending() && self.prefs_save_error.is_none() {
+            return Ok(());
+        }
+        let path_text = self.prefs_path_edit.trim().to_string();
+        if path_text.is_empty() {
+            self.prefs_dirty = true;
+            let error = "偏好文件路径不能为空".to_string();
+            self.prefs_save_error = Some(error.clone());
+            return Err(error);
+        }
+        self.save_preferences_to(&PathBuf::from(path_text))
+    }
+
     /// 页面变化后自动展开其所属模块，兼容仪表盘等直接改导航页面的入口。
     pub fn reveal_nav_group(&mut self, page: PageId) {
         self.navigation.reveal_nav_group(page);
     }
 
     /// 统一导航入口：切换页面并记录到“最近使用”。
+    /// 页面生命周期必须在这里完成，不能只依赖 shell 的“本帧旧页/新页”比较；
+    /// 命令面板和全局快捷键可能在 shell 渲染之后调用此方法。
     pub fn navigate_to(&mut self, page: PageId) {
+        let previous = self.navigation.current_page;
         self.navigation.current_page = page;
         self.reveal_nav_group(page);
         self.record_recent(page);
+        if previous != page {
+            if previous == PageId::Performance {
+                self.perf_leave();
+            }
+            if page == PageId::Clipboard {
+                self.refresh_clipboard();
+            }
+        }
+        let clip_on =
+            self.prefs.clipboard_listening && self.navigation.current_page == PageId::Clipboard;
+        if let Some(w) = &self.clipboard_watcher {
+            if w.is_enabled() != clip_on {
+                w.set_enabled(clip_on);
+            }
+        }
     }
 
     /// 记录最近使用（去重、最近在前、上限 6；变更后同步偏好键）。
@@ -1174,6 +1263,7 @@ impl AppState {
         let mut procs = ps::snapshot_processes();
         procs.sort_by(|a, b| b.ws.cmp(&a.ws));
         self.processes = procs;
+        self.proc_selected = None;
         self.proc_loaded = true;
     }
 
@@ -1181,6 +1271,8 @@ impl AppState {
         match svc::collect_services(None) {
             Ok(rows) => {
                 self.services = rows;
+                self.svc_selected = None;
+                self.svc_detail.clear();
                 self.svc_loaded = true;
             }
             Err(e) => self.notify_error(format!("枚举服务失败：{e}")),
@@ -1245,6 +1337,334 @@ impl AppState {
         self.net_loaded = true;
     }
 
+    // ———————————————————————— Wi-Fi ————————————————————————
+
+    fn load_wifi_interfaces(&mut self) -> Option<wifi::Interface> {
+        self.wifi.loaded = true;
+        match wifi::interfaces() {
+            Ok(rows) => {
+                self.wifi.set_interfaces(rows);
+                self.wifi.selected_interface().cloned()
+            }
+            Err(e) => {
+                self.wifi.status = format!("读取无线网卡失败：{e}");
+                self.notify_error(e);
+                None
+            }
+        }
+    }
+
+    fn refresh_wifi_profiles(&mut self, interface: &wifi::Interface) -> bool {
+        match wifi::profiles(interface) {
+            Ok(rows) => {
+                self.wifi.profiles = rows;
+                true
+            }
+            Err(e) => {
+                self.wifi.status = format!("读取 Wi-Fi 配置失败：{e}");
+                self.notify_error(e);
+                false
+            }
+        }
+    }
+
+    /// 只枚举网卡和配置，不调用可能触发定位权限的当前连接/扫描 API。
+    pub fn refresh_wifi_interfaces(&mut self) {
+        let Some(interface) = self.load_wifi_interfaces() else {
+            if self.wifi.interfaces.is_empty() {
+                self.wifi.status = "没有可用的无线网卡，或读取失败。".into();
+            }
+            self.set_status(self.wifi.status.clone());
+            return;
+        };
+        let profiles_ok = self.refresh_wifi_profiles(&interface);
+        self.wifi.status = if profiles_ok {
+            format!("已读取 “{}”：{}", interface.description, interface.state_label())
+        } else {
+            "网卡已读取，但配置列表读取失败。".into()
+        };
+        self.set_status(self.wifi.status.clone());
+    }
+
+    /// 显式读取当前连接；Windows 可能因精确位置权限而 prompting。
+    pub fn refresh_wifi_status(&mut self) {
+        let Some(interface) = self.load_wifi_interfaces() else {
+            self.set_status(self.wifi.status.clone());
+            return;
+        };
+        self.refresh_wifi_profiles(&interface);
+        if interface.state != 1 {
+            self.wifi.current = None;
+            self.wifi.current_error = Some("当前无线网卡未连接。".into());
+            self.wifi.status = format!("{}：{}", interface.description, interface.state_label());
+            self.set_status(self.wifi.status.clone());
+            return;
+        }
+        match wifi::current_connection(&interface) {
+            Ok(current) => {
+                self.wifi.current = Some(current);
+                self.wifi.current_error = None;
+                self.wifi.status = format!("已读取 “{}” 的当前连接", interface.description);
+                self.set_status(self.wifi.status.clone());
+            }
+            Err(e) => {
+                self.wifi.current = None;
+                self.wifi.current_error = Some(e.clone());
+                self.wifi.status = format!("读取当前连接失败：{e}");
+                self.set_status(self.wifi.status.clone());
+                self.notify_error(e);
+            }
+        }
+    }
+
+    pub fn wifi_task_busy(&self) -> bool {
+        self.task_running(self.task_ui.wifi_scan_task)
+            || self.task_running(self.task_ui.wifi_connect_task)
+            || self.task_running(self.task_ui.wifi_disconnect_task)
+    }
+
+    pub fn start_wifi_scan(&mut self) {
+        if self.wifi_task_busy() {
+            self.notify_info("另一个 Wi-Fi 操作正在进行中");
+            return;
+        }
+        let Some(interface) = self.wifi.selected_interface().cloned() else {
+            self.notify_info("请先选择无线网卡");
+            return;
+        };
+        let tasks = self.tasks.clone();
+        let interface_description = interface.description.clone();
+        let id = tasks.start("Wi-Fi 扫描", TaskKind::Wifi, move |cancel, tx| {
+            let result = wifi::scan(&interface, &cancel, &mut |text| tx.report(text, None));
+            tx.finish(Outcome::WifiScan(result));
+        });
+        if self.begin_task(id, "Wi-Fi 扫描") {
+            self.task_ui.wifi_scan_task = id;
+            self.wifi.status =
+                format!("正在扫描 “{}” 的可用网络…", interface_description);
+        }
+    }
+
+    pub fn request_wifi_connect(&mut self) {
+        if self.wifi_task_busy() {
+            self.notify_info("另一个 Wi-Fi 操作正在进行中");
+            return;
+        }
+        let (Some(interface), Some(network)) = (
+            self.wifi.selected_interface().cloned(),
+            self.wifi.selected_network().cloned(),
+        ) else {
+            self.notify_info("请先选择一个可用网络");
+            return;
+        };
+        if network.connected {
+            self.notify_info("该网络已连接");
+            return;
+        }
+        if let Err(e) = network.connection_profile() {
+            self.notify_error(e);
+            return;
+        }
+        let request = OperationRequest::new(
+            "连接 Wi-Fi",
+            format!("将切换 “{}” 的无线连接。加密网络使用已有配置；开放网络使用临时发现模式，不保存新配置。", network.ssid.display()),
+            OperationRisk::Reversible,
+            false,
+        );
+        self.request_confirm(
+            request,
+            format!("网卡：{}；配置：{}", interface.description, if network.profile_name.is_empty() { "开放网络发现" } else { &network.profile_name }),
+            PendingAction::ConnectWifi { interface, network },
+        );
+    }
+
+    fn start_wifi_connect_task(&mut self, interface: wifi::Interface, network: wifi::Network) {
+        if self.wifi_task_busy() {
+            self.notify_info("另一个 Wi-Fi 操作正在进行中");
+            return;
+        }
+        if let Err(e) = network.connection_profile() {
+            self.notify_error(e);
+            return;
+        }
+        let tasks = self.tasks.clone();
+        let network_name = network.ssid.display();
+        let id = tasks.start("连接 Wi-Fi", TaskKind::Wifi, move |cancel, tx| {
+            let result = wifi::connect(&interface, &network, &cancel, &mut |text| {
+                tx.report(text, None)
+            });
+            tx.finish(Outcome::WifiConnect(result));
+        });
+        if self.begin_task(id, "连接 Wi-Fi") {
+            self.task_ui.wifi_connect_task = id;
+            self.wifi.status = format!("正在连接 “{}”…", network_name);
+        }
+    }
+
+    pub fn request_wifi_disconnect(&mut self) {
+        if self.wifi_task_busy() {
+            self.notify_info("另一个 Wi-Fi 操作正在进行中");
+            return;
+        }
+        let Some(interface) = self.wifi.selected_interface().cloned() else {
+            self.notify_info("请先选择无线网卡");
+            return;
+        };
+        if interface.state != 1 {
+            self.notify_info("当前无线网卡未连接");
+            return;
+        }
+        let request = OperationRequest::new(
+            "断开 Wi-Fi",
+            "将断开当前无线连接。Windows 可能把对应配置转为按需连接，之后不会自动重连。",
+            OperationRisk::Reversible,
+            false,
+        );
+        self.request_confirm(
+            request,
+            format!("网卡：{}", interface.description),
+            PendingAction::DisconnectWifi { interface },
+        );
+    }
+
+    fn start_wifi_disconnect_task(&mut self, interface: wifi::Interface) {
+        if self.wifi_task_busy() {
+            self.notify_info("另一个 Wi-Fi 操作正在进行中");
+            return;
+        }
+        let tasks = self.tasks.clone();
+        let id = tasks.start("断开 Wi-Fi", TaskKind::Wifi, move |cancel, tx| {
+            let result = wifi::disconnect(&interface, &cancel, &mut |text| {
+                tx.report(text, None)
+            });
+            tx.finish(Outcome::WifiDisconnect(result));
+        });
+        if self.begin_task(id, "断开 Wi-Fi") {
+            self.task_ui.wifi_disconnect_task = id;
+            self.wifi.status = "正在断开当前 Wi-Fi 连接…".into();
+        }
+    }
+
+    pub fn open_wifi_settings(&mut self) {
+        match crate::platform::windows::dialogs::open_wifi_settings() {
+            Ok(()) => self.notify_info("已打开 Windows Wi-Fi 设置"),
+            Err(e) => self.notify_error(format!("打开 Wi-Fi 设置失败：{e}")),
+        }
+    }
+
+    fn apply_wifi_scan_result(
+        &mut self,
+        task_id: u64,
+        result: Result<wifi::WifiScanOutcome, String>,
+    ) {
+        if task_id != self.task_ui.wifi_scan_task {
+            return;
+        }
+        self.task_ui.wifi_scan_task = 0;
+        match result {
+            Ok(wifi::WifiScanOutcome::Completed(output)) => {
+                let selected = self.wifi.selected_interface().map(|i| i.guid);
+                if selected != Some(output.interface.guid) {
+                    self.wifi.status = "扫描已完成，但当前已切换网卡；结果未应用。".into();
+                    self.set_status(self.wifi.status.clone());
+                    return;
+                }
+                let count = output.networks.len();
+                self.wifi.set_networks(output.networks);
+                self.wifi.network_selected = None;
+                self.wifi.status = format!("扫描完成，发现 {count} 个可用网络");
+                self.set_status(self.wifi.status.clone());
+            }
+            Ok(wifi::WifiScanOutcome::Cancelled) => {
+                self.wifi.status = "Wi-Fi 扫描已取消".into();
+                self.set_status(self.wifi.status.clone());
+            }
+            Err(e) => {
+                self.wifi.status = format!("Wi-Fi 扫描失败：{e}");
+                self.set_status(self.wifi.status.clone());
+                self.notify_error(e);
+            }
+        }
+    }
+
+    fn apply_wifi_connect_result(
+        &mut self,
+        task_id: u64,
+        result: Result<wifi::WifiConnectOutcome, String>,
+    ) {
+        if task_id != self.task_ui.wifi_connect_task {
+            return;
+        }
+        self.task_ui.wifi_connect_task = 0;
+        match result {
+            Ok(wifi::WifiConnectOutcome::Connected(output)) => {
+                let selected = self.wifi.selected_interface().map(|i| i.guid);
+                if selected != Some(output.interface.guid) {
+                    self.wifi.status = "连接已完成，但当前已切换网卡；详情未应用。".into();
+                    self.set_status(self.wifi.status.clone());
+                    return;
+                }
+                self.wifi.set_interface_state(output.interface.guid, 1);
+                self.wifi.current = Some(wifi::CurrentConnection::from_connected_network(
+                    &output.network,
+                ));
+                self.wifi.current_error = None;
+                for item in &mut self.wifi.networks {
+                    item.connected = item.ssid == output.network.ssid;
+                }
+                self.wifi.status = format!("已连接到 “{}”", output.network.ssid.display());
+                self.set_status(self.wifi.status.clone());
+                self.notify_success(self.wifi.status.clone());
+            }
+            Ok(wifi::WifiConnectOutcome::Cancelled) => {
+                self.wifi.status =
+                    "已停止等待连接结果；Windows 可能仍在继续连接，请刷新后查看。".into();
+                self.set_status(self.wifi.status.clone());
+            }
+            Err(e) => {
+                self.wifi.status = format!("连接 Wi-Fi 失败：{e}");
+                self.set_status(self.wifi.status.clone());
+                self.notify_error(e);
+            }
+        }
+    }
+
+    fn apply_wifi_disconnect_result(
+        &mut self,
+        task_id: u64,
+        result: Result<wifi::WifiDisconnectOutcome, String>,
+    ) {
+        if task_id != self.task_ui.wifi_disconnect_task {
+            return;
+        }
+        self.task_ui.wifi_disconnect_task = 0;
+        match result {
+            Ok(wifi::WifiDisconnectOutcome::Disconnected(output)) => {
+                let selected = self.wifi.selected_interface().map(|i| i.guid);
+                if selected == Some(output.interface.guid) {
+                    self.wifi.set_interface_state(output.interface.guid, 4);
+                    self.wifi.current = None;
+                    self.wifi.current_error = Some("当前无线网卡已断开。".into());
+                    for item in &mut self.wifi.networks {
+                        item.connected = false;
+                    }
+                }
+                self.wifi.status = "Wi-Fi 已断开".into();
+                self.set_status(self.wifi.status.clone());
+            }
+            Ok(wifi::WifiDisconnectOutcome::Cancelled) => {
+                self.wifi.status =
+                    "已停止等待断开结果；Windows 可能仍在处理，请刷新后查看。".into();
+                self.set_status(self.wifi.status.clone());
+            }
+            Err(e) => {
+                self.wifi.status = format!("断开 Wi-Fi 失败：{e}");
+                self.set_status(self.wifi.status.clone());
+                self.notify_error(e);
+            }
+        }
+    }
+
     pub fn refresh_registry(&mut self) {
         let path = self.reg_path_text.trim().to_string();
         self.open_registry(&path);
@@ -1267,7 +1687,12 @@ impl AppState {
                 self.reg_val_selected = None;
                 self.reg_loaded = true;
             }
-            Err(e) => self.notify_error(e),
+            Err(e) => {
+                // 打开失败时保持“当前有效键”和地址栏一致，并保留旧列表；
+                // 否则地址栏看起来已进入新键，后续写操作却可能作用于旧键。
+                self.reg_path_text = self.reg_current_path.clone();
+                self.notify_error(format!("无法打开注册表键“{path}”：{e}"));
+            }
         }
     }
 
@@ -1278,7 +1703,6 @@ impl AppState {
         if let Some(i) = self.reg_current_path.rfind('\\') {
             if i > 0 {
                 let p = self.reg_current_path[..i].to_string();
-                self.reg_path_text = p.clone();
                 self.open_registry(&p);
             }
         }
@@ -1296,7 +1720,6 @@ impl AppState {
         } else {
             format!("{}\\{}", self.reg_current_path, name)
         };
-        self.reg_path_text = p.clone();
         self.open_registry(&p);
     }
 
@@ -1414,9 +1837,13 @@ impl AppState {
         }
     }
 
-    pub fn fm_start_transfer(&mut self, srcs: Vec<PathBuf>, dest: PathBuf, cut: bool) {
+    pub fn fm_start_transfer(&mut self, srcs: Vec<PathBuf>, dest: PathBuf, cut: bool) -> bool {
         if srcs.is_empty() {
-            return;
+            return false;
+        }
+        if self.task_ui.file_operation_active() {
+            self.notify_info("已有文件操作进行中，请等待完成后再试");
+            return false;
         }
         let name = if cut { "移动文件" } else { "复制文件" };
         let tasks = self.tasks.clone();
@@ -1440,11 +1867,18 @@ impl AppState {
         });
         if self.begin_task(id, name) {
             self.task_ui.fm_task = id;
+            true
+        } else {
+            false
         }
     }
 
     pub fn fm_start_delete_permanent(&mut self, paths: Vec<PathBuf>) {
         if paths.is_empty() {
+            return;
+        }
+        if self.task_ui.file_operation_active() {
+            self.notify_info("已有文件操作进行中，请等待完成后再试");
             return;
         }
         let tasks = self.tasks.clone();
@@ -1460,7 +1894,7 @@ impl AppState {
             tx.finish(Outcome::FileOp(r.map(|n| format!("已彻底删除 {n} 项"))));
         });
         if self.begin_task(id, "彻底删除") {
-            self.task_ui.fm_task = id;
+            self.task_ui.fm_delete_task = id;
         }
     }
 
@@ -1521,8 +1955,8 @@ impl AppState {
             self.notify_info("请先输入搜索关键字");
             return;
         }
-        if self.task_ui.fm_search_task != 0 {
-            self.notify_info("递归搜索正在进行中…");
+        if self.task_ui.file_operation_active() {
+            self.notify_info("已有文件操作进行中，请等待完成后再试");
             return;
         }
         let root = self.fm_current.clone();
@@ -1578,7 +2012,33 @@ impl AppState {
     }
 
     pub fn refresh_startup(&mut self) {
-        self.startup_items = startup::collect();
+        // Disable 会把 Start 写成 SERVICE_DISABLED，Windows 不再保存原来的
+        // boot/system 值。Refresh 前记住本次会话已知的非禁用类型，供后续
+        // “启用”恢复，避免把引导/系统服务静默改成 AUTO_START。
+        let known_start_types: HashMap<String, u32> = self
+            .startup_items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                startup::Kind::Svc { name, start_type }
+                    if *start_type != crate::platform::windows::ffi::SERVICE_DISABLED =>
+                {
+                    Some((name.clone(), *start_type))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut items = startup::collect();
+        for item in &mut items {
+            if let startup::Kind::Svc { name, start_type } = &mut item.kind {
+                if *start_type == crate::platform::windows::ffi::SERVICE_DISABLED {
+                    if let Some(previous) = known_start_types.get(name) {
+                        *start_type = *previous;
+                    }
+                }
+            }
+        }
+        self.startup_items = items;
+        self.startup_selected = None;
         self.startup_loaded = true;
     }
 
@@ -1586,6 +2046,7 @@ impl AppState {
         match crate::tools::apps::collect() {
             Ok(rows) => {
                 self.apps = rows;
+                self.apps_selected = None;
                 self.apps_loaded = true;
             }
             Err(e) => self.notify_error(e),
@@ -1664,6 +2125,7 @@ impl AppState {
             self.task_ui.group_members_task = id;
             self.members.clear();
             self.member_selected = None;
+            self.members_group = group.clone();
             self.group_members_status = format!("正在后台读取“{group}”的成员…");
         } else {
             self.group_members_status = "组员查询任务启动失败，请稍后重试。".into();
@@ -1676,13 +2138,60 @@ impl AppState {
             .map(|g| g.name.clone())
     }
 
+    /// 改变组选择时按组身份失效成员快照，而不只比较表格下标。
+    pub fn set_group_selected(&mut self, selected: Option<usize>) {
+        let previous = self.selected_group_name();
+        self.group_selected = selected;
+        let current = self.selected_group_name();
+        let same = match (previous, current.as_ref()) {
+            (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.members.clear();
+            self.member_selected = None;
+            self.members_group.clear();
+            self.group_members_status = if current.is_some() {
+                "选择组后点击“查询成员”。".into()
+            } else {
+                "未选择组。".into()
+            };
+        }
+    }
+
+    fn refresh_group_members_if_current(&mut self, group: &str) {
+        let is_current = self
+            .selected_group_name()
+            .is_some_and(|current| current.eq_ignore_ascii_case(group));
+        if is_current {
+            self.query_group_members();
+        }
+    }
+
     pub fn refresh_clipboard(&mut self) {
-        self.clip_items = cliphist::items();
+        // 最新条目会插到向量前面；按文本身份保留选择，而不是让下标漂移。
+        let selected_text = self
+            .clip_selected
+            .and_then(|i| self.clip_items.get(i))
+            .cloned();
+        let items = cliphist::items();
+        self.clip_selected = selected_text.and_then(|text| {
+            items.iter().position(|item| item == &text)
+        });
+        self.clip_items = items;
         self.clip_loaded = true;
         self.clip_dirty = false;
     }
 
     pub fn refresh_hosts_rules(&mut self) {
+        if self.hosts_dirty {
+            self.notify_warning(
+                "有未保存的 Hosts 修改",
+                "请先保存，或使用“重新读取”并明确确认放弃修改。",
+            );
+            return;
+        }
         match hosts::read_hosts() {
             Ok(text) => {
                 self.hosts_entries = hosts::parse(&text);
@@ -1937,11 +2446,16 @@ impl AppState {
                 &mut progress,
                 &prefs,
             );
-            tx.finish(Outcome::Diagnostics(items));
+            let cancelled = cancel.load(std::sync::atomic::Ordering::SeqCst);
+            tx.finish(Outcome::Diagnostics(items, cancelled));
         });
         if self.begin_task(id, "系统诊断") {
             self.task_ui.diag_task = id;
             self.diag_status = "诊断进行中…".into();
+            self.diag_items.clear();
+            self.diag_cancelled = false;
+            self.diag_failed = false;
+            self.diag_loaded = false;
         }
     }
 
@@ -2105,6 +2619,9 @@ impl AppState {
                     }
                 }
             }
+            Outcome::WifiScan(res) => self.apply_wifi_scan_result(task_id, res),
+            Outcome::WifiConnect(res) => self.apply_wifi_connect_result(task_id, res),
+            Outcome::WifiDisconnect(res) => self.apply_wifi_disconnect_result(task_id, res),
             Outcome::Dns(res) => {
                 if task_id != self.task_ui.dns_task {
                     return;
@@ -2140,6 +2657,7 @@ impl AppState {
                         self.group_selected = None;
                         self.member_selected = None;
                         self.members.clear();
+                        self.members_group.clear();
                         if !self.task_running(self.task_ui.group_members_task) {
                             self.group_members_status = "选择组后点击“查询成员”。".into();
                         }
@@ -2173,8 +2691,12 @@ impl AppState {
                     std::mem::take(&mut self.task_ui.group_members_refresh_requested);
                 match res {
                     Ok((group, rows)) => {
-                        if self.selected_group_name().as_deref() == Some(group.as_str()) {
+                        if self
+                            .selected_group_name()
+                            .is_some_and(|current| current.eq_ignore_ascii_case(&group))
+                        {
                             self.members = rows;
+                            self.members_group = group.clone();
                             self.member_selected = None;
                             self.group_members_status =
                                 format!("“{group}”：{} 个成员。", self.members.len());
@@ -2233,13 +2755,23 @@ impl AppState {
                 }
             }
             Outcome::FileOp(res) => {
-                if task_id != self.task_ui.fm_task {
+                let is_transfer = task_id != 0 && task_id == self.task_ui.fm_task;
+                let is_delete = task_id != 0 && task_id == self.task_ui.fm_delete_task;
+                if !is_transfer && !is_delete {
                     return;
                 }
-                self.task_ui.fm_task = 0;
+                if is_transfer {
+                    self.task_ui.fm_task = 0;
+                } else {
+                    self.task_ui.fm_delete_task = 0;
+                }
                 match res {
                     Ok(m) => {
                         self.notify_success(m);
+                        self.fm_refresh();
+                    }
+                    Err(e) if e == "已取消" => {
+                        self.notify_info("文件操作已取消；已完成的更改已保留，目录已刷新");
                         self.fm_refresh();
                     }
                     Err(e) => {
@@ -2270,6 +2802,13 @@ impl AppState {
                                 ""
                             }
                         ));
+                    }
+                    Err(e) if e == "已取消" => {
+                        self.fm_search_results = None;
+                        self.fm_selected = None;
+                        self.fm_checked.clear();
+                        self.set_status("递归搜索已取消");
+                        self.notify_info("递归搜索已取消");
                     }
                     Err(e) => self.notify_error(e),
                 }
@@ -2432,15 +2971,27 @@ impl AppState {
                     }
                 }
             }
-            Outcome::Diagnostics(items) => {
+            Outcome::Diagnostics(items, cancelled) => {
                 if task_id != self.task_ui.diag_task {
                     return;
                 }
                 self.task_ui.diag_task = 0;
-                let (score, _) = crate::services::diagnostics_service::health_score(&items);
-                self.diag_status = format!("诊断完成：{score} 分（{} 项检查）", items.len());
                 self.diag_items = items;
-                self.diag_loaded = true;
+                self.diag_cancelled = cancelled;
+                self.diag_failed = false;
+                if cancelled {
+                    self.diag_loaded = false;
+                    self.diag_status = format!(
+                        "诊断已取消：保留 {} 项部分结果，未计算健康评分，也未生成完整报告",
+                        self.diag_items.len()
+                    );
+                } else {
+                    let (score, _) =
+                        crate::services::diagnostics_service::health_score(&self.diag_items);
+                    self.diag_status =
+                        format!("诊断完成：{score} 分（{} 项检查）", self.diag_items.len());
+                    self.diag_loaded = true;
+                }
                 self.set_status(self.diag_status.clone());
             }
             Outcome::Hardware(rows) => {
@@ -2458,6 +3009,12 @@ impl AppState {
                 let was_perf_top = task_id == self.task_ui.perf_top_task;
                 let was_users = task_id == self.task_ui.users_task;
                 let was_group_members = task_id == self.task_ui.group_members_task;
+                let was_diagnostics = task_id == self.task_ui.diag_task;
+                let was_hardware = task_id == self.task_ui.hardware_task;
+                let was_wifi_scan = task_id != 0 && task_id == self.task_ui.wifi_scan_task;
+                let was_wifi_connect = task_id != 0 && task_id == self.task_ui.wifi_connect_task;
+                let was_wifi_disconnect =
+                    task_id != 0 && task_id == self.task_ui.wifi_disconnect_task;
                 let users_refresh_requested = if was_users {
                     std::mem::take(&mut self.task_ui.users_refresh_requested)
                 } else {
@@ -2469,6 +3026,16 @@ impl AppState {
                     false
                 };
                 self.task_ui.clear_pending(task_id);
+                if was_wifi_scan {
+                    self.wifi.status = "Wi-Fi 扫描内部错误，请重试。".into();
+                    self.set_status(self.wifi.status.clone());
+                } else if was_wifi_connect {
+                    self.wifi.status = "连接 Wi-Fi 内部错误，请刷新后重试。".into();
+                    self.set_status(self.wifi.status.clone());
+                } else if was_wifi_disconnect {
+                    self.wifi.status = "断开 Wi-Fi 内部错误，请刷新后重试。".into();
+                    self.set_status(self.wifi.status.clone());
+                }
                 if was_perf_top {
                     self.task_ui.perf_top_busy = false;
                 }
@@ -2479,6 +3046,17 @@ impl AppState {
                 if was_group_members {
                     self.group_members_status = "组员查询内部错误，请重试。".into();
                     self.set_status(self.group_members_status.clone());
+                }
+                if was_diagnostics {
+                    self.diag_loaded = false;
+                    self.diag_cancelled = false;
+                    self.diag_failed = true;
+                    self.diag_status = "诊断内部错误，请重试。".into();
+                    self.set_status(self.diag_status.clone());
+                }
+                if was_hardware {
+                    self.hardware_loaded = false;
+                    self.set_status("硬件信息采集内部错误，请重试。");
                 }
                 self.notify_error(msg);
                 if users_refresh_requested {
@@ -2498,7 +3076,7 @@ impl AppState {
             return;
         };
         match ctx {
-            InputContext::NewRegistrySz => {
+            InputContext::NewRegistrySz { path } => {
                 let name = values
                     .first()
                     .cloned()
@@ -2506,15 +3084,15 @@ impl AppState {
                     .trim()
                     .to_string();
                 let data = values.get(1).cloned().unwrap_or_default();
-                match reg::set_value(&self.reg_current_path, &name, &data, Some("sz")) {
+                match reg::set_value(&path, &name, &data, Some("sz")) {
                     Ok(()) => {
                         self.notify_success("字符串值已创建");
-                        self.refresh_registry();
+                        self.open_registry(&path);
                     }
                     Err(e) => self.notify_error(e),
                 }
             }
-            InputContext::NewRegistryDword => {
+            InputContext::NewRegistryDword { path } => {
                 let name = values
                     .first()
                     .cloned()
@@ -2526,10 +3104,10 @@ impl AppState {
                     self.notify_error("DWORD 值必须有名称");
                     return;
                 }
-                match reg::set_value(&self.reg_current_path, &name, &data, Some("dword")) {
+                match reg::set_value(&path, &name, &data, Some("dword")) {
                     Ok(()) => {
                         self.notify_success("DWORD 值已创建");
-                        self.refresh_registry();
+                        self.open_registry(&path);
                     }
                     Err(e) => self.notify_error(e),
                 }
@@ -2574,7 +3152,7 @@ impl AppState {
                 match users::add_member(&group, &account) {
                     Ok(()) => {
                         self.notify_success("已加入");
-                        self.query_group_members();
+                        self.refresh_group_members_if_current(&group);
                     }
                     Err(e) => self.notify_error(e),
                 }
@@ -2624,6 +3202,12 @@ impl AppState {
             return;
         };
         match action {
+            PendingAction::ConnectWifi { interface, network } => {
+                self.start_wifi_connect_task(interface, network);
+            }
+            PendingAction::DisconnectWifi { interface } => {
+                self.start_wifi_disconnect_task(interface);
+            }
             PendingAction::KillProcess { pid, name, source } => {
                 if pid == 0 {
                     self.notify_error("不能结束系统进程（PID 0）");
@@ -2714,7 +3298,7 @@ impl AppState {
                 match users::del_member(&group, &account) {
                     Ok(()) => {
                         self.notify_success("成员已移除");
-                        self.query_group_members();
+                        self.refresh_group_members_if_current(&group);
                     }
                     Err(e) => self.notify_error(e),
                 }
@@ -2723,10 +3307,15 @@ impl AppState {
                 match reg::delete_value(&path, &name) {
                     Ok(()) => {
                         self.notify_success("注册表值已删除");
-                        self.refresh_registry();
+                        self.open_registry(&path);
                     }
                     Err(e) => self.notify_error(e),
                 }
+            }
+            PendingAction::ReloadHosts => {
+                self.hosts_dirty = false;
+                self.hosts_selected = None;
+                self.refresh_hosts_rules();
             }
             PendingAction::DeleteHostRule { entry_index } => {
                 if entry_index < self.hosts_entries.len() {
@@ -2831,10 +3420,34 @@ impl AppState {
             PendingAction::DeleteDuplicates { paths } => {
                 self.delete_duplicates_direct(paths);
             }
-            PendingAction::RestartElevated => match elevation::restart_elevated() {
-                Ok(()) => self.notify_success("已请求以管理员身份重启（UAC 确认后新进程将启动）"),
-                Err(e) => self.notify_error(format!("提权重启失败：{e}")),
-            },
+            PendingAction::RestartElevated => {
+                if self.hosts_dirty {
+                    self.notify_error(
+                        "提权重启前请先保存 Hosts 修改，或在 Hosts 页确认放弃后重新读取",
+                    );
+                    return;
+                }
+                if let Err(e) = self.save_preferences_if_needed() {
+                    self.notify_error(format!("提权重启前保存偏好失败：{e}"));
+                    return;
+                }
+                match elevation::restart_elevated() {
+                    Ok(()) => {
+                        crate::core::logging::info(
+                            "提权重启已启动，旧进程退出并交接单实例互斥量",
+                        );
+                        // ShellExecuteW 只表示新进程已请求成功。旧进程必须退出，
+                        // 否则会一直持有 mutex；子进程已带 --elevated-restart 重试。
+                        // 先执行退出清理，避免后台任务、监听线程和排程被遗留。
+                        self.on_exit_cleanup();
+                        std::process::exit(0);
+                    }
+                    Err(e) if e == "CANCELLED" => {
+                        self.notify_info("已取消提权重启，当前进程保持不变")
+                    }
+                    Err(e) => self.notify_error(format!("提权重启失败：{e}")),
+                }
+            }
             PendingAction::ResetPreferences => {
                 self.prefs = UserPreferences::default();
                 self.navigation.reset_preferences();
@@ -2847,7 +3460,10 @@ impl AppState {
                         // Defaults already contain clipboard_listening = true；直接更新
                         // watcher，避免 set_clipboard_listening 又把刚保存好的 dirty 置回 true。
                         if let Some(w) = &self.clipboard_watcher {
-                            w.set_enabled(true);
+                            w.set_enabled(
+                                self.prefs.clipboard_listening
+                                    && self.navigation.current_page == PageId::Clipboard,
+                            );
                         }
                         self.notify_success("已恢复默认设置并保存（主题：浅色）");
                     }
@@ -2856,11 +3472,9 @@ impl AppState {
                     )),
                 }
             }
-            PendingAction::StartShutdownWithCancel { plan } => {
-                self.tasks.cancel_all();
-                self.shutdown_plan = Some(plan);
-                self.shutdown_last_tick = Instant::now();
-                self.set_status("已取消后台任务，并安排定时关机/重启");
+            PendingAction::StartShutdown { plan }
+            | PendingAction::StartShutdownWithCancel { plan } => {
+                self.request_shutdown_after_tasks(plan);
             }
         }
     }
@@ -3120,8 +3734,8 @@ impl AppState {
     }
 
     pub fn start_shutdown_plan(&mut self) {
-        if self.shutdown_plan.is_some() {
-            self.notify_info("已有倒计时在进行中，请先取消");
+        if self.shutdown_plan.is_some() || self.shutdown_deferred_plan.is_some() {
+            self.notify_info("已有倒计时或等待任务取消的排程，请先取消");
             return;
         }
         let mins: u32 = self.shutdown_minutes.trim().parse().unwrap_or(0);
@@ -3139,29 +3753,52 @@ impl AppState {
             secs: mins * 60,
             force: self.shutdown_force,
         };
-        if self.tasks.running_count() > 0 {
-            self.request_confirm(
-                OperationRequest::new(
-                    "仍有进行中的任务",
-                    "继续将先取消这些扫描/探测任务，再安排关机/重启。",
-                    OperationRisk::SystemCritical,
-                    false,
-                ),
-                "确定继续吗？",
-                PendingAction::StartShutdownWithCancel { plan },
-            );
-            return;
-        }
-        self.shutdown_plan = Some(plan);
-        self.shutdown_last_tick = Instant::now();
         let what = if mode == shutdown::Mode::Shutdown {
             "关机"
         } else {
             "重启"
         };
+        let running = self.tasks.running_count() > 0;
+        let title = if running {
+            "确认取消后台任务并安排关机/重启"
+        } else {
+            "确认安排定时关机/重启"
+        };
+        let description = format!(
+            "将安排{what}，{} 分钟{}。关机使用 EWX_SHUTDOWN，不保证切断电源。",
+            mins,
+            if plan.force { "（强制结束应用，可能丢失数据）" } else { "" }
+        );
+        let detail = if running {
+            "确定后先取消这些扫描/探测任务，等待它们真正结束再启动倒计时。"
+        } else {
+            "确定后开始倒计时；倒计时结束后会再次检查后台任务。"
+        };
+        let action = if running {
+            PendingAction::StartShutdownWithCancel { plan }
+        } else {
+            PendingAction::StartShutdown { plan }
+        };
+        self.request_confirm(
+            OperationRequest::new(title, description, OperationRisk::SystemCritical, true),
+            detail,
+            action,
+        );
+    }
+
+    fn activate_shutdown_plan(&mut self, plan: shutdown::Plan) {
+        let mins = plan.secs / 60;
+        let what = if plan.mode == shutdown::Mode::Shutdown {
+            "关机"
+        } else {
+            "重启"
+        };
+        self.shutdown_plan_duration = plan.secs;
+        self.shutdown_plan = Some(plan);
+        self.shutdown_last_tick = Instant::now();
         crate::core::logging::info(&format!(
             "安排定时{what}，{mins} 分钟，force={}",
-            self.shutdown_force
+            plan.force
         ));
         self.set_status(format!(
             "已安排定时{what}（{}）",
@@ -3169,53 +3806,105 @@ impl AppState {
         ));
     }
 
+    fn request_shutdown_after_tasks(&mut self, plan: shutdown::Plan) {
+        if self.tasks.running_count() > 0 {
+            self.tasks.cancel_all();
+            self.shutdown_plan_duration = plan.secs;
+            self.shutdown_deferred_plan = Some(plan);
+            self.set_status("后台任务取消中，任务真正结束后再安排关机/重启");
+            return;
+        }
+        self.activate_shutdown_plan(plan);
+    }
+
+    fn maybe_activate_deferred_shutdown(&mut self) {
+        if self.shutdown_plan.is_some()
+            || self.shutdown_deferred_plan.is_none()
+            || self.tasks.running_count() > 0
+        {
+            return;
+        }
+        let mut plan = self.shutdown_deferred_plan.take().unwrap();
+        // Plan.secs 是剩余秒数；延期前可能已经走到 0，必须恢复原始时长。
+        plan.secs = self.shutdown_plan_duration;
+        self.activate_shutdown_plan(plan);
+    }
+
     pub fn cancel_shutdown_plan(&mut self) {
-        if self.shutdown_plan.take().is_some() {
-            self.set_status("定时关机已取消 — 无任何残留");
-            crate::core::logging::info("定时关机已取消");
+        let active = self.shutdown_plan.take().is_some();
+        let deferred = self.shutdown_deferred_plan.take().is_some();
+        self.shutdown_plan_duration = 0;
+        if active || deferred {
+            self.set_status("定时关机/重启已取消 — 无任何残留");
+            crate::core::logging::info("定时关机/重启已取消");
         }
     }
 
     pub fn tick_shutdown_if_due(&mut self) {
-        let Some(plan) = self.shutdown_plan.as_mut() else {
-            return;
+        self.maybe_activate_deferred_shutdown();
+        let due = {
+            let Some(plan) = self.shutdown_plan.as_mut() else {
+                return;
+            };
+            if self.shutdown_last_tick.elapsed() < Duration::from_secs(1) {
+                return;
+            }
+            self.shutdown_last_tick = Instant::now();
+            plan.secs = shutdown::tick(plan.secs);
+            plan.secs == 0
         };
-        if self.shutdown_last_tick.elapsed() < Duration::from_secs(1) {
+        if !due {
             return;
         }
-        self.shutdown_last_tick = Instant::now();
-        plan.secs = shutdown::tick(plan.secs);
-        if plan.secs == 0 {
-            let plan = self.shutdown_plan.take().unwrap();
-            crate::core::logging::info("定时关机倒计时结束，执行触发");
-            match shutdown::trigger(&plan) {
-                Ok(()) => {
-                    self.set_status("正在执行关机/重启…");
-                }
-                Err(e) => {
-                    self.notify_error(format!("触发失败：{e}"));
-                    self.set_status("触发失败（见报错）");
-                }
+        let mut plan = self.shutdown_plan.take().unwrap();
+        if self.tasks.running_count() > 0 {
+            // 与“排程时已有任务”相同：不打断后台任务，也不静默取消用户排程。
+            // 任务结束后由 maybe_activate_deferred_shutdown 重新启动完整倒计时。
+            self.tasks.cancel_all();
+            // 保留原始长度，任务结束后由 maybe_activate_deferred_shutdown 恢复并重新倒计时。
+            plan.secs = self.shutdown_plan_duration;
+            self.shutdown_deferred_plan = Some(plan);
+            let message = "倒计时已结束，后台任务仍在运行；已请求取消并等待任务结束后重新开始倒计时";
+            self.set_status(message);
+            crate::core::logging::info(message);
+            return;
+        }
+        crate::core::logging::info("定时关机/重启倒计时结束，执行触发");
+        match shutdown::trigger(&plan) {
+            Ok(()) => {
+                self.set_status("正在执行关机/重启…");
+            }
+            Err(e) => {
+                self.notify_error(format!("触发失败：{e}"));
+                self.set_status("触发失败（见报错）");
             }
         }
     }
 
     pub fn shutdown_countdown_text(&self) -> String {
-        match &self.shutdown_plan {
-            Some(p) => {
-                let what = if p.mode == shutdown::Mode::Shutdown {
-                    "关机"
-                } else {
-                    "重启"
-                };
-                format!(
-                    "已安排{what}，剩余 {}{}",
-                    shutdown::format_left(p.secs),
-                    if p.force { "（强制）" } else { "" }
-                )
-            }
-            None => "空闲 — 未安排关机/重启".into(),
+        if let Some(p) = &self.shutdown_plan {
+            let what = if p.mode == shutdown::Mode::Shutdown {
+                "关机"
+            } else {
+                "重启"
+            };
+            return format!(
+                "已安排{what}，剩余 {}{}",
+                shutdown::format_left(p.secs),
+                if p.force { "（强制）" } else { "" }
+            );
         }
+        if self.shutdown_deferred_plan.is_some() {
+            return "等待后台任务取消后安排关机/重启".into();
+        }
+        "空闲 — 未安排关机/重启".into()
+    }
+
+    /// 导出字节写入统一经过长路径转换；UI 不直接依赖 tools 层。
+    /// 返回原始错误文本，由调用方决定展示前缀。
+    pub fn write_export_bytes(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        let api_path = crate::tools::scan::api_path(path);
+        std::fs::write(api_path, bytes).map_err(|e| e.to_string())
     }
 
     pub fn export_table(
@@ -3244,7 +3933,7 @@ impl AppState {
             Vec::new()
         };
         bytes.extend_from_slice(body.as_bytes());
-        match std::fs::write(&path, &bytes) {
+        match self.write_export_bytes(&path, &bytes) {
             Ok(()) => {
                 crate::core::logging::info(&format!("{title}完成：{} 行", rows.len()));
                 self.notify_success(format!("已导出 {} 行", rows.len()));

@@ -51,10 +51,11 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
 
                 card(&mut cols[1], palette, |ui| {
                     ui.strong("规则");
-                    rule_row(ui, "前缀：", &mut state.rename_prefix);
-                    rule_row(ui, "后缀：", &mut state.rename_suffix);
-                    rule_row(ui, "替换查找：", &mut state.rename_find);
-                    rule_row(ui, "替换为：", &mut state.rename_to);
+                    let mut rules_changed = false;
+                    rules_changed |= rule_row(ui, "前缀：", &mut state.rename_prefix);
+                    rules_changed |= rule_row(ui, "后缀：", &mut state.rename_suffix);
+                    rules_changed |= rule_row(ui, "替换查找：", &mut state.rename_find);
+                    rules_changed |= rule_row(ui, "替换为：", &mut state.rename_to);
                     ui.horizontal(|ui| {
                         ui.label("大小写：");
                         let sel = case_label(state.rename_case_idx);
@@ -62,19 +63,34 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                             .selected_text(sel)
                             .width(140.0)
                             .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut state.rename_case_idx, 0, "保持不变");
-                                ui.selectable_value(&mut state.rename_case_idx, 1, "全部小写");
-                                ui.selectable_value(&mut state.rename_case_idx, 2, "全部大写");
+                                rules_changed |= ui
+                                    .selectable_value(&mut state.rename_case_idx, 0, "保持不变")
+                                    .changed();
+                                rules_changed |= ui
+                                    .selectable_value(&mut state.rename_case_idx, 1, "全部小写")
+                                    .changed();
+                                rules_changed |= ui
+                                    .selectable_value(&mut state.rename_case_idx, 2, "全部大写")
+                                    .changed();
                             });
                     });
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut state.rename_use_seq, "使用序号");
+                        rules_changed |= ui.checkbox(&mut state.rename_use_seq, "使用序号").changed();
                         ui.label("起始：");
-                        ui.add(TextEdit::singleline(&mut state.rename_seq_start).desired_width(60.0));
+                        rules_changed |= ui
+                            .add(TextEdit::singleline(&mut state.rename_seq_start).desired_width(60.0))
+                            .changed();
                         ui.label("宽度：");
-                        ui.add(TextEdit::singleline(&mut state.rename_seq_width).desired_width(50.0));
-                        ui.checkbox(&mut state.rename_seq_head, "序号置前");
+                        rules_changed |= ui
+                            .add(TextEdit::singleline(&mut state.rename_seq_width).desired_width(50.0))
+                            .changed();
+                        rules_changed |= ui
+                            .checkbox(&mut state.rename_seq_head, "序号置前")
+                            .changed();
                     });
+                    if rules_changed {
+                        state.rebuild_rename_plan();
+                    }
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         if ui.button("执行改名…").with_mouse().clicked() {
@@ -127,11 +143,15 @@ fn case_label(idx: usize) -> &'static str {
     }
 }
 
-fn rule_row(ui: &mut Ui, label: &str, value: &mut String) {
+fn rule_row(ui: &mut Ui, label: &str, value: &mut String) -> bool {
+    let mut changed = false;
     ui.horizontal(|ui| {
         ui.label(label);
-        ui.add(TextEdit::singleline(value).desired_width(240.0));
+        changed |= ui
+            .add(TextEdit::singleline(value).desired_width(240.0))
+            .changed();
     });
+    changed
 }
 
 fn add_files_dialog(state: &mut AppState) {
@@ -221,6 +241,8 @@ fn remove_selected(state: &mut AppState) {
 }
 
 fn execute_clicked(state: &mut AppState) {
+    // 执行前以当前规则重建一次，防止任何未被响应捕获的编辑留下过期计划。
+    state.rebuild_rename_plan();
     if state.rename_plan.is_empty() {
         state.notify_info("请先添加文件并设置规则");
         return;

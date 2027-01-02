@@ -36,7 +36,7 @@ Platform / Windows（FFI 声明、unsafe 封装、资源生命周期）
 
 ## 2. 当前兼容外壳与迁移顺序
 
-`AppState` 目前同时保存导航、全局 UI、确认/输入请求、任务句柄和 28 个页面的状态，并直接引入部分 tools/UI 类型。这是历史现状，不是 target architecture 的既成事实。
+`AppState` 目前同时保存导航、全局 UI、确认/输入请求、任务句柄和 29 个页面的状态，并直接引入部分 tools/UI 类型。这是历史现状，不是 target architecture 的既成事实。
 
 迁移采用“兼容外壳 + 按职责迁移”：
 

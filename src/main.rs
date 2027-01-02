@@ -47,16 +47,39 @@ fn main() -> eframe::Result<()> {
 
     // 单实例守卫（plan-3 P2）：命名互斥量随进程存活，第二个实例提示后退出，
     // 避免双开同时写注册表/服务/偏好。--allow-multi 可跳过（调试/多开场景）。
-    // 句柄保存在本函数作用域内直至 GUI 退出，期间不主动关闭。
+    // 提权重启的子进程会短暂重试 mutex：旧进程在 ShellExecuteW 成功后退出，
+    // 从而释放句柄，而不是让子进程在交接期间被误判为重复实例。
     let _instance_handle: isize = {
         #[cfg(windows)]
         {
-            if std::env::args().any(|a| a == "--allow-multi") {
+            let args: Vec<String> = std::env::args().collect();
+            let elevated_restart = args.iter().any(|a| a == "--elevated-restart");
+            if args.iter().any(|a| a == "--allow-multi") {
                 0
             } else {
                 let name = util::wide("Local\\ToolRS-SingleInstance");
-                let handle = unsafe { ffi::CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr()) };
-                if handle == 0 || unsafe { ffi::GetLastError() } == ffi::ERROR_ALREADY_EXISTS {
+                let attempts = if elevated_restart { 100 } else { 1 };
+                let mut handle: ffi::HANDLE = 0;
+                let mut acquired = false;
+                for attempt in 0..attempts {
+                    handle = unsafe { ffi::CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr()) };
+                    if handle == 0 {
+                        break;
+                    }
+                    if unsafe { ffi::GetLastError() } != ffi::ERROR_ALREADY_EXISTS {
+                        acquired = true;
+                        break;
+                    }
+                    unsafe { ffi::CloseHandle(handle) };
+                    handle = 0;
+                    if elevated_restart && attempt + 1 < attempts {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                }
+                if !acquired {
+                    if handle != 0 {
+                        unsafe { ffi::CloseHandle(handle) };
+                    }
                     unsafe {
                         let text =
                             util::wide("ToolRS 已在运行。\n如需多开，请使用 --allow-multi 启动。");

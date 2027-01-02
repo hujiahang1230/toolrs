@@ -213,7 +213,7 @@ fn explorer_toolbar(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     state.fm_start_search();
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if state.task_ui.fm_task != 0 {
+                    if state.task_ui.file_operation_active() {
                         ui.label(
                             RichText::new("后台文件操作进行中…")
                                 .small()
@@ -484,9 +484,11 @@ fn fm_paste(state: &mut AppState) {
     let srcs = state.fm_clipboard.clone();
     let dest = state.fm_current.clone();
     let cut = state.fm_cut;
-    state.fm_start_transfer(srcs, dest, cut);
-    state.fm_clipboard.clear();
-    state.fm_cut = false;
+    if state.fm_start_transfer(srcs, dest, cut) {
+        // 只有真正启动后台任务后才清空剪切板；任务繁忙时保留，便于重试。
+        state.fm_clipboard.clear();
+        state.fm_cut = false;
+    }
 }
 
 fn open_entry(state: &mut AppState, p: &Path) {
@@ -556,10 +558,10 @@ fn apply_act(state: &mut AppState, act: FmAct, rows: &[filemgr::Entry]) {
         FmAct::Reveal(p) => {
             crate::platform::windows::dialogs::reveal_in_explorer(&p.to_string_lossy())
         }
-        FmAct::CopyText(t) => {
-            let _ = crate::platform::windows::clipboard::set_text(&t);
-            state.notify_success("路径已复制到剪贴板");
-        }
+        FmAct::CopyText(t) => match crate::platform::windows::clipboard::set_text(&t) {
+            Ok(()) => state.notify_success("路径已复制到剪贴板"),
+            Err(e) => state.notify_error(format!("复制路径失败：{e}")),
+        },
         FmAct::CopySet(ps) => {
             state.fm_clipboard = ps;
             state.fm_cut = false;

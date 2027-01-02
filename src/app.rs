@@ -92,7 +92,7 @@ impl ToolApp {
         if self.state.navigation.current_page == PageId::Performance && !self.state.perf_paused {
             return true;
         }
-        if self.state.shutdown_plan.is_some() {
+        if self.state.shutdown_plan.is_some() || self.state.shutdown_deferred_plan.is_some() {
             return true;
         }
         self.state.tasks.running_count() > 0
@@ -105,22 +105,12 @@ impl ToolApp {
         if self.cleaned_up {
             return Ok(());
         }
+        if self.state.hosts_dirty {
+            return Err("Hosts 有未保存修改，请先保存，或在 Hosts 页确认放弃后重新读取".into());
+        }
         // 先持久化：失败时不能标记为已清理，也不能取消任务或关闭窗口。
         // 路径编辑和上次保存错误也必须重试，不能静默改用旧路径后关闭。
-        if self.state.prefs_dirty
-            || self.state.prefs_path_pending()
-            || self.state.prefs_save_error.is_some()
-        {
-            let path_text = self.state.prefs_path_edit.trim().to_string();
-            if path_text.is_empty() {
-                self.state.prefs_dirty = true;
-                let error = "偏好文件路径不能为空".to_string();
-                self.state.prefs_save_error = Some(error.clone());
-                return Err(error);
-            }
-            let path = std::path::PathBuf::from(path_text);
-            self.state.save_preferences_to(&path)?;
-        }
+        self.state.save_preferences_if_needed()?;
         self.state.on_exit_cleanup();
         self.cleaned_up = true;
         self.exit_save_error = None;
@@ -233,15 +223,20 @@ impl eframe::App for ToolApp {
             if self.state.perf_active {
                 reasons.push("性能采样");
             }
-            if self.state.shutdown_plan.is_some() {
+            if self.state.shutdown_plan.is_some() || self.state.shutdown_deferred_plan.is_some() {
                 reasons.push("定时关机/重启");
             }
+            if self.state.hosts_dirty {
+                reasons.push("未保存的 Hosts 规则");
+            }
             let busy_reason = if reasons.is_empty() {
-                "当前没有后台任务、性能采样或定时关机。".to_string()
+                "当前没有后台任务、性能采样、定时关机或未保存的 Hosts 修改。".to_string()
             } else {
-                format!("检测到：{}。退出将取消它们。", reasons.join("、"))
+                format!("检测到：{}。退出前需要处理这些事项。", reasons.join("、"))
             };
-            let save_note = if self.state.prefs_dirty || self.state.prefs_path_pending() {
+            let save_note = if self.state.hosts_dirty {
+                "Hosts 有未保存修改，退出会被阻止；请先保存或确认放弃后重新读取。"
+            } else if self.state.prefs_dirty || self.state.prefs_path_pending() {
                 "退出前会保存未保存的偏好或路径；保存失败将阻止退出。"
             } else if self.state.prefs_save_error.is_some() {
                 "上次保存失败，退出前会重试；保存失败将阻止退出。"
@@ -267,7 +262,7 @@ impl eframe::App for ToolApp {
                         }
                         Err(e) => {
                             self.exit_save_error =
-                                Some(format!("偏好保存失败：{e}，未退出。请检查设置路径后重试。"));
+                                Some(format!("退出前保存/检查失败：{e}，未退出。"));
                             self.show_exit_confirm = true;
                             if close_requested {
                                 ui.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -289,7 +284,9 @@ impl eframe::App for ToolApp {
         if close_requested && !self.allowed_to_close && !exit_dialog_handled {
             let busy = self.state.tasks.running_count() > 0
                 || self.state.shutdown_plan.is_some()
+                || self.state.shutdown_deferred_plan.is_some()
                 || self.state.perf_active
+                || self.state.hosts_dirty
                 || self.state.prefs_dirty
                 || self.state.prefs_path_pending()
                 || self.state.prefs_save_error.is_some();
@@ -302,7 +299,7 @@ impl eframe::App for ToolApp {
                     Err(e) => {
                         ui.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                         self.exit_save_error =
-                            Some(format!("偏好保存失败：{e}，未退出。请检查设置路径后重试。"));
+                            Some(format!("退出前保存/检查失败：{e}，未退出。"));
                         self.show_exit_confirm = true;
                     }
                 }

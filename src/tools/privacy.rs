@@ -94,26 +94,22 @@ impl Pv {
                 Ok(format!("清除 {} 个值", a + b))
             }
             Pv::Clipboard => clean_clipboard().map(|_| "剪贴板已清空".to_string()),
-            Pv::InetCache => {
-                let (ok, fail) = clear_dir(&inetcache_dir());
-                Ok(format!("删除 {ok} 项, {fail} 项被占用跳过"))
-            }
-            Pv::TempFiles => {
-                let (a1, f1) = clear_dir(&std::env::temp_dir().to_string_lossy());
-                let (a2, f2) = clear_dir(&windows_temp_dir());
-                Ok(format!("删除 {} 项, {} 项被占用跳过", a1 + a2, f1 + f2))
-            }
+            Pv::InetCache => clean_dirs(&[inetcache_dir()]),
+            Pv::TempFiles => clean_dirs(&[
+                std::env::temp_dir().to_string_lossy().into_owned(),
+                windows_temp_dir(),
+            ]),
             Pv::RecycleBin => empty_recycle_bin(),
-            Pv::JumpLists => {
-                let (a1, f1) = clear_dir(&automatic_dest_dir());
-                let (a2, f2) = clear_dir(&custom_dest_dir());
-                Ok(format!("删除 {} 项, {} 项被占用跳过", a1 + a2, f1 + f2))
-            }
+            Pv::JumpLists => clean_dirs(&[automatic_dest_dir(), custom_dest_dir()]),
             Pv::DnsCache => {
                 // dnsapi 导出无参数的 DnsFlushResolverCache (等价 ipconfig /flushdns;
-                // mingw 的 dnsapi.def 未含旧名 DnsFlushCache)
-                unsafe { ffi::DnsFlushResolverCache() };
-                Ok("DNS 解析缓存已清空".to_string())
+                // mingw 的 dnsapi.def 未含旧名 DnsFlushCache)。BOOL=False 必须报告，
+                // 不能把“调用已返回”误写成“缓存已清空”。
+                if unsafe { ffi::DnsFlushResolverCache() } == 0 {
+                    Err(format!("清空 DNS 解析缓存失败: {}", crate::util::last_error()))
+                } else {
+                    Ok("DNS 解析缓存已清空".to_string())
+                }
             }
         }
     }
@@ -141,7 +137,7 @@ fn open_key(sub: &str, access: ffi::DWORD) -> Result<ffi::HKEY, String> {
     Ok(key)
 }
 
-fn value_names(key: ffi::HKEY) -> Vec<String> {
+fn value_names(key: ffi::HKEY) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut index: ffi::DWORD = 0;
     loop {
@@ -159,16 +155,19 @@ fn value_names(key: ffi::HKEY) -> Vec<String> {
                 std::ptr::null_mut(),
             )
         };
-        if st as u32 == ffi::ERROR_NO_MORE_ITEMS || st != 0 {
+        if st as u32 == ffi::ERROR_NO_MORE_ITEMS {
             break;
+        }
+        if st != 0 {
+            return Err(format!("枚举注册表值失败: {}", os_error(st as u32)));
         }
         out.push(crate::util::wbuf(&name_buf[..name_len as usize]));
         index += 1;
     }
-    out
+    Ok(out)
 }
 
-fn subkey_names(key: ffi::HKEY) -> Vec<String> {
+fn subkey_names(key: ffi::HKEY) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut index: ffi::DWORD = 0;
     loop {
@@ -186,13 +185,16 @@ fn subkey_names(key: ffi::HKEY) -> Vec<String> {
                 std::ptr::null_mut(),
             )
         };
-        if st as u32 == ffi::ERROR_NO_MORE_ITEMS || st != 0 {
+        if st as u32 == ffi::ERROR_NO_MORE_ITEMS {
             break;
+        }
+        if st != 0 {
+            return Err(format!("枚举注册表子键失败: {}", os_error(st as u32)));
         }
         out.push(crate::util::wbuf(&name_buf[..name_len as usize]));
         index += 1;
     }
-    out
+    Ok(out)
 }
 
 /// 估算键内值数量; with_subkeys = 同时统计子键内的值 (RecentDocs 每扩展一个子键)
@@ -203,53 +205,83 @@ fn reg_value_count(
 ) -> Result<Option<(usize, u64)>, String> {
     let full = format!("{base}\\{sub}");
     let key = open_key(&full, ffi::KEY_READ)?;
-    let mut n = value_names(key).len();
-    if with_subkeys {
-        for sk in subkey_names(key) {
-            let mut sub_key: ffi::HKEY = 0;
-            let s = wide(&sk);
-            let st = unsafe { ffi::RegOpenKeyExW(key, s.as_ptr(), 0, ffi::KEY_READ, &mut sub_key) };
-            if st == 0 {
-                n += value_names(sub_key).len();
+    let result = (|| -> Result<usize, String> {
+        let mut n = value_names(key)?.len();
+        if with_subkeys {
+            for sk in subkey_names(key)? {
+                let mut sub_key: ffi::HKEY = 0;
+                let s = wide(&sk);
+                let st =
+                    unsafe { ffi::RegOpenKeyExW(key, s.as_ptr(), 0, ffi::KEY_READ, &mut sub_key) };
+                if st != 0 {
+                    return Err(format!("打开子键 {sk} 失败: {}", os_error(st as u32)));
+                }
+                let names = value_names(sub_key);
                 unsafe { ffi::RegCloseKey(sub_key) };
+                n += names?.len();
             }
         }
-    }
+        Ok(n)
+    })();
     unsafe { ffi::RegCloseKey(key) };
-    Ok(Some((n, 0)))
+    result.map(|n| Some((n, 0)))
 }
 
 fn clean_reg_values(base: &str, sub: &str, with_subkeys: bool) -> Result<usize, String> {
     let full = format!("{base}\\{sub}");
     let key = open_key(&full, ffi::KEY_WRITE | ffi::KEY_QUERY_VALUE)?;
-    let mut removed = 0usize;
-    for name in value_names(key) {
-        let v = wide(&name);
-        let st = unsafe { ffi::RegDeleteValueW(key, v.as_ptr()) };
-        if st == 0 {
-            removed += 1;
-        }
-    }
-    if with_subkeys {
-        for sk in subkey_names(key) {
-            let mut sub_key: ffi::HKEY = 0;
-            let s = wide(&sk);
-            let st =
-                unsafe { ffi::RegOpenKeyExW(key, s.as_ptr(), 0, ffi::KEY_WRITE, &mut sub_key) };
+    let result = (|| -> Result<usize, String> {
+        let mut removed = 0usize;
+        let mut failures = Vec::new();
+        for name in value_names(key)? {
+            let v = wide(&name);
+            let st = unsafe { ffi::RegDeleteValueW(key, v.as_ptr()) };
             if st == 0 {
-                for name in value_names(sub_key) {
-                    let v = wide(&name);
-                    let st = unsafe { ffi::RegDeleteValueW(sub_key, v.as_ptr()) };
-                    if st == 0 {
-                        removed += 1;
+                removed += 1;
+            } else {
+                failures.push(format!("{name}: {}", os_error(st as u32)));
+            }
+        }
+        if with_subkeys {
+            for sk in subkey_names(key)? {
+                let mut sub_key: ffi::HKEY = 0;
+                let s = wide(&sk);
+                let st = unsafe {
+                    ffi::RegOpenKeyExW(key, s.as_ptr(), 0, ffi::KEY_WRITE, &mut sub_key)
+                };
+                if st != 0 {
+                    failures.push(format!("子键 {sk}: {}", os_error(st as u32)));
+                    continue;
+                }
+                match value_names(sub_key) {
+                    Ok(names) => {
+                        for name in names {
+                            let v = wide(&name);
+                            let st = unsafe { ffi::RegDeleteValueW(sub_key, v.as_ptr()) };
+                            if st == 0 {
+                                removed += 1;
+                            } else {
+                                failures.push(format!("{sk}\\{name}: {}", os_error(st as u32)));
+                            }
+                        }
                     }
+                    Err(e) => failures.push(format!("子键 {sk}: {e}")),
                 }
                 unsafe { ffi::RegCloseKey(sub_key) };
             }
         }
-    }
+        if failures.is_empty() {
+            Ok(removed)
+        } else {
+            Err(format!(
+                "已清除 {removed} 个值，{} 项失败：{}",
+                failures.len(),
+                failures.join("；")
+            ))
+        }
+    })();
     unsafe { ffi::RegCloseKey(key) };
-    Ok(removed)
+    result
 }
 
 // ---------------------------------------------------------------------------
@@ -270,18 +302,9 @@ fn clipboard_available() -> Result<usize, String> {
 }
 
 fn clean_clipboard() -> Result<(), String> {
-    // 3.9 联动: 清空剪贴板时, ToolRS 的内存历史同清 (隐私红线)
-    crate::tools::cliphist::clear_and_empty();
-    if unsafe { ffi::OpenClipboard(0) } == 0 {
-        return Err("剪贴板被其他程序占用 (历史已清)".into());
-    }
-    let ok = unsafe { ffi::EmptyClipboard() } != 0;
-    unsafe { ffi::CloseClipboard() };
-    if ok {
-        Ok(())
-    } else {
-        Err("清空剪贴板失败 (历史已清)".into())
-    }
+    // 历史与系统剪贴板在同一个函数内完成，避免第二次 OpenClipboard
+    //掩盖第一次操作的错误；失败时明确说明历史已经清空。
+    crate::tools::cliphist::clear_and_empty()
 }
 
 // ---------------------------------------------------------------------------
@@ -347,6 +370,24 @@ fn dir_stats(dir: &str) -> (usize, u64) {
         }
     }
     (files, bytes)
+}
+
+/// 清理一组目录并聚合结果。任何无法读取/删除的项都返回 Err，
+/// 否则调用方会把“部分失败”误报为全部清理完成。
+fn clean_dirs(dirs: &[String]) -> Result<String, String> {
+    let mut ok = 0usize;
+    let mut fail = 0usize;
+    for dir in dirs {
+        let (a, f) = clear_dir(dir);
+        ok += a;
+        fail += f;
+    }
+    let summary = format!("删除 {ok} 项，{fail} 项失败或被占用跳过");
+    if fail == 0 {
+        Ok(summary)
+    } else {
+        Err(format!("部分清理失败：{summary}"))
+    }
 }
 
 /// 删除目录内容 (保留目录本身): (成功数, 失败数)

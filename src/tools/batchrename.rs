@@ -307,7 +307,9 @@ fn move_pairs(pairs: &[(String, String)]) -> (Vec<(String, String)>, Vec<(String
         let mut tmp = String::new();
         for k in 0..100u32 {
             let cand = format!("{dir}.toolrs-tmp-{i}-{k}");
-            if std::path::Path::new(&cand).symlink_metadata().is_err()
+            if std::path::Path::new(&crate::tools::scan::api_path(&cand))
+                .symlink_metadata()
+                .is_err()
                 && !pairs.iter().any(|(s, _)| eq_ci(s, &cand))
             {
                 tmp = cand;
@@ -318,7 +320,10 @@ fn move_pairs(pairs: &[(String, String)]) -> (Vec<(String, String)>, Vec<(String
             failures.push((src.clone(), "找不到空闲临时名".into()));
             continue;
         }
-        let (w_old, w_tmp) = (wide(src), wide(&tmp));
+        let (w_old, w_tmp) = (
+            wide(&crate::tools::scan::api_path(src)),
+            wide(&crate::tools::scan::api_path(&tmp)),
+        );
         let ok =
             unsafe { ffi::MoveFileExW(w_old.as_ptr(), w_tmp.as_ptr(), ffi::MOVEFILE_COPY_ALLOWED) };
         if ok != 0 {
@@ -331,14 +336,20 @@ fn move_pairs(pairs: &[(String, String)]) -> (Vec<(String, String)>, Vec<(String
     // 第二阶段: 临时名 → 最终名; 失败则回滚回源路径
     let mut done: Vec<(String, String)> = Vec::new();
     for (src, dst, tmp) in staged {
-        let (w_tmp, w_dst) = (wide(&tmp), wide(&dst));
+        let (w_tmp, w_dst) = (
+            wide(&crate::tools::scan::api_path(&tmp)),
+            wide(&crate::tools::scan::api_path(&dst)),
+        );
         let ok =
             unsafe { ffi::MoveFileExW(w_tmp.as_ptr(), w_dst.as_ptr(), ffi::MOVEFILE_COPY_ALLOWED) };
         if ok != 0 {
             done.push((src, dst));
         } else {
             let err = last_error();
-            let (w_src2, w_tmp2) = (wide(&src), wide(&tmp));
+            let (w_src2, w_tmp2) = (
+                wide(&crate::tools::scan::api_path(&src)),
+                wide(&crate::tools::scan::api_path(&tmp)),
+            );
             let back = unsafe {
                 ffi::MoveFileExW(w_tmp2.as_ptr(), w_src2.as_ptr(), ffi::MOVEFILE_COPY_ALLOWED)
             };

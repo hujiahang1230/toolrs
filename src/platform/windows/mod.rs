@@ -6,3 +6,4 @@ pub mod dialogs;
 pub mod elevation;
 pub mod ffi;
 pub mod icons; // SHGetFileInfoW 文件图标提取（HICON → RGBA）
+pub mod wlan; // Native Wi-Fi：接口、扫描、配置与连接通知

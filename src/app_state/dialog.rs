@@ -12,11 +12,17 @@ pub struct ConfirmRequest {
     pub detail: String,
 }
 
+fn is_password_field(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    lower.contains("password") || lower.contains("passwd") || lower.contains("密码")
+}
+
 pub struct InputDialogState {
     pub open: bool,
     pub title: String,
     pub fields: Vec<(String, String)>, // (字段名, 当前值)
-    pub mask_password: bool,
+    /// 每个字段是否遮蔽；仅密码类字段为 true，避免账户名也被遮蔽。
+    pub mask_fields: Vec<bool>,
 }
 
 impl Default for InputDialogState {
@@ -25,7 +31,7 @@ impl Default for InputDialogState {
             open: false,
             title: String::new(),
             fields: Vec::new(),
-            mask_password: false,
+            mask_fields: Vec::new(),
         }
     }
 }
@@ -42,7 +48,10 @@ impl InputDialogState {
             .iter()
             .map(|(name, val)| (name.to_string(), val.to_string()))
             .collect();
-        self.mask_password = mask_password;
+        self.mask_fields = fields
+            .iter()
+            .map(|(name, _)| mask_password && is_password_field(name))
+            .collect();
         self.open = true;
     }
 
@@ -154,14 +163,18 @@ mod tests {
             "新建条目",
             &[("名称", "demo"), ("密码", "secret")],
             true,
-            InputContext::NewRegistrySz,
+            InputContext::NewRegistrySz {
+                path: r"HKEY_CURRENT_USER\Software\ToolRS".into(),
+            },
         );
 
         assert!(state.input_dialog.open);
         assert_eq!(state.input_dialog.values(), vec!["demo", "secret"]);
+        assert_eq!(state.input_dialog.mask_fields, vec![false, true]);
         assert!(matches!(
             state.take_input_context().as_ref(),
-            Some(InputContext::NewRegistrySz)
+            Some(InputContext::NewRegistrySz { path })
+                if path == r"HKEY_CURRENT_USER\Software\ToolRS"
         ));
         assert!(state.take_input_context().is_none());
     }

@@ -23,7 +23,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
         |ui| {
             ui.horizontal(|ui| {
                 if ui.button("重新读取").with_mouse().clicked() {
-                    state.refresh_hosts_rules();
+                    reload_rules(state);
                 }
                 if ui.button("保存").with_mouse().clicked() {
                     save_rules(state);
@@ -136,6 +136,23 @@ fn delete_selected(state: &mut AppState) {
     );
 }
 
+fn reload_rules(state: &mut AppState) {
+    if !state.hosts_dirty {
+        state.refresh_hosts_rules();
+        return;
+    }
+    state.request_confirm(
+        OperationRequest::new(
+            "放弃未保存的 Hosts 修改",
+            "重新读取将丢弃页面中尚未保存的新增、编辑、删除和启停修改。",
+            OperationRisk::Destructive,
+            false,
+        ),
+        "只有明确确认后才会重新读取系统文件。",
+        PendingAction::ReloadHosts,
+    );
+}
+
 fn save_rules(state: &mut AppState) {
     if !state.ensure_admin("保存 hosts") {
         return;
@@ -146,6 +163,12 @@ fn save_rules(state: &mut AppState) {
             state.hosts_dirty = false;
             state.notify_success("已保存本机 hosts 文件");
             state.refresh_hosts_rules();
+        }
+        Err(e) if e.starts_with("hosts 文件已写入") => {
+            // atomic write 已成功，只有 DNS 刷新失败；不要因重试而误判为未保存。
+            state.hosts_dirty = false;
+            state.refresh_hosts_rules();
+            state.notify_warning("Hosts 文件已保存，但 DNS 缓存刷新失败", e);
         }
         Err(e) => state.notify_error(e),
     }

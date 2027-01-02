@@ -113,21 +113,23 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                     }
                     if ui.button("新建字符串值").with_mouse().clicked() {
                         if can_write_here(state, "新建字符串值") {
+                            let path = state.reg_current_path.clone();
                             state.open_input(
                                 "新建字符串值",
                                 &[("值名称（留空 = 默认值）", ""), ("字符串数据", "")],
                                 false,
-                                InputContext::NewRegistrySz,
+                                InputContext::NewRegistrySz { path },
                             );
                         }
                     }
                     if ui.button("新建 DWORD 值").with_mouse().clicked() {
                         if can_write_here(state, "新建 DWORD 值") {
+                            let path = state.reg_current_path.clone();
                             state.open_input(
                                 "新建 DWORD 值",
                                 &[("值名称", ""), ("数据（十进制或 0x 十六进制）", "0")],
                                 false,
-                                InputContext::NewRegistryDword,
+                                InputContext::NewRegistryDword { path },
                             );
                         }
                     }

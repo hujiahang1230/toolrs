@@ -11,22 +11,28 @@ pub struct RegView {
 
 /// 解析根键前缀，返回 (HKEY, 剩余子路径)
 fn parse_hive(path: &str) -> Result<(ffi::HKEY, String), String> {
-    let p = path.replace('/', "\\");
+    let p = path.trim().replace('/', "\\");
     let lower = p.to_lowercase();
     const HIVES: [(&str, ffi::HKEY); 10] = [
-        ("hkey_local_machine\\", ffi::HKEY_LOCAL_MACHINE),
-        ("hkey_current_user\\", ffi::HKEY_CURRENT_USER),
-        ("hkey_classes_root\\", ffi::HKEY_CLASSES_ROOT),
-        ("hkey_users\\", ffi::HKEY_USERS),
-        ("hkey_current_config\\", ffi::HKEY_CURRENT_CONFIG),
-        ("hklm\\", ffi::HKEY_LOCAL_MACHINE),
-        ("hkcu\\", ffi::HKEY_CURRENT_USER),
-        ("hkcr\\", ffi::HKEY_CLASSES_ROOT),
-        ("hku\\", ffi::HKEY_USERS),
-        ("hkcc\\", ffi::HKEY_CURRENT_CONFIG),
+        ("hkey_local_machine", ffi::HKEY_LOCAL_MACHINE),
+        ("hkey_current_user", ffi::HKEY_CURRENT_USER),
+        ("hkey_classes_root", ffi::HKEY_CLASSES_ROOT),
+        ("hkey_users", ffi::HKEY_USERS),
+        ("hkey_current_config", ffi::HKEY_CURRENT_CONFIG),
+        ("hklm", ffi::HKEY_LOCAL_MACHINE),
+        ("hkcu", ffi::HKEY_CURRENT_USER),
+        ("hkcr", ffi::HKEY_CLASSES_ROOT),
+        ("hku", ffi::HKEY_USERS),
+        ("hkcc", ffi::HKEY_CURRENT_CONFIG),
     ];
-    for (prefix, hive) in HIVES {
-        if lower.starts_with(prefix) {
+    for (root, hive) in HIVES {
+        // 根键本身是合法输入；只有后续子路径才要求反斜杠分隔，
+        // 避免把 “上级” 回到根键时误判为无法识别的根键。
+        if lower == root {
+            return Ok((hive, String::new()));
+        }
+        let prefix = format!("{root}\\");
+        if lower.starts_with(&prefix) {
             return Ok((hive, p[prefix.len()..].to_string()));
         }
     }
@@ -38,6 +44,8 @@ fn parse_hive(path: &str) -> Result<(ffi::HKEY, String), String> {
 /// 规范化路径 (全大写根键前缀 + 反斜杠)
 pub fn normalize_path(path: &str) -> Result<String, String> {
     let (hive, sub) = parse_hive(path)?;
+    // 地址栏只保存规范路径；尾部/重复分隔符会让“上级”和子键拼接出错。
+    let sub = sub.trim_matches('\\');
     let root = if hive == ffi::HKEY_LOCAL_MACHINE {
         "HKEY_LOCAL_MACHINE"
     } else if hive == ffi::HKEY_CURRENT_USER {
@@ -58,8 +66,14 @@ pub fn normalize_path(path: &str) -> Result<String, String> {
 
 fn open_key(hive: ffi::HKEY, sub: &str, create: bool) -> Result<ffi::HKEY, String> {
     let s = wide(sub);
+    let sub_ptr = if sub.is_empty() { std::ptr::null() } else { s.as_ptr() };
     let mut key: ffi::HKEY = 0;
-    if create {
+    let access = if create {
+        ffi::KEY_READ | ffi::KEY_WRITE | ffi::KEY_WOW64_64KEY
+    } else {
+        ffi::KEY_READ | ffi::KEY_WOW64_64KEY
+    };
+    if create && !sub.is_empty() {
         let st = unsafe {
             ffi::RegCreateKeyExW(
                 hive,
@@ -67,7 +81,7 @@ fn open_key(hive: ffi::HKEY, sub: &str, create: bool) -> Result<ffi::HKEY, Strin
                 0,
                 std::ptr::null(),
                 0,
-                ffi::KEY_READ | ffi::KEY_WRITE | ffi::KEY_WOW64_64KEY,
+                access,
                 std::ptr::null(),
                 &mut key,
                 std::ptr::null_mut(),
@@ -77,15 +91,9 @@ fn open_key(hive: ffi::HKEY, sub: &str, create: bool) -> Result<ffi::HKEY, Strin
             return Err(format!("创建/打开键失败: {}", os_error(st as u32)));
         }
     } else {
-        let st = unsafe {
-            ffi::RegOpenKeyExW(
-                hive,
-                s.as_ptr(),
-                0,
-                ffi::KEY_READ | ffi::KEY_WOW64_64KEY,
-                &mut key,
-            )
-        };
+        // 根键本身已经存在；不能用 RegCreateKeyExW 的空子键语义代替打开它，
+        // 也不能在写入根键时只申请 KEY_READ。
+        let st = unsafe { ffi::RegOpenKeyExW(hive, sub_ptr, 0, access, &mut key) };
         if st != 0 {
             return Err(format!("打开键失败: {}", os_error(st as u32)));
         }
@@ -153,7 +161,9 @@ fn render_data(ty: ffi::DWORD, data: &[u8]) -> String {
                 .chunks_exact(2)
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect();
-            let text = wbuf(&units);
+            // REG_MULTI_SZ 含多个以 NUL 分隔的字符串和最后一个 NUL；
+            // wbuf 会在第一个 NUL 停止，必须保留完整 UTF-16 缓冲再拆分。
+            let text = String::from_utf16_lossy(&units);
             let items: Vec<&str> = text.split('\0').filter(|s| !s.is_empty()).collect();
             if items.is_empty() {
                 "(空)".into()
@@ -233,8 +243,12 @@ pub fn browse(path: &str) -> Result<RegView, String> {
                 std::ptr::null_mut(),
             )
         };
-        if st != 0 {
+        if st as u32 == ffi::ERROR_NO_MORE_ITEMS {
             break;
+        }
+        if st != 0 {
+            unsafe { ffi::RegCloseKey(key) };
+            return Err(format!("枚举子键失败: {}", os_error(st as u32)));
         }
         subkeys.push(wbuf(&name_buf[..name_len as usize]));
         index += 1;
@@ -263,7 +277,8 @@ pub fn browse(path: &str) -> Result<RegView, String> {
             break;
         }
         if st != 0 {
-            break;
+            unsafe { ffi::RegCloseKey(key) };
+            return Err(format!("枚举值失败: {}", os_error(st as u32)));
         }
         let name = wbuf(&name_buf[..name_len as usize]);
         let display = if name.is_empty() {
@@ -304,7 +319,8 @@ pub fn delete_key(path: &str) -> Result<(), String> {
     if sub.is_empty() {
         return Err("不能删除根键".into());
     }
-    open_key(hive, &sub, false)?; // 校验存在
+    let key = open_key(hive, &sub, false)?; // 校验存在
+    unsafe { ffi::RegCloseKey(key) };
     let n = wide(&sub);
     let st = unsafe { ffi::RegDeleteKeyW(hive, n.as_ptr()) };
     if st != 0 {
@@ -324,8 +340,8 @@ pub fn set_value(path: &str, name: &str, data: &str, ty: Option<&str>) -> Result
         "sz" | "string" => (ffi::REG_SZ, wide_trim_nul(data)),
         "expand_sz" | "expand" => (ffi::REG_EXPAND_SZ, wide_trim_nul(data)),
         "dword" => {
-            let v = parse_int(data)?;
-            (ffi::REG_DWORD, v.to_le_bytes()[..4].to_vec())
+            let v = parse_dword(data)?;
+            (ffi::REG_DWORD, v.to_le_bytes().to_vec())
         }
         "qword" => {
             let v = parse_int(data)?;
@@ -383,9 +399,12 @@ pub fn set_value(path: &str, name: &str, data: &str, ty: Option<&str>) -> Result
     Ok(())
 }
 
-/// &str → REG_SZ 字节 (UTF-16LE, 不含结尾 NUL)
+/// &str → REG_SZ/REG_EXPAND_SZ 字节（UTF-16LE，含 terminating NUL）
 fn wide_trim_nul(s: &str) -> Vec<u8> {
-    s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()
+    s.encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(|u| u.to_le_bytes())
+        .collect()
 }
 
 fn parse_int(s: &str) -> Result<u64, String> {
@@ -394,5 +413,58 @@ fn parse_int(s: &str) -> Result<u64, String> {
         u64::from_str_radix(h, 16).map_err(|_| format!("无法解析十六进制数: {s}"))
     } else {
         t.parse::<u64>().map_err(|_| format!("无法解析整数: {s}"))
+    }
+}
+
+fn parse_dword(s: &str) -> Result<u32, String> {
+    let value = parse_int(s)?;
+    u32::try_from(value).map_err(|_| format!("DWORD 数值超出 32 位范围: {s}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{normalize_path, parse_dword, render_data, wide_trim_nul};
+    use crate::platform::windows::ffi;
+
+    #[test]
+    fn normalizes_root_and_nested_hives() {
+        for (input, expected) in [
+            ("HKCU", "HKEY_CURRENT_USER"),
+            ("HKEY_CURRENT_USER", "HKEY_CURRENT_USER"),
+            ("hkcu\\Software\\ToolRS", "HKEY_CURRENT_USER\\Software\\ToolRS"),
+            (
+                "HKEY_LOCAL_MACHINE/SOFTWARE",
+                "HKEY_LOCAL_MACHINE\\SOFTWARE",
+            ),
+            (" HKEY_USERS\\S-1-5-18 ", "HKEY_USERS\\S-1-5-18"),
+            ("HKLM\\", "HKEY_LOCAL_MACHINE"),
+            ("HKCU\\Software\\", "HKEY_CURRENT_USER\\Software"),
+            ("HKCU\\\\Software", "HKEY_CURRENT_USER\\Software"),
+        ] {
+            assert_eq!(normalize_path(input).unwrap(), expected, "input: {input}");
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_or_malformed_hives() {
+        assert!(normalize_path("HKCU2\\Software").is_err());
+        assert!(normalize_path("Software\\ToolRS").is_err());
+        assert!(normalize_path("").is_err());
+    }
+
+    #[test]
+    fn string_and_multi_string_data_use_win32_terminators() {
+        assert_eq!(wide_trim_nul("A"), vec![b'A', 0, 0, 0]);
+        let mut data = wide_trim_nul("one");
+        data.extend(wide_trim_nul("two"));
+        data.extend_from_slice(&[0, 0]);
+        assert_eq!(render_data(ffi::REG_MULTI_SZ, &data), "one | two");
+    }
+
+    #[test]
+    fn dword_rejects_overflow() {
+        assert_eq!(parse_dword("0xffffffff").unwrap(), u32::MAX);
+        assert!(parse_dword("4294967296").is_err());
+        assert!(parse_dword("0x100000000").is_err());
     }
 }

@@ -1005,7 +1005,7 @@ fn save_shot(state: &mut AppState, png: bool) {
     ) else {
         return;
     };
-    match std::fs::write(&path, &bytes) {
+    match state.write_export_bytes(&path, &bytes) {
         Ok(()) => {
             state.shot_editor.last_saved_path = Some(path.clone());
             state.notify_success(format!("已保存：{path}"));
@@ -1027,17 +1027,22 @@ fn default_save_dir() -> PathBuf {
     PathBuf::from(".")
 }
 
+fn api_exists(path: &Path) -> bool {
+    let api = crate::tools::scan::api_path(&path.to_string_lossy());
+    Path::new(api.as_str()).exists()
+}
+
 fn quick_save_path(dir: &Path) -> PathBuf {
     let name = shot::default_filename(false);
     let candidate = dir.join(&name);
-    if !candidate.exists() {
+    if !api_exists(&candidate) {
         return candidate;
     }
     let stem = name.strip_suffix(".png").unwrap_or(&name);
     let mut index = 2u32;
     loop {
         let candidate = dir.join(format!("{stem}_{index}.png"));
-        if !candidate.exists() {
+        if !api_exists(&candidate) {
             return candidate;
         }
         index += 1;
@@ -1049,13 +1054,14 @@ fn quick_save_png(state: &mut AppState) {
         return;
     };
     let dir = default_save_dir();
-    if let Err(e) = std::fs::create_dir_all(&dir) {
+    let dir_api = crate::tools::scan::api_path(&dir.to_string_lossy());
+    if let Err(e) = std::fs::create_dir_all(dir_api) {
         state.notify_error(format!("无法创建截图目录 {}：{e}", dir.display()));
         return;
     }
     let path = quick_save_path(&dir);
     let path_text = path.to_string_lossy().into_owned();
-    match std::fs::write(&path, shot::shot_to_png(&s)) {
+    match state.write_export_bytes(&path_text, &shot::shot_to_png(&s)) {
         Ok(()) => {
             state.shot_editor.last_saved_path = Some(path_text.clone());
             state.notify_success(format!("已快速保存：{path_text}"));

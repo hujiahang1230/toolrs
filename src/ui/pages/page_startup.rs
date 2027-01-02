@@ -24,6 +24,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
             let indices = filtered_indices(state);
 
             ui.horizontal(|ui| {
+                let previous_cat = state.startup_cat_idx;
                 let label = category_label(state.startup_cat_idx);
                 ComboBox::from_id_salt("startup_cat")
                     .selected_text(label)
@@ -32,8 +33,11 @@ pub fn show(ui: &mut Ui, state: &mut AppState, palette: &Palette) {
                         ui.selectable_value(&mut state.startup_cat_idx, 0, "全部类别");
                         for (i, c) in [Cat::Reg, Cat::Folder, Cat::Task, Cat::Svc, Cat::Ext].iter().enumerate() {
                             ui.selectable_value(&mut state.startup_cat_idx, i + 1, c.label());
-                        }
-                    });
+                    }
+                });
+                if state.startup_cat_idx != previous_cat {
+                    state.startup_selected = None;
+                }
                 if ui.button("刷新").with_mouse().clicked() {
                     state.refresh_startup();
                 }
