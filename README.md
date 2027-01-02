@@ -1,7 +1,7 @@
 # toolrs — Windows 图形界面工具集
 
 使用 **Rust + egui（eframe）** 编写的单文件 GUI 工具软件：绿色免安装、双击即用。
-界面由 egui 即时模式直接绘制（左侧分组导航 + 29 个页面），数据操作全部经手写 Win32 绑定
+界面由 egui 即时模式直接绘制（左侧分组导航 + 30 个页面），数据操作全部经手写 Win32 绑定
 （[`src/platform/windows/ffi.rs`](src/platform/windows/ffi.rs)，结构体布局带编译期断言校验）。
 
 [![CI](https://github.com/hujiahang1230/toolrs/actions/workflows/ci.yml/badge.svg)](https://github.com/hujiahang1230/toolrs/actions/workflows/ci.yml)
@@ -42,7 +42,7 @@
 1. 在 **Windows 10/11 x64** 上双击 `toolrs.exe` 启动（无控制台窗口，无需安装任何运行库）。
    同一登录会话重复双击只会提示「已在运行」并退出（单实例互斥量）；调试多开可用 `--allow-multi` 启动。
 2. 左侧按八个可折叠模块组织导航（总览 / 系统 / 进程和服务 / 网络 / 文件 / 系统配置 / 工具 / 帮助与设置），当前模块自动展开，快捷入口默认收起；
-   侧栏可收起为仅图标模式，偏好会自动保存；带「刷新」按钮的页面可随时重新拉取数据。
+   侧栏收起状态会自动保存；展开时可拖动右侧边框调整宽度（180–420 px）。带「刷新」按钮的页面可随时重新拉取数据。
    导航支持 ☆ 收藏与「最近使用」自动记录，`Ctrl+K` 可全局搜索页面。
 3. 标题栏可切换主题（浅色 / 深色 / 跟随系统）、全局搜索（Ctrl+K）与任务中心；
    页脚显示状态消息、后台任务进度与关机倒计时。
@@ -53,7 +53,7 @@
 
 主窗口初始尺寸 **1280×820**（可拖动缩放，最小 1000×680）；窗口由 winit 创建，逐监视器 DPI 感知
 （跨不同 DPI 显示器拖动自动适配比例，截图四模式为物理像素坐标）；外观由 egui 主题系统
-根据「设置」页偏好（浅色 / 深色 / 跟随系统）实时切换。共 **29 个页面**：
+根据「设置」页偏好（浅色 / 深色 / 跟随系统）实时切换。共 **30 个页面**：
 
 | 页面 | 功能 |
 |---|---|
@@ -84,6 +84,7 @@
 | **截图** | 全屏（多显示器拼接）/ 排除 ToolRS 自身的活动窗口 / 框选区域 / 指定显示器；可设延迟秒数、可选绘制鼠标指针；大图适应/100%缩放与滚动预览；裁剪、90°旋转、水平/垂直翻转、矩形/箭头/文字/画笔/直线/椭圆标注、多步撤销和 6 张会话历史；快速保存到 `Pictures\\ToolRS\\Screenshots`、PNG/BMP 另存、复制带标注图片到剪贴板；`Ctrl+Shift+S`/`PrintScreen` 全屏截图，`1–8` 切换编辑工具，`R`/`Shift+R` 旋转，`H`/`V` 翻转，`Ctrl+S`/`Ctrl+C`/`Ctrl+Z` 保存/复制/撤销（输入框内不触发） |
 | **错误代码** | 输入十进制 / `0x` 十六进制错误码；`0x8007xxxx` 自动剥低 16 位按 Win32 查询，NTSTATUS 经 `ntdll!RtlNtStatusToDosError` 转换（**待真机实测**）；常见代码中文小表优先 |
 | **文本工具** | 文本 SHA-256（UTF-8）、Base64 编码/解码（手写 RFC 4648，单测覆盖）、UUID v4、密码生成；随机源一律 `BCryptGenRandom` + 拒绝采样（模 256 无偏），密码不落盘、不进日志 |
+| **常用指令** | Windows CMD / PowerShell 常用命令速查，支持分类、shell 筛选、搜索与逐条复制；仅参考，不执行命令 |
 | **设置** | 主题（浅色/深色/跟随系统）、侧栏收起、状态栏显隐、采样间隔（250–5000ms）、磁盘剩余/内存占用/运行时长警告阈值；偏好可保存到默认 `%LOCALAPPDATA%\ToolRS\prefs.toml` 或自定义完整文件路径（含目录浏览），可恢复默认 |
 | **帮助** | 中文功能说明与使用提示 |
 
@@ -91,7 +92,7 @@
 
 - **设计系统**：主题 Token（浅/深语义色 + 间距/圆角梯度，见 `docs/ui/design-system.md`）、
   MetricCard / StatusBadge / Loading·Error 状态视图等统一组件；Toast 与确认框颜色全部取自 Token，不再硬编码。
-- **全局搜索**：`Ctrl+K` 命令面板，按名称/分组/关键词搜索 29 页并跳转（Enter 跳首个匹配），可在面板内收藏。
+- **全局搜索**：`Ctrl+K` 命令面板，按名称/分组/关键词搜索 30 页并跳转（Enter 跳首个匹配），可在面板内收藏。
 - **收藏与最近使用**：左侧“快捷入口”默认收起，展开后可访问 ☆ 收藏与最近使用（上限 6），均持久化到当前偏好文件；设置页可管理收藏与清空最近使用。
 - **任务中心**：页脚任务按钮或标题栏「任务 (n)」打开，统一查看后台任务状态、阶段、进度、已用时间并可取消，下方回看最近通知。
 - **风险模型**：操作按 L0 只读 / L1 可恢复 / L2 破坏 / L3 系统关键分级；确认框展示等级徽标，L2/L3 强确认（危险色按钮）。
@@ -116,7 +117,7 @@
 ## 技术亮点
 
 - **egui 分层架构**：`core`（设置/任务/通知/事件）、`platform/windows`（FFI/对话框/剪贴板/提权）、
-  `services`（系统/进程/网络/存储门面 + 诊断服务）、`ui`（主题/组件/29 页）、`app_state` 状态机；
+  `services`（系统/进程/网络/存储门面 + 诊断服务）、`ui`（主题/组件/30 页）、`app_state` 状态机；
   数据层 `tools/*` 保持纯数据 API，与界面解耦。
 - **手写 Win32 绑定**：`NMHDR` / `LVITEMW` / `OPENFILENAMEW` 等结构体带 `const` 断言防止布局漂移；
   全部系统调用仍经这层绑定，不依赖 windows crate。
@@ -206,7 +207,7 @@ toolrs/
 └── src/
     ├── main.rs              # eframe 入口：panic→MessageBox、DPI 感知、NativeOptions
     ├── app.rs               # ToolApp：主题应用、事件轮询、shell 分发、退出确认
-    ├── app_state.rs         # 全局状态机：29 页状态、任务派发、确认/输入流、导出
+    ├── app_state.rs         # 全局状态机：30 页状态、任务派发、确认/输入流、导出
     ├── png.rs               # 纯 Rust PNG 编码器 (zlib + DEFLATE 定长 Huffman + LZ77)
     ├── util.rs              # 宽字符串/错误/时间/大小/IPv6 工具
     ├── core/                # 基础设施：error / events / settings / task_manager / notification / logging
@@ -215,7 +216,7 @@ toolrs/
     ├── ui/
     │   ├── theme/           # 浅/深 Palette 语义 Token + 间距/圆角/尺寸常量
     │   ├── components/      # card / metric_card / status_badge / state_views / data_table / task_center / command_palette / toast 等
-    │   ├── pages/           # 29 个页面
+    │   ├── pages/           # 30 个页面
     │   └── navigation.rs / header.rs / footer.rs / shell.rs
     └── tools/               # 数据层: collect/query/kill/set_value 等纯数据 API
         ├── sysinfo.rs  disk.rs   env.rs    whoami.rs  hosts.rs

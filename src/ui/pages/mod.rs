@@ -1,7 +1,8 @@
-//! 页面模块（29 页）：每文件一页，只组合 components 与 AppState，不直调 Win32。
+//! 页面模块（30 页）：每文件一页，只组合 components 与 AppState，不直调 Win32。
 
 pub mod page_apps;
 pub mod page_cliphist;
+pub mod page_commands;
 pub mod page_dashboard;
 pub mod page_diagnostics;
 pub mod page_du;

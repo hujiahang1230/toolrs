@@ -87,6 +87,7 @@ pub enum PageId {
     Help,
     ErrorCode,
     TextTool,
+    Commands,
     Clipboard,
     HostsRules,
     Shutdown,
@@ -108,7 +109,7 @@ pub struct PageMeta {
 }
 
 impl PageId {
-    pub const ALL: [PageId; 29] = [
+    pub const ALL: [PageId; 30] = [
         PageId::Dashboard,
         PageId::System,
         PageId::Hardware,
@@ -136,6 +137,7 @@ impl PageId {
         PageId::Shutdown,
         PageId::ErrorCode,
         PageId::TextTool,
+        PageId::Commands,
         PageId::Help,
         PageId::Settings,
     ];
@@ -182,6 +184,7 @@ impl PageId {
             PageId::Shutdown => "shutdown",
             PageId::ErrorCode => "error_code",
             PageId::TextTool => "text_tool",
+            PageId::Commands => "commands",
             PageId::Help => "help",
             PageId::Settings => "settings",
         }
@@ -221,6 +224,7 @@ impl PageId {
             PageId::Shutdown => "shutdown 定时 关机 重启",
             PageId::ErrorCode => "error code 错误代码",
             PageId::TextTool => "text 文本工具",
+            PageId::Commands => "commands cmd powershell terminal shell 指令 命令 终端",
             PageId::Help => "help 帮助 关于",
             PageId::Settings => "settings prefs 设置 偏好",
         }
@@ -388,6 +392,12 @@ impl PageId {
                 id: self,
                 label: "文本工具",
                 icon: "T",
+                group: "工具",
+            },
+            PageId::Commands => PageMeta {
+                id: self,
+                label: "常用指令",
+                icon: "›_",
                 group: "工具",
             },
             PageId::Help => PageMeta {
@@ -567,6 +577,7 @@ pub struct AppState {
     pub processes: Vec<ps::ProcInfo>,
     pub proc_filter: String,
     pub proc_selected: Option<usize>,
+    pub proc_detail_open: bool,
     pub proc_loaded: bool,
 
     // —— 服务 ——
@@ -669,6 +680,11 @@ pub struct AppState {
     // —— 隐私 ——
     pub pv_checked: [bool; 10],
     pub privacy_output: String,
+
+    // —— 常用指令速查 ——
+    pub commands_filter: String,
+    pub commands_shell: usize,
+    pub commands_category: usize,
 
     // —— 错误代码 / 文本工具 ——
     pub errcode_input: String,
@@ -825,6 +841,7 @@ impl AppState {
             processes: Vec::new(),
             proc_filter: String::new(),
             proc_selected: None,
+            proc_detail_open: false,
             proc_loaded: false,
 
             services: Vec::new(),
@@ -912,6 +929,10 @@ impl AppState {
 
             pv_checked: [true; 10],
             privacy_output: "勾选类别后可先扫描估算，再清理（清理前会二次确认）。".into(),
+
+            commands_filter: String::new(),
+            commands_shell: 0,
+            commands_category: 0,
 
             errcode_input: "0x80070005".into(),
             errcode_cat: "-".into(),
@@ -1192,6 +1213,9 @@ impl AppState {
         self.reveal_nav_group(page);
         self.record_recent(page);
         if previous != page {
+            if previous == PageId::Processes && page != PageId::Processes {
+                self.proc_detail_open = false;
+            }
             if previous == PageId::Performance {
                 self.perf_leave();
             }
@@ -1280,6 +1304,7 @@ impl AppState {
         procs.sort_by(|a, b| b.ws.cmp(&a.ws));
         self.processes = procs;
         self.proc_selected = None;
+        self.proc_detail_open = false;
         self.proc_loaded = true;
     }
 
